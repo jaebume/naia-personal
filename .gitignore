@@ -4,6 +4,9 @@
 /progress-release/
 /ui-results/
 *.naia
+Naia-*.zip
+*.partial
+/backup/fixture-*/
 *.key
 *.env
 .env*

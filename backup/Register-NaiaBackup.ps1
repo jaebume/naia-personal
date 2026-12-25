@@ -16,7 +16,7 @@ if(!(Test-Path -LiteralPath $bootstrap -PathType Leaf) -or !(Test-Path -LiteralP
 if(!(Test-Path -LiteralPath $tool -PathType Leaf) -or !(Test-Path -LiteralPath $exe -PathType Leaf)){throw 'Backup tool or PowerShell missing'}
 if(!$PSCmdlet.ShouldProcess($task,"Verify a backup and schedule daily at $At")){return}
 if(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue){throw 'Task already exists. Check its current settings first.'}
-$result=& $tool -Action Backup -Destination $Destination -StateDir $state
+$result=& $tool -Action Backup -Format Zip -Destination $Destination -StateDir $state
 $verified=& $tool -Action Verify -Archive (Join-Path $Destination $result.File) -StateDir $state
 if($verified.Result -ne 'Verified' -or $verified.Sha256 -ne $result.Sha256){throw 'Backup verify failed'}
 $argsText='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+$bootstrap+'" -StateDir "'+$state+'" -Destination "'+$Destination+'" -PowerShellPath "'+$exe+'"'
@@ -24,6 +24,6 @@ $action=New-ScheduledTaskAction -Execute $windowsPowerShell -Argument $argsText
 $settings=New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 15)
 $trigger=New-ScheduledTaskTrigger -Daily -At ([datetime]::Today.Add([timespan]::ParseExact($At,'hh\:mm',$null)))
 $principal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName $task -Description 'Naia memory and conversations. Encrypted snapshot, read-back verification.' -Action $action -Principal $principal -Trigger $trigger -Settings $settings |Out-Null
+Register-ScheduledTask -TaskName $task -Description 'Naia memory and conversations. Standard ZIP with read-back verification.' -Action $action -Principal $principal -Trigger $trigger -Settings $settings |Out-Null
 Get-ScheduledTaskInfo -TaskName $task |Select-Object TaskName,NextRunTime
 $result

@@ -1,5 +1,6 @@
 #requires -Version 7.4
 using namespace System.IO
+using namespace System.IO.Compression
 using namespace System.Security.Cryptography
 using namespace System.Text
 
@@ -7,6 +8,7 @@ using namespace System.Text
 param(
     [Parameter(Mandatory)][ValidateSet('Backup','Verify','Status','Restore','ExportKey')][string]$Action,
     [string]$Destination,
+    [ValidateSet('Zip','Encrypted')][string]$Format='Zip',
     [string]$Archive,
     [string]$RestoreTo,
     [string]$RecoveryFile,
@@ -25,6 +27,26 @@ $persona = 'naia-settings/persona-only.json'
 $fields = @('agentName','persona','speechStyle','honorific','NAIA_LOCALE')
 $stage = 'input'
 $key = $null
+$helpText = @'
+나이아 기억과 대화 복원
+
+이 ZIP 파일은 암호 없이 열립니다. 개인 폴더에 보관하세요.
+
+1. ZIP 전체를 새 폴더에 풉니다. 기존 나이아 폴더 위에 바로 풀지 마세요.
+2. 새 PC라면 나이아를 설치하고 초기 설정을 마칩니다. PC 나이아와 나이아 모바일을 완전히 종료합니다.
+3. 현재 나이아 작업 폴더를 별도 복사해 둡니다. 기본 위치는 %USERPROFILE%\naia-adk 입니다.
+   실제 위치는 %USERPROFILE%\.naia\adk-path 파일에서 확인할 수 있습니다.
+4. 새 폴더의 naia-settings\memory 안에 있는 store.json과 workspace-id를 함께
+   실제 작업 폴더의 naia-settings\memory로 옮겨 복사합니다. 다른 날짜의 두 파일을 섞지 마세요.
+5. conversations 안의 대화 파일을 실제 conversations로 복사합니다.
+   같은 이름의 기존 대화가 더 최근이라면 덮어쓰지 말고 두 버전을 비교하세요.
+6. naia-settings\persona-only.json은 이름과 말투 등 일부 설정입니다.
+   참고해 설정 화면에서 복원하세요. 기존 config.json을 이 파일로 교체하지 마세요.
+7. 나이아를 열고 기억과 대화 목록을 확인합니다. 계정과 키는 필요하면 다시 등록하세요.
+
+원본 첨부 파일, 모델, 계정 키와 앱 본체는 포함되지 않습니다.
+manifest.json에는 손상 확인용 파일 목록과 SHA-256 값이 있습니다.
+'@
 
 function Get-LocalPath([string]$Path) {
     if ($Path -notmatch '^[a-z]:\\' -or $Path.Substring(2) -match '[:*?"<>|]' -or
@@ -208,11 +230,70 @@ function Read-Snapshot {
     foreach ($name in $selected.Keys) {
         $data = $selected[$name]
         Assert-Entry $name $data
-        @{name=$name;sha256=(Get-Digest $data);data=[Convert]::ToBase64String($data)}
+        @{name=$name;sha256=(Get-Digest $data);data=$data}
     }
+}
+function Add-ZipItem([ZipArchive]$Zip,[string]$Name,[byte[]]$Data) {
+    $stream=$Zip.CreateEntry($Name,[CompressionLevel]::Optimal).Open()
+    try { $stream.Write($Data,0,$Data.Length) } finally { $stream.Dispose() }
+}
+function New-PortableZip($Files,[string]$Created) {
+    $buffer=[MemoryStream]::new()
+    try {
+        $zip=[ZipArchive]::new($buffer,[ZipArchiveMode]::Create,$true,$utf)
+        try {
+            $items=foreach ($item in $Files) {
+                Add-ZipItem $zip $item.name $item.data
+                [ordered]@{name=$item.name;size=$item.data.Length;sha256=$item.sha256}
+            }
+            $instructions=$utf.GetBytes(([string][char]0xfeff)+$helpText)
+            Add-ZipItem $zip 'RESTORE.txt' $instructions
+            $index=[ordered]@{format='Naia-ZIP-1';created=$Created;files=@($items);instructions=(Get-Digest $instructions)}
+            Add-ZipItem $zip 'manifest.json' $utf.GetBytes((ConvertTo-Json -InputObject $index -Depth 5))
+        } finally { $zip.Dispose() }
+        return ,$buffer.ToArray()
+    } finally { $buffer.Dispose() }
+}
+function Read-ZipItem([ZipArchiveEntry]$Entry,[long]$Limit) {
+    if(!$Entry -or $Entry.Length -le 0 -or $Entry.Length -gt $Limit){throw 'invalid ZIP entry size'}
+    $bytes=[byte[]]::new($Entry.Length)
+    $stream=$Entry.Open()
+    try {
+        $stream.ReadExactly($bytes,0,$bytes.Length)
+        if($stream.ReadByte() -ne -1){throw 'size mismatch'}
+        return ,$bytes
+    } finally { $stream.Dispose() }
+}
+function Read-PortableZip([byte[]]$Blob) {
+    $buffer=[MemoryStream]::new($Blob,$false)
+    try {
+        $zip=[ZipArchive]::new($buffer,[ZipArchiveMode]::Read,$true,$utf)
+        try {
+            $manifest=Read-ZipItem $zip.GetEntry('manifest.json') 8MB
+            $index=ConvertFrom-Json -AsHashtable -InputObject $utf.GetString($manifest) -Depth 6
+            if($index.format -cne 'Naia-ZIP-1' -or $zip.Entries.Count -ne $index.files.Count+2){throw 'invalid ZIP index'}
+            $instructions=Read-ZipItem $zip.GetEntry('RESTORE.txt') 64KB
+            if((Get-Digest $instructions) -cne $index.instructions){throw 'invalid instructions'}
+            $decoded=@{}
+            $size=0L
+            foreach($item in $index.files){
+                $name=$item.name
+                if($name -isnot [string] -or $decoded.ContainsKey($name)){throw 'duplicate ZIP entry'}
+                if($name -cnotmatch '\A(?:naia-settings/(?:memory/(?:store\.json|workspace-id)|persona-only\.json)|conversations/chat-[0-9]{13}-[a-z0-9]{5}\.jsonl)\z'){throw 'unexpected ZIP path'}
+                $bytes=Read-ZipItem $zip.GetEntry($name) (128MB-$size)
+                if($bytes.Length -ne $item.size -or (Get-Digest $bytes) -cne $item.sha256){throw 'ZIP checksum'}
+                Assert-Entry $name $bytes
+                $decoded[$name]=$bytes
+                $size+=$bytes.Length
+            }
+            foreach($required in @($memory,$identity,$persona)){if(!$decoded.ContainsKey($required)){throw 'missing entry'}}
+            return @{Files=$decoded;Created=$index.created;TotalBytes=$size;Sha256=(Get-Digest $Blob)}
+        } finally { $zip.Dispose() }
+    } finally { $buffer.Dispose() }
 }
 function Read-Verified([string]$Path) {
     $blob = Read-BytesBounded $Path 192MB
+    if($Path -match '\.zip(?:\.partial)?\z'){return Read-PortableZip $blob}
     $plain = Unprotect-Payload $blob $key $magic
     try {
         $bundle = ConvertFrom-Json -InputObject $utf.GetString($plain) -AsHashtable -Depth 8
@@ -258,17 +339,24 @@ try {
         $files = @(Read-Snapshot)
         $stage='destination'
         if (![Directory]::Exists($Destination)) { throw 'missing directory' }
-        $stage='local-key'
-        $key=Get-LocalKey $true
-        $marker=Join-Path $StateDir 'initialized'
-        if (![Path]::Exists($marker)) { Write-NewFile $marker $utf.GetBytes('1') }
-        $stage='encryption'
         $created=[datetime]::UtcNow
-        $contents=@{created=$created.ToString('o');files=$files}
-        $payload=$utf.GetBytes((ConvertTo-Json -Compress -Depth 6 -InputObject $contents))
-        try { $blob=Protect-Payload $payload $key $magic } finally { [Array]::Clear($payload) }
+        if($Format -eq 'Zip'){
+            $stage='zip'
+            $blob=New-PortableZip $files $created.ToString('o')
+            $name='Naia-'+$created.ToLocalTime().ToString('yyyy-MM-dd_HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.zip'
+        } else {
+            $stage='local-key'
+            $key=Get-LocalKey $true
+            $marker=Join-Path $StateDir 'initialized'
+            if (![Path]::Exists($marker)) { Write-NewFile $marker $utf.GetBytes('1') }
+            $stage='encryption'
+            foreach($item in $files){$item.data=[Convert]::ToBase64String($item.data)}
+            $contents=@{created=$created.ToString('o');files=$files}
+            $payload=$utf.GetBytes((ConvertTo-Json -Compress -Depth 6 -InputObject $contents))
+            try { $blob=Protect-Payload $payload $key $magic } finally { [Array]::Clear($payload) }
+            $name='Naia-'+$created.ToString('yyyyMMdd-HHmmss')+'Z-'+[guid]::NewGuid().ToString('N')+'.naia'
+        }
         $stage='write'
-        $name='Naia-'+$created.ToString('yyyyMMdd-HHmmss')+'Z-'+[guid]::NewGuid().ToString('N')+'.naia'
         $Archive=[Path]::Combine($Destination,$name)
         $tmp=$Archive+'.partial'
         Write-NewFile $tmp $blob
@@ -277,7 +365,7 @@ try {
         if ($verified.Sha256 -cne (Get-Digest $blob)) { throw 'read-back changed' }
         [File]::Move($tmp,$Archive)
         $stage='status'
-        $status=[pscustomobject]@{Result='Verified';CreatedUtc=$contents.created;File=$name;Conversations=$verified.Files.Count-3;Bytes=$verified.TotalBytes;Sha256=$verified.Sha256}
+        $status=[pscustomobject]@{Result='Verified';Format=$Format;CreatedUtc=$created.ToString('o');File=$name;Conversations=$verified.Files.Count-3;Bytes=$verified.TotalBytes;Sha256=$verified.Sha256}
         Write-Status $status
         return $status
     }
@@ -294,8 +382,10 @@ try {
         finally { [Array]::Clear($check) }
         return [pscustomobject]@{Result='KeyExportVerified'}
     }
-    $stage='unlock'
-    if ($RecoveryFile) { $key=Read-RecoveryKey $RecoveryFile } else { $key=Get-LocalKey $false }
+    if($Archive -notmatch '\.zip\z'){
+        $stage='unlock'
+        if ($RecoveryFile) { $key=Read-RecoveryKey $RecoveryFile } else { $key=Get-LocalKey $false }
+    }
     $stage='verify'
     $verified=Read-Verified $Archive
     if ($Action -eq 'Restore') {

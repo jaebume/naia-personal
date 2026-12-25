@@ -35,6 +35,26 @@ try {
     [IO.File]::WriteAllText($session,'{"partial"')
     Assert-Blocked { & $tool @args1 } snapshot
     [IO.File]::WriteAllText($session,$chat)
+    $zipState="$base\zip-state"
+    $zipStatus=& $tool -Action Backup -SourceRoot $root -StateDir $zipState -Destination $nas -AllowLocal
+    $zipPath=Join-Path $nas $zipStatus.File
+    Assert-True ($zipStatus.Format -eq 'Zip' -and $zipPath.EndsWith('.zip') -and !(Test-Path "$zipState\key.dpapi")) 'zip without key'
+    $isolated=@{Archive=$zipPath;StateDir="$base\fresh"}
+    Assert-True ((& $tool -Action Verify @isolated).Sha256 -eq $zipStatus.Sha256) 'zip verify without key'
+    Assert-True ((& $tool -Action Restore @isolated -RestoreTo "$base\zip-restored").Result -eq 'Restored') 'portable restore'
+    [IO.Compression.ZipFile]::ExtractToDirectory($zipPath,"$base\ordinary")
+    foreach($d in @("$base\zip-restored","$base\ordinary")){
+        foreach($source in @($store,$session,"$root\naia-settings\memory\workspace-id")){
+            Assert-True ((Get-FileHash $source).Hash -eq (Get-FileHash ($d+$source.Substring($root.Length))).Hash) 'zip roundtrip'
+        }
+        Assert-True ([IO.File]::ReadAllText("$d\naia-settings\persona-only.json") -notmatch 'EXCLUDED|apiKey|token') 'no keys'
+    }
+    Assert-True ((Get-ChildItem -LiteralPath "$base\ordinary" -File -Recurse).Count -eq 6 -and (Test-Path "$base\ordinary\RESTORE.txt")) 'zip allowlist'
+    Assert-Blocked { & $tool -Action Restore @isolated -RestoreTo "$base\zip-restored" } restore
+    [IO.File]::WriteAllText("$base\ordinary\naia-settings\memory\workspace-id",[guid]::NewGuid().ToString())
+    [IO.Compression.ZipFile]::CreateFromDirectory("$base\ordinary","$base\changed.zip")
+    Assert-Blocked { & $tool -Action Verify -Archive "$base\changed.zip" } verify
+    $args1.Format='Encrypted'
     $status=& $tool @args1
     Assert-True ($status.Result -eq 'Verified' -and $status.Conversations -eq 1) 'snapshot'
     $archive=Join-Path $nas $status.File
@@ -83,8 +103,8 @@ try {
     [IO.File]::WriteAllText("$root\naia-settings\memory\future.db",'test')
     Assert-Blocked { & $tool @args1 } snapshot
     Assert-True ((& $tool -Action Status -StateDir $state).Result -eq 'Failed') 'failed status'
-    Assert-True ((Get-ChildItem -LiteralPath $nas -Force).Count -eq 2) 'no bad archive'
-    'PASS synthetic data only: DPAPI, AES-GCM, status, recovery key, UTF-8, allowlist, locking, tamper, malformed input, DB and overwrite refusal.'
+    Assert-True ((Get-ChildItem -LiteralPath $nas -Force).Count -eq 3) 'no bad archive'
+    'PASS portable ZIP, keyless recovery, ordinary unzip, encrypted compatibility, UTF-8, allowlist, locking, tamper, malformed input, DB and overwrite refusal.'
 } finally {
     $resolved=[IO.Path]::GetFullPath($base)
     if ([IO.Path]::GetDirectoryName($resolved) -eq $PSScriptRoot -and [IO.Path]::GetFileName($resolved) -cmatch '^fixture-[0-9a-f]{32}$' -and [IO.Directory]::Exists($resolved)) {

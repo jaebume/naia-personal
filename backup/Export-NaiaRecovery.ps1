@@ -10,12 +10,14 @@ $tool=Join-Path $PSScriptRoot 'NaiaBackup.ps1'
 $secret=$null
 $again=$null
 try {
- $latest=& $tool -Action Status -StateDir $StateDir
- if ($latest.Result -ne 'Verified' -or $latest.File -notmatch '^Naia-[0-9]{8}-[0-9]{6}Z-[0-9a-f]{32}\.naia$') { throw 'No verified backup' }
- $file=Join-Path $ArchiveDirectory $latest.File
+ $latest=Get-ChildItem -LiteralPath $ArchiveDirectory -File -Filter '*.naia' |
+   Where-Object { $_.Name -cmatch '^Naia-[0-9]{8}-[0-9]{6}Z-[0-9a-f]{32}\.naia$' } |
+   Sort-Object Name -Descending | Select-Object -First 1
+ if (!$latest) { Write-Host '암호화된 이전 파일이 없습니다. ZIP 백업에는 키가 필요하지 않습니다.';return }
+ $file=$latest.FullName
  $checked=& $tool -Action Verify -Archive $file -StateDir $StateDir
- if($checked.Sha256 -ne $latest.Sha256){ throw 'Backup not verified' }
- Write-Host '최근 NAS 백업을 확인했습니다. 복구 키를 보관할 개인 USB 또는 외장 드라이브를 선택하세요.'
+ if($checked.Result -ne 'Verified'){ throw 'Backup not verified' }
+ Write-Host '이전 .naia 백업을 확인했습니다. 복구 키를 보관할 개인 USB 또는 외장 드라이브를 선택하세요.'
  $drives=@([IO.DriveInfo]::GetDrives() | Where-Object {
   $_.IsReady -and $_.DriveType -in @('Removable','Fixed') -and $_.Name -ne [IO.Path]::GetPathRoot($HOME)
  })
@@ -35,7 +37,7 @@ try {
  }
  & $tool -Action ExportKey -StateDir $StateDir -RecoveryFile $out -RecoveryPassword $secret |Out-Null
  $proof=& $tool -Action Verify -Archive $file -StateDir $StateDir -RecoveryFile $out -RecoveryPassword $again
- if ($proof.Sha256 -ne $latest.Sha256){ throw 'Recovery test failed' }
+ if ($proof.Sha256 -ne $checked.Sha256){ throw 'Recovery test failed' }
  Write-Host '복구 키를 저장하고 해당 키로 NAS 백업을 검증했습니다. 장치를 분리하고 암호와 별도로 보관하세요.'
 } catch {
  Write-Host '복구 키 검증을 완료하지 못했습니다. NAS 로그인, 최근 백업 상태, 저장 장치의 쓰기 권한을 확인하세요.'
