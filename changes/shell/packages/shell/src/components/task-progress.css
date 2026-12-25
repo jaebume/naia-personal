@@ -1,0 +1,68 @@
+.naia-task {
+	flex: 0 0 auto;
+	margin: 4px 10px;
+	padding: 8px 10px;
+	border: 1px solid var(--border-color);
+	border-left: 3px solid var(--accent);
+	border-radius: 12px;
+	background: var(--accent-bg);
+	color: var(--text-primary);
+	font-size: 12px;
+	line-height: 1.55;
+	max-height: min(34vh, 230px);
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+.naia-task .task-line {
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+	align-items: center;
+}
+.naia-task strong {
+	font-size: 13px;
+}
+.naia-task time {
+	color: var(--text-secondary);
+	font-variant-numeric: tabular-nums;
+}
+.naia-task button {
+	padding: 4px 7px;
+	border: 1px solid var(--border-color);
+	border-radius: 7px;
+	color: inherit;
+	background: var(--glass-bg, transparent);
+	font: inherit;
+	cursor: pointer;
+}
+.naia-task button:hover {
+	background: var(--accent-bg);
+}
+.naia-task button:last-child {
+	margin-left: auto;
+}
+.naia-task p,
+.naia-task ol {
+	margin: 5px 0;
+	list-style: none;
+	padding: 0;
+}
+.naia-task ol {
+	max-height: 105px;
+	overflow: auto;
+}
+.naia-task .task-answer {
+	white-space: pre-wrap;
+	max-height: 92px;
+	overflow: auto;
+	user-select: text;
+}
+.naia-task [data-state="done"] {
+	color: light-dark(#076556, #73dcc0);
+}
+.naia-task [data-state="failed"] {
+	color: light-dark(#9a2d27, #ff9890);
+}
+.naia-task [data-state="waiting"] {
+	color: var(--text-secondary);
+}

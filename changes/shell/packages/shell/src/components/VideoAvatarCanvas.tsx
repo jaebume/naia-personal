@@ -1,0 +1,206 @@
+// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useRef, useState } from "react";
+import { getAdkPath, toLocalBlobUrl } from "../lib/adk-store";
+import {
+	clearCameraActions,
+	registerCameraActions,
+} from "../lib/avatar/camera-actions";
+import { PrebakedAvatarRenderer } from "../lib/avatar/prebaked-renderer";
+import { readPortraitLevel } from "../lib/voice/audio-queue";
+import { getLocale, t } from "../lib/i18n";
+import {
+	UI_PREFERENCE_KEYS,
+	patchUiPreferences,
+	useUiPreference,
+} from "../lib/ui-preferences";
+import {
+	type NvaManifest,
+	isPrebakedNvaManifest,
+	parseNvaManifest,
+	resolveNvaAssetPath,
+} from "../lib/nva";
+import { useAvatarStore } from "../stores/avatar";
+import { useCascadeAvatarStore } from "../stores/cascade-avatar";
+
+interface VideoAvatarCanvasProps {
+	nvaModel?: string;
+}
+type Mode = "loading" | "prebaked" | "error";
+interface NvaPan {
+	x: number;
+	y: number;
+}
+const DEFAULT_NVA_PAN: NvaPan = { x: 0, y: 0 };
+function videoTransform(pan: NvaPan): string {
+	return `translate(calc(var(--naia-width, 320px) / 2 - 50vw + ${pan.x}px), ${pan.y}px)`;
+}
+const VIDEO_STYLE = {
+	maxWidth: "min(100%, 56vh)",
+	maxHeight: "92%",
+	objectFit: "contain" as const,
+};
+
+/** GPU 없는 pre-baked NVA player. retired server-side avatar/cascade를 시작하지 않는다. */
+export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
+	const setLoaded = useAvatarStore((state) => state.setLoaded);
+	const [mode, setMode] = useState<Mode>("loading");
+	const [error, setError] = useState("");
+	const [manifest, setManifest] = useState<NvaManifest | null>(null);
+	const [bundleDir, setBundleDir] = useState("");
+	const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+	const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
+	const persistedPan = useUiPreference<NvaPan>(
+		UI_PREFERENCE_KEYS.nvaPan,
+		DEFAULT_NVA_PAN,
+	);
+	const [pan, setPan] = useState<NvaPan>(persistedPan);
+	useEffect(() => setPan(persistedPan), [persistedPan]);
+	const panRef = useRef(pan);
+	panRef.current = pan;
+
+	useEffect(() => {
+		registerCameraActions({
+			rotate: () => {},
+			pan: (dx, dy) =>
+				setPan((current) => ({ x: current.x + dx, y: current.y + dy })),
+			reset: () => {
+				setPan({ x: 0, y: 0 });
+				void patchUiPreferences({ [UI_PREFERENCE_KEYS.nvaPan]: undefined });
+			},
+			save: () =>
+				void patchUiPreferences({
+					[UI_PREFERENCE_KEYS.nvaPan]: panRef.current,
+				}),
+		});
+		return () => clearCameraActions();
+	}, []);
+
+	useEffect(() => {
+		let disposed = false;
+		setMode("loading");
+		setError("");
+		setManifest(null);
+		setLoaded(false);
+		useCascadeAvatarStore.getState().setNvaLoadError(null);
+		const adkPath = getAdkPath();
+		if (!adkPath || !nvaModel) {
+			setError("missing-nva-model");
+			setMode("error");
+			useCascadeAvatarStore.getState().setNvaLoadError("missing-nva-model");
+			return;
+		}
+		const bundleName =
+			nvaModel.split(/[/\\]/).filter(Boolean).pop() ?? nvaModel;
+		const sep = adkPath.includes("\\") ? "\\" : "/";
+		const directory = `${adkPath}${sep}naia-settings${sep}nva-files${sep}${bundleName}`;
+		void invoke<string>("read_local_binary", {
+			path: `${directory}${sep}manifest.json`,
+			allowedBase: adkPath,
+		})
+			.then((base64) => {
+				const raw = atob(base64);
+				const parsed = parseNvaManifest(
+					new TextDecoder().decode(
+						Uint8Array.from(raw, (char) => char.charCodeAt(0)),
+					),
+				);
+				if (!isPrebakedNvaManifest(parsed))
+					throw new Error("NVA requires vrm_slots prebaked WebM assets");
+				if (!disposed) {
+					setBundleDir(directory);
+					setManifest(parsed);
+				}
+			})
+			.catch((cause) => {
+				if (!disposed) {
+					setError(String(cause));
+					setMode("error");
+					useCascadeAvatarStore.getState().setNvaLoadError(String(cause));
+				}
+			});
+		return () => {
+			disposed = true;
+		};
+	}, [nvaModel, setLoaded]);
+
+	useEffect(() => {
+		if (!video || !canvas || !manifest || !bundleDir) return;
+		canvas.width = manifest.canvas.width;
+		canvas.height = manifest.canvas.height;
+		const urls = new Map<string, string>();
+		const renderer = new PrebakedAvatarRenderer({
+			manifest,
+			locale: getLocale(),
+			resolveAssetUrl: async (relativePath) => {
+				const cached = urls.get(relativePath);
+				if (cached) return cached;
+				const url = await toLocalBlobUrl(
+					resolveNvaAssetPath(bundleDir, relativePath),
+				);
+				urls.set(relativePath, url);
+				return url;
+			},
+			onSpeaking: (speaking) => useAvatarStore.getState().setSpeaking(speaking),
+			emotion: () => useAvatarStore.getState().currentEmotion,
+			voiceLevel: readPortraitLevel,
+		});
+		renderer.start(video, canvas);
+		useCascadeAvatarStore.getState().setRenderer(renderer);
+		useCascadeAvatarStore.getState().setNvaLoadError(null);
+		setMode("prebaked");
+		setLoaded(true);
+		return () => {
+			renderer.stop();
+			if (useCascadeAvatarStore.getState().renderer === renderer)
+				useCascadeAvatarStore.getState().setRenderer(null);
+			for (const url of urls.values())
+				if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+		};
+	}, [video, canvas, manifest, bundleDir, setLoaded]);
+
+	return (
+		<div
+			data-video-avatar
+			data-nva-model={nvaModel ?? ""}
+			data-video-avatar-mode={mode}
+			data-video-avatar-loaded={mode === "prebaked" ? "true" : "false"}
+			data-video-avatar-error={error}
+			style={{
+				position: "relative",
+				width: "100%",
+				height: "100%",
+				overflow: "hidden",
+				display: "grid",
+				placeItems: "center",
+			}}
+		>
+			{/* Hidden decode buffer — never shown directly (mp4 talking clips have no
+			    alpha, so the visible surface is always the composited canvas below). */}
+			{/* biome-ignore lint/a11y/useMediaCaption: speech text is already rendered in the chat transcript. */}
+			<video
+				ref={setVideo}
+				playsInline
+				style={{
+					position: "absolute",
+					width: 1,
+					height: 1,
+					opacity: 0,
+					pointerEvents: "none",
+				}}
+			/>
+			<canvas
+				ref={setCanvas}
+				data-video-avatar-prebaked
+				style={{ ...VIDEO_STYLE, transform: videoTransform(pan) }}
+			/>
+			{mode !== "prebaked" && (
+				<output data-video-avatar-status={mode} aria-live="polite">
+					{mode === "loading"
+						? t("avatar.videoLoading")
+						: t("avatar.videoFailed")}
+				</output>
+			)}
+		</div>
+	);
+}

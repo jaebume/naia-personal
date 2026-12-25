@@ -1,0 +1,422 @@
+// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	AudioQueue,
+	PcmStreamSource,
+	readPortraitLevel,
+	wavDurationSeconds,
+} from "../audio-queue";
+
+class FakeAudio {
+	static instances: FakeAudio[] = [];
+	static playImpl: () => Promise<void> = () => Promise.resolve();
+	onplay: (() => void) | null = null;
+	onended: (() => void) | null = null;
+	onerror: ((event: Event) => void) | null = null;
+	src: string;
+	currentTime = 0;
+	readyState = 4;
+	paused = false;
+	pause = vi.fn();
+	play = vi.fn<() => Promise<void>>(() => FakeAudio.playImpl());
+
+	constructor(src: string) {
+		this.src = src;
+		FakeAudio.instances.push(this);
+	}
+}
+
+describe("AudioQueue sentence callbacks", () => {
+	beforeEach(() => {
+		FakeAudio.instances = [];
+		FakeAudio.playImpl = () => Promise.resolve();
+		vi.stubGlobal("Audio", FakeAudio);
+	});
+
+	it("advances only once when play rejection and error both fire", async () => {
+		const unavailable = vi.fn();
+		const queue = new AudioQueue();
+		FakeAudio.playImpl = () => Promise.reject(new Error("blocked"));
+		queue.enqueue("first", { onPlaybackUnavailable: unavailable });
+		queue.enqueue("second");
+		const first = FakeAudio.instances[0];
+		await Promise.resolve();
+		await Promise.resolve();
+		first.onerror?.(new Event("error"));
+		await Promise.resolve();
+		expect(unavailable).toHaveBeenCalledTimes(1);
+		expect(FakeAudio.instances).toHaveLength(2);
+	});
+
+	it("ignores stale playback callbacks after clear", () => {
+		const started = vi.fn();
+		const unavailable = vi.fn();
+		const queue = new AudioQueue();
+		queue.enqueue("first", {
+			onPlaybackStart: started,
+			onPlaybackUnavailable: unavailable,
+		});
+		const first = FakeAudio.instances[0];
+		queue.clear();
+		first.onplay?.();
+		first.onerror?.(new Event("error"));
+		expect(started).not.toHaveBeenCalled();
+		expect(unavailable).not.toHaveBeenCalled();
+	});
+
+	it("prebuffers queued sentences until playback is resumed", () => {
+		const queue = new AudioQueue();
+		queue.pauseBeforePlayback();
+		queue.enqueue("first");
+		queue.enqueue("second");
+		expect(FakeAudio.instances).toHaveLength(0);
+		queue.resumePlayback();
+		expect(FakeAudio.instances).toHaveLength(1);
+	});
+
+	it("reads PCM duration from a RIFF/WAVE payload", () => {
+		const pcmBytes = 48_000;
+		const bytes = new Uint8Array(44 + pcmBytes);
+		const view = new DataView(bytes.buffer);
+		const chunks = [
+			[0, "RIFF"],
+			[8, "WAVE"],
+			[12, "fmt "],
+			[36, "data"],
+		] as const;
+		for (const [offset, text] of chunks) {
+			for (let i = 0; i < text.length; i++)
+				bytes[offset + i] = text.charCodeAt(i);
+		}
+		view.setUint32(4, bytes.length - 8, true);
+		view.setUint32(16, 16, true);
+		view.setUint16(20, 1, true);
+		view.setUint16(22, 1, true);
+		view.setUint32(24, 24_000, true);
+		view.setUint32(28, 48_000, true);
+		view.setUint16(32, 2, true);
+		view.setUint16(34, 16, true);
+		view.setUint32(40, pcmBytes, true);
+		let binary = "";
+		for (const byte of bytes) binary += String.fromCharCode(byte);
+		expect(wavDurationSeconds(btoa(binary))).toBe(1);
+	});
+});
+
+/** Minimal Web Audio doubles — jsdom has no AudioContext. */
+class FakeBufferSource {
+	buffer: { duration: number } | null = null;
+	onended: (() => void) | null = null;
+	startedAt: number | null = null;
+	stopped = false;
+	connect = vi.fn();
+	start(at: number) {
+		this.startedAt = at;
+	}
+	stop() {
+		this.stopped = true;
+	}
+}
+
+class FakeAudioContext {
+	static sources: FakeBufferSource[] = [];
+	static now = 0;
+	state = "running";
+	destination = {};
+	resume = vi.fn(async () => {});
+	get currentTime() {
+		return FakeAudioContext.now;
+	}
+	createBuffer(_channels: number, length: number, rate: number) {
+		return {
+			duration: length / rate,
+			getChannelData: () => new Float32Array(length),
+		};
+	}
+	createBufferSource() {
+		const source = new FakeBufferSource();
+		FakeAudioContext.sources.push(source);
+		return source;
+	}
+}
+
+const pcm = (...samples: number[]) => Int16Array.from(samples);
+
+describe("PcmStreamSource (streaming TTS contract)", () => {
+	it("replays buffered chunks to a late subscriber and ends exactly once", () => {
+		const stream = new PcmStreamSource(24_000);
+		stream.push(pcm(1, 2));
+		stream.push(pcm(3));
+		const received: number[] = [];
+		let ended = 0;
+		stream.subscribe(
+			(chunk) => received.push(...chunk),
+			() => ended++,
+		);
+		// Chunks that arrived before the subscriber must not be lost.
+		expect(received).toEqual([1, 2, 3]);
+		expect(ended).toBe(0);
+		stream.push(pcm(4));
+		expect(received).toEqual([1, 2, 3, 4]);
+		stream.end();
+		stream.push(pcm(5));
+		stream.end();
+		expect(received).toEqual([1, 2, 3, 4]);
+		expect(ended).toBe(1);
+	});
+
+	it("signals a failed stream to a subscriber that arrives afterwards", () => {
+		const stream = new PcmStreamSource(24_000);
+		stream.fail();
+		let ended = 0;
+		stream.subscribe(
+			() => {},
+			() => ended++,
+		);
+		expect(ended).toBe(1);
+		expect(stream.failed).toBe(true);
+		expect(stream.chunks).toHaveLength(0);
+	});
+
+	it("stops delivering to a detached subscriber", () => {
+		const stream = new PcmStreamSource(24_000);
+		const received: number[] = [];
+		stream.subscribe(
+			(chunk) => received.push(...chunk),
+			() => {},
+		);
+		stream.push(pcm(7));
+		stream.unsubscribe();
+		stream.push(pcm(8));
+		expect(received).toEqual([7]);
+	});
+});
+
+describe("AudioQueue streamed PCM playback", () => {
+	beforeEach(() => {
+		FakeAudio.instances = [];
+		FakeAudio.playImpl = () => Promise.resolve();
+		FakeAudioContext.sources = [];
+		FakeAudioContext.now = 0;
+		vi.stubGlobal("Audio", FakeAudio);
+		vi.stubGlobal("AudioContext", FakeAudioContext);
+	});
+
+	it("holds a later stream until the earlier reserved sentence has played", () => {
+		const queue = new AudioQueue();
+		const stream = new PcmStreamSource(24_000);
+		const started = vi.fn();
+		queue.enqueueOrderedStream(1, stream, { onPlaybackStart: started });
+		stream.push(pcm(1, 2, 3));
+		// seq 1 must not jump ahead of the still-missing seq 0.
+		expect(FakeAudioContext.sources).toHaveLength(0);
+		expect(started).not.toHaveBeenCalled();
+
+		queue.enqueueOrdered(0, "first-sentence");
+		expect(FakeAudio.instances).toHaveLength(1);
+		expect(FakeAudioContext.sources).toHaveLength(0);
+
+		FakeAudio.instances[0].onended?.();
+		expect(FakeAudioContext.sources).toHaveLength(1);
+		expect(started).toHaveBeenCalledTimes(1);
+	});
+
+	it("reads only the scheduled PCM window and releases it on end or interrupt", () => {
+		const queue = new AudioQueue();
+		const stream = new PcmStreamSource(24_000);
+		queue.enqueueOrderedStream(0, stream);
+		stream.push(new Int16Array(2400).fill(3000));
+		stream.push(new Int16Array(2400));
+		stream.end();
+		expect(readPortraitLevel()).toBe(0); // scheduling lead
+		FakeAudioContext.now = 0.065;
+		expect(readPortraitLevel()).toBeCloseTo(0.513, 2);
+		FakeAudioContext.now = 0.15;
+		expect(readPortraitLevel()).toBe(0);
+		for (const source of FakeAudioContext.sources) source.onended?.();
+		expect(readPortraitLevel()).toBeNull();
+		const next = new PcmStreamSource();
+		queue.enqueueOrderedStream(1, next);
+		next.push(new Int16Array(2400).fill(-32768));
+		FakeAudioContext.now = 0.2;
+		expect(readPortraitLevel()).toBe(1);
+		queue.clear();
+		expect(readPortraitLevel()).toBeNull();
+	});
+
+	it("meters whole audio at the HTML element clock without changing the playback route", async () => {
+		const samples = new Float32Array(16000);
+		samples.fill(0.1, 8000);
+		const decode = vi.fn(async () => ({
+			sampleRate: 16000,
+			getChannelData: () => samples,
+		}));
+		vi.stubGlobal(
+			"OfflineAudioContext",
+			class {
+				decodeAudioData = decode;
+			},
+		);
+		const queue = new AudioQueue();
+		try {
+			const stream = new PcmStreamSource();
+			queue.enqueueOrderedStream(0, stream);
+			stream.endWithAudio("UklGRg==");
+			const audio = FakeAudio.instances[0];
+			audio.onplay?.();
+			expect(audio.play).toHaveBeenCalledTimes(1);
+			expect(readPortraitLevel()).toBeNull();
+			await vi.waitFor(() => expect(readPortraitLevel()).toBe(0));
+			audio.currentTime = 0.6;
+			expect(readPortraitLevel()).toBeCloseTo(0.564, 2);
+			audio.paused = true;
+			expect(readPortraitLevel()).toBe(0);
+			audio.onended?.();
+			expect(readPortraitLevel()).toBeNull();
+			expect(decode).toHaveBeenCalledTimes(1);
+			expect(FakeAudioContext.sources).toHaveLength(0);
+		} finally {
+			queue.destroy();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("ignores a late MP3 decode after clear", async () => {
+		let finish!: (value: unknown) => void;
+		const decode = vi.fn(
+			() =>
+				new Promise((resolve) => {
+					finish = resolve;
+				}),
+		);
+		vi.stubGlobal(
+			"OfflineAudioContext",
+			class {
+				decodeAudioData = decode;
+			},
+		);
+		const queue = new AudioQueue();
+		try {
+			queue.enqueue("SUQz");
+			FakeAudio.instances[0].onplay?.();
+			expect(decode).not.toHaveBeenCalled();
+			readPortraitLevel();
+			await Promise.resolve();
+			expect(decode).toHaveBeenCalledTimes(1);
+			queue.clear();
+			finish({ sampleRate: 16000, getChannelData: () => Float32Array.of(1) });
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(readPortraitLevel()).toBeNull();
+		} finally {
+			queue.destroy();
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("starts playback on the first chunk and schedules later chunks back-to-back", () => {
+		const onPlaybackStart = vi.fn();
+		const queue = new AudioQueue({ onPlaybackStart });
+		const stream = new PcmStreamSource(24_000);
+		const itemStart = vi.fn();
+		queue.enqueueOrderedStream(0, stream, { onPlaybackStart: itemStart });
+		stream.push(new Int16Array(2_400)); // 100 ms
+		expect(itemStart).toHaveBeenCalledTimes(1);
+		expect(onPlaybackStart).toHaveBeenCalledTimes(1);
+		stream.push(new Int16Array(2_400));
+		expect(itemStart).toHaveBeenCalledTimes(1); // only the first chunk starts
+		const [first, second] = FakeAudioContext.sources;
+		expect(first.startedAt).toBeGreaterThan(0);
+		// Gapless: the second chunk starts exactly where the first one ends.
+		expect(second.startedAt).toBeCloseTo((first.startedAt ?? 0) + 0.1, 5);
+	});
+
+	it("treats an empty stream as unavailable and advances to the next sentence", () => {
+		const queue = new AudioQueue();
+		const stream = new PcmStreamSource(24_000);
+		const unavailable = vi.fn();
+		queue.enqueueOrderedStream(0, stream, {
+			onPlaybackUnavailable: unavailable,
+		});
+		queue.enqueueOrdered(1, "second-sentence");
+		expect(FakeAudio.instances).toHaveLength(0);
+		stream.end();
+		expect(unavailable).toHaveBeenCalledTimes(1);
+		expect(FakeAudio.instances).toHaveLength(1);
+	});
+
+	it("keeps a base64 sentence behind a stream until its chunks have drained", () => {
+		const queue = new AudioQueue();
+		const stream = new PcmStreamSource(24_000);
+		queue.enqueueOrderedStream(0, stream);
+		queue.enqueueOrdered(1, "second-sentence");
+		stream.push(new Int16Array(2_400));
+		stream.end();
+		// end() alone must not cut the scheduled audio short.
+		expect(FakeAudio.instances).toHaveLength(0);
+		FakeAudioContext.sources[0].onended?.();
+		expect(FakeAudio.instances).toHaveLength(1);
+	});
+
+	it("stops scheduled sources on clear and ignores chunks that arrive later", () => {
+		const queue = new AudioQueue();
+		const stream = new PcmStreamSource(24_000);
+		const started = vi.fn();
+		queue.enqueueOrderedStream(0, stream, { onPlaybackStart: started });
+		stream.push(new Int16Array(2_400));
+		expect(FakeAudioContext.sources).toHaveLength(1);
+		queue.clear();
+		expect(FakeAudioContext.sources[0].stopped).toBe(true);
+		stream.push(new Int16Array(2_400));
+		expect(FakeAudioContext.sources).toHaveLength(1);
+		expect(started).toHaveBeenCalledTimes(1);
+	});
+
+	it("#688: a stream slot that ends with whole audio plays that audio in its own order", () => {
+		const queuePlaybackStart = vi.fn();
+		const queue = new AudioQueue({ onPlaybackStart: queuePlaybackStart });
+		const a0 = vi.fn();
+		const a1 = vi.fn();
+		const s0 = new PcmStreamSource(24_000);
+		const s1 = new PcmStreamSource(24_000);
+		const seq0 = queue.reserveSeq();
+		const seq1 = queue.reserveSeq();
+		expect(seq0).toBe(0);
+		expect(seq1).toBe(1);
+		queue.enqueueOrderedStream(0, s0, { onPlaybackStart: a0 });
+		queue.enqueueOrderedStream(1, s1, { onPlaybackStart: a1 });
+		s0.endWithAudio("UklGRAAA");
+		s1.endWithAudio("UklGRBBB");
+		expect(FakeAudio.instances).toHaveLength(1);
+		expect(FakeAudio.instances[0].src).toContain("UklGRAAA");
+		FakeAudio.instances[0].onplay?.();
+		expect(a0).toHaveBeenCalledTimes(1);
+		expect(queuePlaybackStart).toHaveBeenCalledTimes(1);
+		FakeAudio.instances[0].onended?.();
+		expect(FakeAudio.instances).toHaveLength(2);
+		expect(FakeAudio.instances[1].src).toContain("UklGRBBB");
+	});
+
+	it("#688: whole audio on a paused queue plays after resumePlayback", () => {
+		const queue = new AudioQueue();
+		queue.pauseBeforePlayback();
+		const stream = new PcmStreamSource(24_000);
+		queue.enqueueOrderedStream(0, stream);
+		stream.endWithAudio("UklGR_PAUSED");
+		expect(FakeAudio.instances).toHaveLength(0);
+		queue.resumePlayback();
+		expect(FakeAudio.instances).toHaveLength(1);
+		expect(FakeAudio.instances[0].src).toContain("UklGR_PAUSED");
+	});
+
+	it("treats a failed stream without whole audio as unavailable", () => {
+		const queue = new AudioQueue();
+		const stream = new PcmStreamSource(24_000);
+		const unavailable = vi.fn();
+		queue.enqueueOrderedStream(0, stream, {
+			onPlaybackUnavailable: unavailable,
+		});
+		stream.fail();
+		expect(unavailable).toHaveBeenCalledTimes(1);
+	});
+});

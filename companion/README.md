@@ -1,0 +1,64 @@
+# Naia Windows 동반 도구
+
+Windows x64용 모바일 웹, 로컬 음성 서버, 전용 Chrome과 AIChat 연결 소스입니다. 데스크톱 앱은 상위 프로젝트의 `shell`과 `agent`에서 별도로 빌드합니다. 외부 의존성과 자료의 출처는 [원출처와 라이선스](SOURCES.md)에 정리했습니다.
+
+## 빌드와 격리 시험
+
+Windows 11, Go 1.27.5, Node.js 22.24.0, 64비트 CPython 3.14와 Tk 환경을 기준으로 합니다. 새 체크아웃의 이 폴더에서 PowerShell을 실행합니다. npm 설치와 첫 Go 빌드는 패키지 레지스트리 또는 준비된 의존성 캐시가 필요합니다.
+
+```powershell
+python -I -B -X utf8 check.py
+Set-Location mobile
+npm install --ignore-scripts --no-audit --no-fund
+node build.cjs
+Set-Location .build
+$env:CGO_ENABLED='0'
+$env:GOTOOLCHAIN='local'
+go test -mod=readonly -count=1 .
+go build -mod=readonly -trimpath -ldflags '-s -w' -o mobile-private.exe .
+node ..\progress-check.cjs
+```
+
+`check.py`는 임시 폴더에 복사한 모듈만 불러와 기본 승인 상태, 등록 전 차단, URL 검사, 시각 읽기와 PCM 인코딩을 확인합니다. 마지막 브라우저 시험에는 Program Files에 설치된 Chrome이 필요합니다. 임시 컨텍스트와 가짜 응답을 사용합니다. 실제 계정이나 모델은 필요 없습니다.
+
+`build.cjs`는 새 출력 폴더에 모바일 소스와 Go 임베드 자료를 준비합니다. 기존 폴더는 덮어쓰지 않습니다. 다시 빌드하려면 `node build.cjs .build-next`처럼 새 이름을 지정하고 그 폴더에서 Go 명령을 실행합니다. 기본값은 모바일 아바타 목록이 비어 있습니다. 아바타를 쓰려면 빌드 전에 다음 변수를 지정합니다.
+
+- `NAIA_SHELL_SOURCE`는 Naia Shell 소스 루트입니다. 기본 위치는 `mobile`을 기준으로 `../../shell`입니다.
+- `NAIA_PORTRAIT_DIR`는 사용자가 검토한 NVA 폴더만 담은 별도 디렉터리입니다. `build.cjs`에 나열한 이름과 클립 규격만 지원합니다. 빌드 시 클립 해시와 렌더링 메타데이터가 생성됩니다. 실행 시에는 데스크톱에서 선택한 같은 클립의 해시를 확인합니다. 개인 자료로 만든 실행 파일과 빌드 결과를 공개하지 마세요.
+
+## 개인 실행 폴더
+
+저장소 밖에 현재 Windows 사용자만 관리하는 새 경로를 만드세요. 기존 설치 폴더에 덮어쓰지 마세요. 실행 시 기기 등록 파일, TLS 상태, 전용 브라우저 프로필, 승인 기록과 대화가 생성될 수 있습니다. 개인 실행 폴더와 백업은 버전 관리와 동기화에서 제외하세요.
+
+| 위치 | 준비할 파일 |
+| --- | --- |
+| `mobile` | 빌드한 `mobile-private.exe`와 소스의 `Naia-Mobile.pyw`. 빈 폴더 `empty`와 `작업실`도 만듭니다. |
+| `naia-access` | Python과 CJS 파일, `codex-only/codex.cmd`. 이 폴더는 모바일 승인 파이프에도 사용합니다. |
+| `pulip` | 이 폴더의 소스, 잠금 파일과 아래의 `engine`. 개인 발음 사전은 `dictionary.example.txt`를 `발음사전.txt`로 복사해 만듭니다. |
+| `whisper` | Python 파일과 아래의 실행기·모델. `temp`에 일시적 음성 파일이 생깁니다. |
+| 루트 | 선택 도구 `Naia-Models.pyw`. 데스크톱을 종료한 뒤 모델을 변경하며, 설정 백업도 비공개로 유지하세요. |
+
+데스크톱은 `%LOCALAPPDATA%\Naia\naia-shell.exe`, Codex CLI는 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`, 기본 Python은 `%LOCALAPPDATA%\Programs\Python\Python314\python.exe` 기준입니다. ADK와 `.naia\adk-path`는 사용자 홈의 `naia-adk`를 가리켜야 합니다. 모바일 대화는 해당 ADK의 Codex 설정과 공유 대화 폴더를 사용합니다. 외부 모델 사용에는 가입 계정과 비용이 필요할 수 있습니다.
+
+## 한국어 음성
+
+1. [원출처와 라이선스](SOURCES.md)의 PulipTTS 버전에서 `examples`의 Python 파일 두 개와 사전 JSON, 루트의 `LICENSE`, `NOTICE`, `README.md`를 `pulip/engine` 바로 아래에 놓습니다. `docs/assets/model.int8.onnx.gz`를 풀어 같은 폴더에 `model.int8.onnx`로 저장합니다. 파일 해시는 `engine.sha256`과 일치해야 합니다.
+2. Whisper 실행 파일과 필수 DLL을 `whisper/bin/b5907/Release`에 두고 `whisper/models/ggml-small-q5_1.bin`을 준비합니다. [무결성 정보](SOURCES.md)를 확인하세요.
+3. 개인 실행 폴더에서 다음 명령을 실행합니다.
+
+```powershell
+python -m venv pulip\env
+.\pulip\env\Scripts\python.exe -m pip install --only-binary=:all: --require-hashes -r pulip\requirements.lock
+.\pulip\env\Scripts\pythonw.exe -I -B -X utf8 pulip\Naia-Pulip.pyw
+```
+
+런처에서 시작하면 로컬 TTS, STT와 데스크톱을 엽니다. 합성은 `http://127.0.0.1:18243/v1/audio/speech`, 인식은 `http://127.0.0.1:18242/v1/audio/transcriptions`입니다. 데스크톱 음성 설정에서 해당 로컬 서버를 선택합니다. STT만 필요하면 `whisper/Naia-Voice.pyw`를 사용할 수 있습니다. 로컬 음성 포트는 외부에 공개하지 마세요.
+
+## 선택 기능과 첫 연결
+
+- **AIChat·Chrome**에 연결하려면 API `/api/v1/agent`와 `naia` 에이전트를 지원하는 서버가 필요합니다. 기본 경로에 설치된 Node.js, Chrome과 데스크톱의 `agent/node_modules/playwright`를 사용합니다. 에이전트가 MCP 명령을 공백으로 나누므로 이 기능은 Python과 개인 실행 폴더 경로에 공백이 없어야 합니다.
+- 개인 실행 폴더의 로컬 콘솔에서 `python -I -B -X utf8 naia-access\vault.py`를 실행합니다. 서버 호스트, 방 ID, 허용할 비서 ID를 입력하고 마지막 프롬프트에서만 토큰을 입력합니다. 워크스페이스나 명령 인수에 토큰을 기록하지 마세요. 새 등록은 현재 Windows 사용자의 DPAPI로 저장되며 기존 등록을 덮어쓰지 않습니다. 이 사본의 등록 형식은 기존 설치와 다릅니다.
+- 등록 후 풀잎 런처로 데스크톱을 시작하면 해당 세션에서만 전용 MCP를 사용합니다. AIChat 자동 참여, 게시, 호출과 첨부는 기본으로 꺼져 있습니다. 자동 참여를 켜면 선택한 방의 대화 일부가 Codex로 전달되고 실제 게시 또는 다른 비서 호출이 발생할 수 있습니다.
+- **모바일**은 `pythonw -I -B -X utf8 mobile\Naia-Mobile.pyw`로 시작합니다. PC와 휴대폰에서 같은 Tailscale 계정을 사용하세요. MagicDNS와 HTTPS 인증서가 필요합니다. 같은 계정의 휴대폰 한 대만 온라인에 두고 등록 화면에서 일회용 코드를 직접 입력합니다. 브라우저 키를 잃어버린 경우 PC에서 브라우저 재등록을 사용합니다.
+- 모바일 `/chat`은 PC 서비스가 켜져 있는 동안 계속됩니다. 상태는 전면에서 약 2.2초마다 확인하고 30초마다 알립니다. 5분간 감지된 활동이 없거나 총 1시간이 지나면 중단합니다. 최근 결과 한 건은 최대 한 시간 보관합니다. 이미 실행된 외부 동작은 중단해도 되돌아가지 않습니다. 일반 대화와 첨부를 보내면 요청 내용이 설정된 Codex로 전달됩니다.
+

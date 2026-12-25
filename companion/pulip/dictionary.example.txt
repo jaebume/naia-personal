@@ -1,0 +1,3 @@
+# Example only. Copy to the private runtime as 발음사전.txt.
+Naia=나이아
+18:00=오후 여섯 시

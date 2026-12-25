@@ -1,0 +1,218 @@
+{
+  "pins": {
+    "shell": "ebbcc67bebbec949851de6be52f9e31377b19d04",
+    "agent": "53f0d887132cb31df2ea079a236945e10912a7f1"
+  },
+  "files": [
+    {
+      "repo": "shell",
+      "path": "docs/requirements.md",
+      "sha256": "06a702e3fdca5bc3c716416eeb9d2d4601102500cf3dc5c7423757a99ee7cea8",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "docs/user-scenarios.md",
+      "sha256": "b4a8613342d96235bb79a31e6d8f6af65f0d8341685394348fecfd91b80913be",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/e2e/chat-tools.spec.ts",
+      "sha256": "8e6f70b4f0e656d3fe5c8c0a186f761f626b89a627b372f3762f3de2086b5b3b",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src-tauri/build.rs",
+      "sha256": "d0571a0ca56e551385791aea104c94e95188dfba251bfdd432a33b0b59c4321f",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/AppMainContent.tsx",
+      "sha256": "2062e9908ca76b4313f54282f05c9068201d56d5e4fd13e330048d1072f6a98b",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/ChatArea.tsx",
+      "sha256": "192f97368157502387953b71385ddf41cba412a0ed9b453528297e38dc5155af",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/FloatingChat.tsx",
+      "sha256": "073930637a0a9bc65b59f9e82cda89d02ab1f4cbb68cba2551f4ab1e2763f14c",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/TaskProgress.tsx",
+      "sha256": "237b9b78ec156102d74f764fc1259790c672f63942df869a1c050873f35c7dd6",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/VideoAvatarCanvas.tsx",
+      "sha256": "f02b8c4feab9727b1f0f19a07022e7eebb8df781e52ae153aa7b28b171b86462",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/chat-presentation.test.ts",
+      "sha256": "adb77be01f5c861b790c0e0264ca7b5b90d1b08fb648064a0a8aced1048f2a23",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/floating-geometry.ts",
+      "sha256": "037742cf2c5e47749e74756e456bf1cbdc60ce9a10b79c6eb6897eed6b2b56a9",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/task-progress.css",
+      "sha256": "489029eaa27269e0db389ca0f044f7bd7bc39b594cc763742fd899c31db28fce",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/read-chat-file.test.ts",
+      "sha256": "b1544fc60a5b9857d4490225a213fd113cc36b7e4eb95b2f632b0fa98911c113",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/task-progress.test.ts",
+      "sha256": "e1be76834f67666834d24ec20bb38131db5e63d1ad6a2f7843ce1137fc51525e",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/__tests__/portrait-face.test.ts",
+      "sha256": "1a21ac90638e85da5f118504de65fa43b4ce117358697a25f92084cce9c62e77",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/portrait-face.ts",
+      "sha256": "9e71e17cd9d13725b1dce9e8d94216f7daa89143ed8b3a2bd8ca9279a0c85e3e",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/prebaked-renderer.ts",
+      "sha256": "562729005a59f3968a6facad019250c3a315ba3dc9acbd8fb06e352595abecfa",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/chat-service.ts",
+      "sha256": "bbd5f43f2448714b9205da3f7bee0482d932cd67046e68543e329f22d302ec00",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/read-chat-file.ts",
+      "sha256": "e64959e3861a4473233372261fdaa3ec50f791398c1b1e07db4342bdbbd50b44",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/task-progress.ts",
+      "sha256": "f207678bc3af7b5bd77daa402db201b2c71ab23823fde641993de3f7a03da553",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/voice/__tests__/audio-queue.test.ts",
+      "sha256": "479b2d1be02b3704fb1a8c4c4f9ecbfeb9448cc5580f5851baf71e77e0b7bc1b",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/voice/audio-queue.ts",
+      "sha256": "a2096a1c67a0f381216eb714cb04536f80916586301fc41f8409ee22162c420d",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/styles/global.css",
+      "sha256": "6afc10e99d40441b08d081e17119d0c9ef0f095cfc1b48a382a90e63c6ec8a55",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "docs/requirements.md",
+      "sha256": "3a5a9463f976e16c9bda1e6a3d0496a7a803ed4728938f2cfd212b861eaebf2f",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "docs/user-scenarios.md",
+      "sha256": "c9550446327a80a0752132415cca777bdabe34d4d65b3bcdb941cb5f4209537f",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/adapters/codex-app-server-provider.ts",
+      "sha256": "938f4fea56942f2dfed08a979164c62c0a27d68172dab5be15613d36f846e1d4",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/adapters/grpc/grpc-codec.ts",
+      "sha256": "4d766907635037c1f3d1426b96c5d8d27abb92504688a458400e7e4d12931cb8",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/adapters/grpc/grpc-server.ts",
+      "sha256": "ab0270163830ba8f41bf339731c940135fd8247f90d33381ff6d997f4bb05e2d",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/adapters/protocol.ts",
+      "sha256": "75c7663ee2232b06b6b84535d483d1a18cf605c189714f3f6680099665de6873",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/adapters/turn-progress.ts",
+      "sha256": "29c396b6dfac2d2ee38669b6ff8315098e2c4dbcb4d8d86b50310157ac86692f",
+      "modified": false
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/app/chat-turn-handler.ts",
+      "sha256": "536513d649f34a4d5f8a4bbf9027727f51a051b142ad3df90b1910b5a6714d26",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/domain/chat.ts",
+      "sha256": "5046c02edef8c6225d02abe8ea0625ac22abce6640de50e7c5885b9b2dc0bb2e",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/ports/uc1.ts",
+      "sha256": "d606c61159dec2c5936afe7671043cca3f415b9697bdf8224d97c4b229447e22",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/codex-app-server-provider.contract.test.ts",
+      "sha256": "f718deec740a2b62a038d2498aca80ad1fb1427ad026d0576f5f27debc1934da",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/uc1-agent.contract.test.ts",
+      "sha256": "e92d3f7a0ed180e01d96ceb4d227177522680f553341b647d21a725f17a11792",
+      "modified": true
+    }
+  ]
+}
