@@ -107,6 +107,23 @@ describe("FR-CODEX-START", () => {
       stdin:new PassThrough(), stdout:new PassThrough(), stderr:new PassThrough(), kill:vi.fn(),
     });
   }
+  it.each(["queued","delivered"])("does not execute a %s request after losing the result channel",async phase=>{
+    const child=pipes(),peer=await makeCodexRpcPeer(async()=>child as unknown as ChildProcessWithoutNullStreams);
+    const invoke=vi.fn(async()=>({output:"unused"}));
+    const command={id:8,method:"item/tool/call",params:{threadId:"t",turnId:"r",tool:"demo",arguments:{}}};
+    child.stdout.write(JSON.stringify(command)+"\n");
+    if (phase==="queued") child.emit("exit",1);
+    const read=runCodexAppServerTurn({
+      prompt:"synthetic",model:"dummy",tools:[{name:"demo",description:"fixture",parameters:{}}],executeTool:invoke,
+    },async()=>({...peer,notify(){},async request(){return {thread:{id:"t"},turn:{id:"r"}};}}))[Symbol.asyncIterator]();
+    if (phase==="delivered") {
+      expect((await read.next()).value.kind).toBe("toolUse");
+      child.emit("exit",1);
+    }
+    await expect(read.next()).rejects.toThrow("result channel closed");
+    expect(invoke).not.toHaveBeenCalled();
+    peer.close();
+  });
   it("drains stderr and rejects pending requests on close exactly once",async()=>{
     const child=pipes(),peer=await makeCodexRpcPeer(async()=>child as unknown as ChildProcessWithoutNullStreams);
     child.stderr.write(Buffer.alloc(1024*1024,65));

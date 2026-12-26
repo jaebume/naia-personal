@@ -33,7 +33,7 @@ function shouldLog(level: LogLevel): boolean {
 
 // Strip sensitive fields before either the console or the native bridge sees them.
 const privateField =
-	/^(?:api[-_]?key|authorization|cookie|set-cookie|access[-_]?token|refresh[-_]?token|token|secret|password|prompt|systemPrompt|transcript|sentences|textPreview|text|content|toolArgs|toolResult|args|body)$/i;
+	/^(?:api[-_]?key|authorization|cookie|set-cookie|access[-_]?token|refresh[-_]?token|token|secret|password|prompt|systemPrompt|transcript|sentences|textPreview|text|content|toolArgs|toolResult|args|body|result)$/i;
 function scrub(s: string) {
 	return s
 		.replace(/\bBearer\s+[\w.+~\/=:-]+/gi, "Bearer [redacted]")

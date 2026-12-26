@@ -3,6 +3,7 @@
 // → composition/도메인 불변(직교). proto↔domain 매핑은 grpc-codec(순수). transport 누수 없음(proto 타입은 이 adapter 안에만).
 import { existsSync } from "node:fs";
 import { TurnProgress, progressPrefix } from "../turn-progress.js";
+import { forgetDesktopFact } from "../reloadable-memory.js";
 import { timingSafeEqual } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,6 +100,8 @@ export interface GrpcServer {
 }
 
 type WritableStream = grpc.ServerWritableStream<unknown, unknown>;
+const factControl = process.env.NAIA_FACT_CONTROL;
+delete process.env.NAIA_FACT_CONTROL;
 
 export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
   const { diag } = deps;
@@ -123,7 +126,18 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
   };
   const safeLog = (m: string, c?: unknown) => { try { diag.log(m, c); } catch { /* egress no-throw 계약 보호 */ } };
   // requestId → 활성 Chat(server-stream) call. emit 라우팅 대상.
-  const active = new Map<string, WritableStream>();
+  // A detached job still owns its requestId until the terminal event. Keep
+  // only a tombstone, never the disconnected stream or its request payload.
+  const active = new Map<string, WritableStream | null>();
+  const liveStream = (id: string): WritableStream | undefined => {
+    const call = active.get(id);
+    if (!call) return;
+    if (call.cancelled || call.destroyed || call.writableEnded) {
+      active.set(id, null);
+      return;
+    }
+    return call;
+  };
   // sessionId → 장기 proactive activity subscription. activity terminal은 stream을 닫지 않는다.
   const activitySubscribers = new Map<string, WritableStream>();
   // ingress cb(단일 구독) — RPC 핸들러가 도메인 req 를 이리로 흘린다(stdio onLine 등가).
@@ -142,11 +156,14 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
   const egress: AgentEgressPort = {
     emit(requestId: string, e: AgentEmit): void {
       progress.record(requestId, e);
-      const call = active.get(requestId);
+      const call = liveStream(requestId);
       if (!call) {
         // Detached jobs still record progress. Logging every token here can
         // flood the log while the client is reconnecting.
-        if (e.kind === "finish" || e.kind === "error") safeLog("grpc detached stream ended", { kind: e.kind });
+        if (e.kind === "finish" || e.kind === "error") {
+          active.delete(requestId);
+          safeLog("grpc detached stream ended", { kind: e.kind });
+        }
         return;
       }
       try { call.write(emitToProto(requestId, e)); }
@@ -158,7 +175,7 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
     },
     emitCritical(requestId: string, e: AgentEmit): boolean {
       progress.record(requestId, e);
-      const call = active.get(requestId);
+      const call = liveStream(requestId);
       if (!call) {
         safeLog("grpc critical egress: 활성 stream 없음(드롭)", { requestId, kind: e.kind });
         return false;
@@ -225,6 +242,27 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
         try { call.write(emitToProto(req.requestId, { kind: "error", message: `중복 requestId: ${req.requestId}` })); call.end(); } catch { /* noop */ }
         return;
       }
+      if (req.kind === "toolRequest" && req.toolName === "naia.desktop.fact.remove") {
+        // Private native control. No credentials in tool arguments, logs or events.
+        const allowed = () => !call.cancelled && !call.destroyed;
+        const finish = (ok: boolean) => {
+          if (!allowed()) return;
+          try {
+            call.write(emitToProto(req.requestId,{kind:"logEntry",level:"memory",message:ok?"removed":"unconfirmed"}));
+            call.end();
+          } catch { /* closed */ }
+        };
+        try {
+          const proof = call.metadata.get("naia-fact-control")[0];
+          const raw = call.metadata.get("naia-fact-selection-bin")[0];
+          if (typeof proof !== "string" || !opaqueSecretEqual(factControl, proof) ||
+              !Buffer.isBuffer(raw) || raw.length > 4096) return finish(false);
+          const {path,id} = JSON.parse(raw.toString("utf8"));
+          if (typeof id !== "string" || typeof path !== "string") return finish(false);
+          void forgetDesktopFact(path, id, allowed).then(finish, () => finish(false));
+        } catch { finish(false); }
+        return;
+      }
       if (req.kind === "toolRequest" && req.toolName.startsWith(progressPrefix)) {
         const snapshot = progress.get(req.toolName.slice(progressPrefix.length));
         call.write(emitToProto(req.requestId, {kind:"logEntry",level:"task",message:JSON.stringify(snapshot)}));
@@ -240,7 +278,11 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
         }
       }
       active.set(req.requestId, call);
-      call.on("cancelled", () => { active.delete(req.requestId); });
+      const detach = () => {
+        if (active.get(req.requestId) === call) active.set(req.requestId, null);
+      };
+      call.once("cancelled", detach);
+      call.once("close", detach);
       diag.debug?.("grpc ingress(stream)", { kind: req.kind, requestId: req.requestId });
       onReq?.(req);
     };
@@ -565,7 +607,7 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
       }),
     shutdown: () =>
       new Promise<void>((resolve) => {
-        for (const [, call] of active) { try { call.end(); } catch { /* noop */ } }
+        for (const [, call] of active) { try { call?.end(); } catch { /* noop */ } }
         active.clear();
         for (const [sessionId, call] of activitySubscribers) {
           try { call.end(); } catch { /* noop */ }

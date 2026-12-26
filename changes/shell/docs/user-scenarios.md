@@ -1,6 +1,12 @@
 <!-- Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0 -->
 # 사용자 시나리오 (P01) + 테스트 커버리지 맵 — 2단계 산출물
 
+UC-PULIP · 풀잎으로 한국어 답변을 들을 때 사이트 이름과 날짜, 수량을 자연스럽게 듣고 화면에서 원문을 확인한다. 링크 경로와 검색어는 읽지 않는다.
+스트리밍 중 도메인, 버전이나 범위가 여러 조각으로 도착해도 이어 읽는다. sentence-chunker.test.ts에서 중간에 끊긴 주소와 긴 링크를 검증한다.
+Test Coverage Map — sentence-pipeline.test.ts에서 풀잎과 다른 음성의 전달값, 링크 제목, URL 정보 제거와 원문 보존을 비교한다. companion/pulip/test_pronunciation.py에서 사전, 단위, 시각과 예외 처리를 검증한다.
+
+UC-PERSONAL-RECOVERY · PC 사용자가 음성 패널을 숨기거나 대화를 전환할 때 이전 요청이 남지 않는다. 기억 삭제와 설정 변경은 성공 시에만 반영하고 목록이 비어도 NAS의 검증 결과를 확인한다. 좁은 화면에서도 긴 상태 문구를 줄바꿈하며 실패 안내는 접근성 알림으로 읽을 수 있다. 검증에는 설정·음성·채팅 단위 시험과 임시 작업공간 gRPC 저장·재시작 시험을 사용한다.
+
 UC-PROGRESS · 장시간 요청의 단계와 하위 작업을 보고, 연결이 끊기면 같은 요청의 결과를 재조회한다. 중단과 백그라운드 표시를 지원한다. 시험은 task-progress.test.ts 및 chat-tools.spec.ts에서 수행한다.
 
 ## UC-CHAT-FILE — 첨부 대화

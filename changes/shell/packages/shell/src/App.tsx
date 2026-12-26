@@ -50,6 +50,7 @@ import {
 	loadConfigWithSecrets,
 	mergeBootConfig,
 	migrateLabKeyToNaiaKey,
+	writePublicConfigCache,
 	migrateLegacyDna3OllamaModel,
 	migrateLiveProviderToUnifiedModel,
 	migrateSpeechStyleValues,
@@ -612,7 +613,7 @@ export function App() {
 				if (!fileConfig && !uiConfig) {
 					setTtsEnabled(false);
 					if (adkPath) {
-						localStorage.removeItem("naia-config");
+						writePublicConfigCache(null);
 						await hydrateUiPreferences(null, {
 							adkPath,
 							canPersist: false,
@@ -797,6 +798,8 @@ export function App() {
 		// Only acknowledge after the same two settings files have been flushed.
 		const deployUnlisten = listen("naia-deployment-request", async () => {
 			if (disposed || !configHydratedRef.current) return;
+			const idle = () => window.dispatchEvent(new Event("naia-before-deploy", { cancelable: true }));
+			if (!idle()) return;
 			const cfg = loadConfig();
 			if (!cfg) return;
 			if (debounceTimer) {
@@ -816,7 +819,7 @@ export function App() {
 				});
 				return;
 			}
-			if (!disposed) await invoke("deployment_saved");
+			if (!disposed && idle()) await invoke("deployment_saved");
 		}).catch(() => null);
 		const closeUnlistenPromise = getCurrentWindow()
 			.onCloseRequested(async (event) => {

@@ -1,0 +1,362 @@
+// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mockState = vi.hoisted(() => {
+	const states = new Map<string, Map<string, unknown>>();
+	const stateFor = (path: string): Map<string, unknown> => {
+		let state = states.get(path);
+		if (!state) {
+			state = new Map<string, unknown>();
+			states.set(path, state);
+		}
+		return state;
+	};
+	const reset = () => {
+		// Keep each existing Map alive because the mocked plugin store caches its
+		// object between tests, just like the production legacy-store promise.
+		for (const state of states.values()) state.clear();
+	};
+	const invoke = vi.fn(
+		async (
+			command: string,
+			args: Record<string, unknown> = {},
+		): Promise<unknown> => {
+			const path = String(args.expectedStorePath ?? "");
+			const state = stateFor(path);
+			const name = String(args.name ?? "");
+			if (command === "secure_store_get") return state.get(name) ?? null;
+			if (command === "secure_store_set") {
+				state.set(name, args.value);
+				return undefined;
+			}
+			if (command === "secure_store_delete") {
+				state.delete(name);
+				return undefined;
+			}
+			return undefined;
+		},
+	);
+	return { invoke, reset, stateFor };
+});
+
+vi.mock("@tauri-apps/api/core", () => ({
+	invoke: mockState.invoke,
+}));
+
+vi.mock("@tauri-apps/plugin-store", () => {
+	const stores = new Map<string, Record<string, unknown>>();
+
+	const storeFor = (path: string) => {
+		const existing = stores.get(path);
+		if (existing) return existing;
+		const state = mockState.stateFor(path);
+		const store = {
+			get: vi.fn(async (key: string) => state.get(key)),
+			set: vi.fn(async (key: string, value: unknown) => {
+				state.set(key, value);
+			}),
+			delete: vi.fn(async (key: string) => {
+				state.delete(key);
+			}),
+			save: vi.fn().mockResolvedValue(undefined),
+			entries: vi.fn(async () => Array.from(state.entries())),
+		};
+		stores.set(path, store);
+		return store;
+	};
+
+	return {
+		load: vi.fn(async (path: string) => storeFor(path)),
+		__stateFor: mockState.stateFor,
+	};
+});
+
+import {
+	loadConfigWithSecrets,
+	loadConfig,
+	migrateLabKeyToNaiaKey,
+	saveConfig,
+	saveConfigSecure,
+} from "../config";
+import { deleteSecretKey, getSecretKey, SECRET_KEYS } from "../secure-store";
+
+const LEGACY_STORE_PATH = "secure-keys.dat";
+const adkStorePath = (root: string) =>
+	`${root}/data-private/secure-keys.dat`;
+
+const baseConfig = () => ({
+	provider: "openai" as const,
+	model: "gpt-4o",
+	apiKey: "",
+});
+
+describe("ADK-backed credential persistence", () => {
+	beforeEach(() => {
+		localStorage.clear();
+		localStorage.setItem("naia-adk-path", "/adk-a");
+		mockState.reset();
+		vi.clearAllMocks();
+	});
+
+	it("leaves the original recoverable until secure readback, preserving public edits", async () => {
+		const sentinel = "synthetic-legacy";
+		const original = JSON.stringify({...baseConfig(),apiKey:sentinel});
+		localStorage.setItem("naia-config", original);
+		saveConfig({...baseConfig(),model:"edited"});
+		expect(localStorage.getItem("naia-config")).toBe(original);
+		expect(loadConfig()?.apiKey).toBeUndefined();
+		mockState.invoke.mockRejectedValueOnce(new Error("unavailable"));
+		await migrateLabKeyToNaiaKey();
+		expect(localStorage.getItem("naia-config")).toBe(original);
+		await migrateLabKeyToNaiaKey();
+		expect(await getSecretKey("apiKey")).toBe(sentinel);
+		expect(localStorage.getItem("naia-config")).not.toContain(sentinel);
+		expect(loadConfig()?.model).toBe("edited");
+	});
+
+	it("only consumes an explicitly owned cache and its mirror on the matching ADK", async () => {
+		const original = JSON.stringify({...baseConfig(), workspaceRoot: "/adk-b/", naiaKey: "owner-b"});
+		localStorage.setItem("naia-config", original);
+		localStorage.setItem("naia-remote-key", "owner-b");
+		await migrateLabKeyToNaiaKey();
+		expect(localStorage.getItem("naia-config")).toBe(original);
+		expect(localStorage.getItem("naia-remote-key")).toBe("owner-b");
+		expect(mockState.stateFor(adkStorePath("/adk-a")).has("naiaKey")).toBe(false);
+		localStorage.setItem("naia-adk-path", "/adk-b");
+		await migrateLabKeyToNaiaKey();
+		expect(await getSecretKey("naiaKey")).toBe("owner-b");
+		expect(localStorage.getItem("naia-remote-key")).toBeNull();
+		expect(localStorage.getItem("naia-config")).not.toContain("owner-b");
+	});
+
+	it("keeps the cache if the native store acknowledges a write but the readback is empty", async () => {
+		const original = JSON.stringify({...baseConfig(), apiKey:"synthetic-lost-write"});
+		localStorage.setItem("naia-config", original);
+		const store = mockState.stateFor(adkStorePath("/adk-a"));
+		vi.spyOn(store,"set").mockImplementationOnce(() => store);
+		await migrateLabKeyToNaiaKey();
+		expect(localStorage.getItem("naia-config")).toBe(original);
+		expect(mockState.stateFor(LEGACY_STORE_PATH).has("__naia_secure_store_first_adk")).toBe(false);
+		await migrateLabKeyToNaiaKey();
+		expect(await getSecretKey("apiKey")).toBe("synthetic-lost-write");
+		expect(localStorage.getItem("naia-config")).not.toContain("synthetic-lost-write");
+	});
+
+	it("migrates newly protected webhook fields on an already bound device only for their owner", async () => {
+		mockState.stateFor(LEGACY_STORE_PATH).set("__naia_secure_store_first_adk", adkStorePath("/adk-a"));
+		const raw = JSON.stringify({...baseConfig(), slackWebhookUrl: "only-in-A", googleChatWebhookUrl: "also-A"});
+		localStorage.setItem("naia-config", raw);
+		localStorage.setItem("naia-adk-path", "/adk-b");
+		await migrateLabKeyToNaiaKey();
+		expect(await getSecretKey("slackWebhookUrl")).toBeNull();
+		expect(localStorage.getItem("naia-config")).toBe(raw);
+		localStorage.setItem("naia-adk-path", "/adk-a");
+		await migrateLabKeyToNaiaKey();
+		expect(await getSecretKey("slackWebhookUrl")).toBe("only-in-A");
+		expect(await getSecretKey("googleChatWebhookUrl")).toBe("also-A");
+		expect(localStorage.getItem("naia-config")).not.toContain("WebhookUrl");
+	});
+
+	it("keeps all secure fields out of a public cache rewrite", async () => {
+		const store=mockState.stateFor(adkStorePath("/adk-a"));
+		for (const key of SECRET_KEYS) store.set(key,"synthetic-sentinel");
+		saveConfig(baseConfig());
+		const full=await loadConfigWithSecrets();
+		saveConfig({...full!,proactiveSpeechPermitted:true});
+		const cache=JSON.parse(localStorage.getItem("naia-config")!);
+		for (const key of SECRET_KEYS) {
+			expect(cache).not.toHaveProperty(key);
+			expect(store.get(key)).toBe("synthetic-sentinel");
+		}
+	});
+
+	it("hydrates only from the selected ADK and isolates A from B", async () => {
+		const a = mockState.stateFor(adkStorePath("/adk-a"));
+		a.set("naiaKey", "adk-a-key");
+		saveConfig({ ...baseConfig(), naiaKey: "stale-webview-cache" });
+
+		await expect(loadConfigWithSecrets()).resolves.toMatchObject({
+			naiaKey: "adk-a-key",
+		});
+
+		localStorage.setItem("naia-adk-path", "/adk-b");
+		await expect(loadConfigWithSecrets()).resolves.toMatchObject({
+			naiaKey: undefined,
+		});
+
+		localStorage.setItem("naia-adk-path", "/adk-a");
+		await expect(loadConfigWithSecrets()).resolves.toMatchObject({
+			naiaKey: "adk-a-key",
+		});
+	});
+
+	it("rejects a load when the selected ADK changes during native reads", async () => {
+		mockState.invoke.mockImplementationOnce(async () => {
+			// Simulate the user selecting B while A's first secure read is pending.
+			localStorage.setItem("naia-adk-path", "/adk-b");
+			return "adk-a-key";
+		});
+
+		await expect(loadConfigWithSecrets()).rejects.toThrow(
+			/selected ADK changed during the operation/,
+		);
+	});
+
+	it("restores a Naia-only config when the public cache is absent", async () => {
+		const a = mockState.stateFor(adkStorePath("/adk-a"));
+		a.set("naiaKey", "adk-a-key");
+		localStorage.removeItem("naia-config");
+
+		await expect(loadConfigWithSecrets()).resolves.toMatchObject({
+			provider: "nextain",
+			model: "deepseek-v4-flash",
+			naiaKey: "adk-a-key",
+		});
+		expect(localStorage.getItem("naia-remote-key")).toBeNull();
+
+		localStorage.setItem("naia-adk-path", "/adk-b");
+		await expect(loadConfigWithSecrets()).resolves.toBeNull();
+	});
+
+	it("round-trips secrets through A while B stays empty", async () => {
+		await saveConfigSecure({
+			...baseConfig(),
+			apiKey: "api-a",
+			qdrantApiKey: "qdrant-a",
+			memoryEmbeddingApiKey: "embedding-a",
+		});
+
+		const a = mockState.stateFor(adkStorePath("/adk-a"));
+		expect(a.get("apiKey")).toBe("api-a");
+		expect(a.get("qdrantApiKey")).toBe("qdrant-a");
+		expect(a.get("memoryEmbeddingApiKey")).toBe("embedding-a");
+		expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}")).not.toHaveProperty(
+			"apiKey",
+		);
+
+		localStorage.setItem("naia-adk-path", "/adk-b");
+		expect(await getSecretKey("apiKey")).toBeNull();
+		localStorage.setItem("naia-adk-path", "/adk-a");
+		await expect(loadConfigWithSecrets()).resolves.toMatchObject({
+			apiKey: "api-a",
+			qdrantApiKey: "qdrant-a",
+			memoryEmbeddingApiKey: "embedding-a",
+		});
+	});
+
+	it("preserves direct-provider credentials across a Nextain switch and return", async () => {
+		await saveConfigSecure({
+			...baseConfig(),
+			provider: "openai",
+			apiKey: "direct-a",
+		});
+
+		await saveConfigSecure({
+			...baseConfig(),
+			provider: "nextain",
+			model: "deepseek-v4-flash",
+			apiKey: "",
+			naiaKey: "naia-a",
+		} as Parameters<typeof saveConfigSecure>[0]);
+
+		const a = mockState.stateFor(adkStorePath("/adk-a"));
+		expect(a.get("apiKey")).toBe("direct-a");
+		expect(a.get("naiaKey")).toBe("naia-a");
+		await expect(loadConfigWithSecrets()).resolves.toMatchObject({
+			provider: "nextain",
+			apiKey: "direct-a",
+			naiaKey: "naia-a",
+		});
+
+		// A direct provider can be selected again without supplying a new key;
+		// the selected ADK remains the source of truth for the prior credential.
+		saveConfig({ ...baseConfig(), provider: "openai" });
+		await expect(loadConfigWithSecrets()).resolves.toMatchObject({
+			provider: "openai",
+			apiKey: "direct-a",
+		});
+
+		const publicCache = JSON.parse(localStorage.getItem("naia-config") ?? "{}");
+		expect(publicCache.apiKey ?? "").toBe("");
+		expect(publicCache.naiaKey ?? "").toBe("");
+	});
+
+	it("migrates the legacy store once, preserves it, and carries app namespaces", async () => {
+		const legacy = mockState.stateFor(LEGACY_STORE_PATH);
+		legacy.set("apiKey", "legacy-api");
+		legacy.set("labKey", "legacy-lab");
+		legacy.set("app:slides:token", "legacy-app-token");
+		saveConfig({
+			...baseConfig(),
+			apiKey: "cached-api",
+			naiaKey: "cached-naia",
+			...({ labKey: "cached-lab" } as Record<string, string>),
+		});
+
+		await migrateLabKeyToNaiaKey();
+
+		const a = mockState.stateFor(adkStorePath("/adk-a"));
+		expect(a.get("apiKey")).toBe("legacy-api");
+		expect(a.get("naiaKey")).toBe("legacy-lab");
+		expect(a.get("app:slides:token")).toBe("legacy-app-token");
+		expect(a.has("labKey")).toBe(false);
+		expect(legacy.get("apiKey")).toBe("legacy-api");
+		expect(legacy.get("labKey")).toBe("legacy-lab");
+		expect(legacy.get("app:slides:token")).toBe("legacy-app-token");
+		expect(legacy.get("__naia_secure_store_first_adk")).toBe(
+			"/adk-a/data-private/secure-keys.dat",
+		);
+		expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}")).not.toHaveProperty(
+			"apiKey",
+		);
+		expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}")).not.toHaveProperty(
+			"naiaKey",
+		);
+
+		localStorage.setItem("naia-adk-path", "/adk-b");
+		await migrateLabKeyToNaiaKey();
+		expect(mockState.stateFor(adkStorePath("/adk-b")).has("apiKey")).toBe(false);
+		expect(mockState.stateFor(adkStorePath("/adk-b")).has("naiaKey")).toBe(false);
+	});
+
+	it("does not resurrect a deleted credential after restart-style migration", async () => {
+		const legacy = mockState.stateFor(LEGACY_STORE_PATH);
+		legacy.set("labKey", "legacy-lab");
+		await migrateLabKeyToNaiaKey();
+		expect(await getSecretKey("naiaKey")).toBe("legacy-lab");
+
+		await deleteSecretKey("naiaKey");
+		expect(await getSecretKey("naiaKey")).toBeNull();
+
+		await migrateLabKeyToNaiaKey();
+		expect(await getSecretKey("naiaKey")).toBeNull();
+	});
+
+	it("allows public config without an ADK but rejects and preserves a secret input", async () => {
+		localStorage.removeItem("naia-adk-path");
+		await expect(saveConfigSecure({ ...baseConfig() })).resolves.toBeUndefined();
+		await expect(
+			saveConfigSecure({ ...baseConfig(), apiKey: "must-be-retried" }),
+		).rejects.toThrow(/selected ADK workspace/);
+		expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}")).not.toHaveProperty(
+			"apiKey",
+		);
+	});
+
+	it("does not publish A's public cache after switching to B mid-save", async () => {
+		saveConfig({ ...baseConfig(), model: "cached-before-save" });
+		mockState.invoke.mockImplementationOnce(async () => {
+			// The secret write is still addressed to A, but the selected workspace
+			// changes before saveConfig(publicConfig) would notify the shell.
+			localStorage.setItem("naia-adk-path", "/adk-b");
+		});
+
+		await expect(
+			saveConfigSecure({ ...baseConfig(), apiKey: "adk-a-key", model: "from-a" }),
+		).rejects.toThrow(/selected ADK changed during the operation/);
+		expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}")).toMatchObject({
+			model: "cached-before-save",
+		});
+	});
+});

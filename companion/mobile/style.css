@@ -1,5 +1,7 @@
 *{box-sizing:border-box} [hidden]{display:none!important}
 #status{pointer-events:none}
+#expiryWarning{font-size:14px;line-height:1.5;padding:8px 12px;margin:4px 0;color:#55370b;background:#fff0cf;border-radius:12px}
+#extend{min-height:36px;padding:4px 10px;margin-left:4px}
 nav #bgmOpen{flex:0 0 auto;font-size:14px;white-space:nowrap;min-width:70px}
 nav #bgmOpen[aria-expanded=true]{background:#f6f8f3;color:var(--pine)}
 nav #bgmOpen[data-playing]{background:var(--pine);color:#fff}

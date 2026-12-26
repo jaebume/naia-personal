@@ -156,7 +156,7 @@ func read(r *http.Request, v any) bool {
 	return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF
 }
 func (g *gate) auth(w http.ResponseWriter, r *http.Request, p peer) {
-	var req struct{ Code, Public, Signature string }
+	var req struct{ Code, Public, Signature, Challenge string }
 	if !read(r, &req) {
 		fail(w, 400, "요청 형식 오류")
 		return
@@ -211,6 +211,12 @@ func (g *gate) auth(w http.ResponseWriter, r *http.Request, p peer) {
 		answer(w, 200, obj{"challenge": g.challenge, "kid": base64.StdEncoding.EncodeToString(kid[:])})
 	case "/login":
 		msg := g.challenge
+		// An older tab must not consume a newer tab's one-use challenge.
+		// The field is optional only for the previous signed client.
+		if req.Challenge != "" && (!same(msg, req.Challenge) || time.Now().After(g.valid)) {
+			fail(w, 409, "연결 요청이 만료됐거나 다른 탭에서 새 요청을 시작했습니다. 등록은 유지됩니다. 다시 연결하세요.")
+			return
+		}
 		g.challenge = ""
 		sig, e := base64.StdEncoding.DecodeString(req.Signature)
 		key := pub(g.phone.Public)

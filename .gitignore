@@ -31,3 +31,52 @@ config.json
 **/secure-keys.*
 **/memory/store.json
 **/.venv/
+
+# Private avatar assets, including local previews, model folders and exports.
+# Keep Moonbrush 2D distinct from Moonbrush 3D.
+*장미낫*
+*홍련*
+*설고*
+*[Rr]ose[ _-][Aa]rc*
+*[Rr]ose[Aa]rc*
+*[Ss]carlet[ _-][Rr]eaper*
+*[Ss]carlet[Rr]eaper*
+*[Ss]now[ _-][Dd]rum*
+*[Ss]now[Dd]rum*
+*월필*3[Dd]*
+*3[Dd]*월필*
+*[Mm]oon[Bb]rush*3[Dd]*
+*3[Dd]*[Mm]oon[Bb]rush*
+*[Mm]oon[Bb]rush*.glb
+*[Mm]oon[Bb]rush*.gltf
+*[Mm]oon[Bb]rush*.blend*
+*[Mm]oon[Bb]rush*.vrm
+*[Mm]oon[Bb]rush*.fbx
+*[Mm]oon[Bb]rush*.obj
+*월필*.glb
+*월필*.gltf
+*월필*.blend*
+*월필*.vrm
+*월필*.fbx
+*월필*.obj
+**/3[Dd]/*월필*
+**/3[Dd]/*[Mm]oon[Bb]rush*
+**/[Mm]oon[Bb]rush/3[Dd]/
+**/월필/3[Dd]/
+**/gnm-head/v2/
+**/gnm-head/v3/
+**/gnm-head/[Mm]oon[Bb]rush*
+**/gnm-head/companions/landmarks.json
+**/gnm-head/companions/prompts.json
+**/gnm-head/blender/[Mm]oon[Bb]rush*
+**/[Mm]oon[Bb]rush/**/face.glb
+**/월필/**/face.glb
+**/[Mm]oon[Bb]rush*-Blender.*
+**/[Mm]oon[Bb]rush*-Pearl.*
+**/Naia-Avatars-*.zip
+**/Naia-Avatar-Check.html
+**/Naia-Gallery.html
+**/Naia-Expressions.html
+**/portrait-audit-*/
+**/naia-avatar/preview.png
+**/naia-avatar/expressions*.png

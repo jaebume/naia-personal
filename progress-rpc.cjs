@@ -21,6 +21,8 @@ mod.registerHooks({resolve(spec,ctx,next){
  }
  return next(spec,ctx);
 }});
+const factProof=crypto.randomUUID().replaceAll("-","");
+process.env.NAIA_FACT_CONTROL=factProof;
 const {makeGrpcServer}=require(testRoot+"/adapters/grpc/grpc-server.js");
 const server=makeGrpcServer({diag:{log(){}}});
 const id="req-"+Date.now()+"-"+crypto.randomUUID();
@@ -36,6 +38,37 @@ async function run(){
   return JSON.parse(rows[0].logEntry.message);
  };
  try {
+  const {makeReloadableMemory,bindDesktopMemory}=require(testRoot+"/adapters/reloadable-memory.js");
+  const {makeNaiaMemory}=require(testRoot+"/adapters/naia-memory.js");
+  const {LocalAdapter}=await import(pathToFileURL(path.join(root,"node_modules/@nextain/naia-memory/dist/memory/adapters/local.js")));
+  const storePath=path.join(fs.mkdtempSync(path.join(testRoot,"mock-memory-")),"store.json");
+  const seed=new LocalAdapter({storePath});
+  const fact=x=>({id:x,project:"fixture",content:"fixture "+x,topics:[],entities:[],createdAt:1,updatedAt:1,importance:0.6,recallCount:0,lastAccessed:1,strength:0.9,sourceEpisodes:[]});
+  await seed.semantic.upsert(fact("A"));await seed.semantic.upsert(fact("B"));await seed.close();
+  const agent=makeNaiaMemory({storePath,project:"fixture",consolidation:false});
+  await agent.ready();
+  const slot=makeReloadableMemory(agent);
+  bindDesktopMemory(slot);
+  async function forget(path,proof){
+    const md=new grpc.Metadata();
+    if(proof)md.set("naia-fact-control",proof);
+    md.set("naia-fact-selection-bin",Buffer.from(JSON.stringify({path,id:"A"})));
+    const result=[];
+    for await(const row of c.toolRequest({requestId:crypto.randomUUID(),toolName:"naia.desktop.fact.remove"},md)){
+      result.push(row.logEntry?.message);
+    }
+    return result;
+  }
+  assert.deepEqual(await forget(storePath,null),["unconfirmed"]);
+  assert.deepEqual(await forget(storePath+".missing",factProof),["unconfirmed"]);
+  assert.deepEqual(await forget(storePath,factProof),["removed"]);
+  assert.deepEqual(await forget(storePath,factProof),["unconfirmed"]);
+  await agent.save("synthetic input","synthetic answer");
+  await slot.close();
+  const check=new LocalAdapter({storePath});
+  assert.deepEqual((await check.semantic.getAll()).map(f=>f.id),["B"]);
+  await check.close();
+  console.log("PASS local memory control, workspace, flush and reopen");
   const q={requestId:id,messages:[{role:"user",content:"합성 빌드"}]};
   const stream=c.chat(q);
   await new Promise((resolve,reject)=>{stream.once("data",row=>row.text?resolve():reject(Error("unexpected "+Object.keys(row))));stream.on("error",e=>{if(e.code!==1)reject(e)});});

@@ -7,7 +7,7 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { codexProgress } from "./turn-progress.js";
 import type { ProviderChatOpts, ProviderPort } from "../ports/uc1.js";
-import type { ChatMessage, ProviderChunk, ProviderConfig, ToolCall, ToolSpec } from "../domain/chat.js";
+import type { ChatMessage, ProviderChunk, ProviderConfig, ToolCall, ToolSpec, ToolExecutionResult } from "../domain/chat.js";
 import { codexThreadWorkspace, type WorkspaceBind } from "../domain/workspace-bind.js";
 
 interface CodexUsage {
@@ -34,10 +34,11 @@ export type CodexTurnEvent =
   | { readonly kind: "thinking"; readonly text: string }
   | ({ readonly kind: "usage" } & CodexUsage)
   | { readonly kind: "toolUse"; readonly id: string; readonly name: string; readonly args: unknown }
-  | { readonly kind: "toolResult"; readonly id: string; readonly name: string; readonly output: string; readonly success: boolean }
+  | { readonly kind: "toolResult"; readonly id: string; readonly name: string; readonly output: string; readonly success: boolean; readonly outcomeUnknown?: boolean }
   | { readonly kind: "completed" };
 
 export interface CodexTurnInput {
+  readonly onNativeAction?: () => void;
   readonly model: string;
   readonly prompt: string;
   readonly photos?: readonly string[];
@@ -45,7 +46,7 @@ export interface CodexTurnInput {
   readonly signal?: AbortSignal;
   readonly onProgress?: (message: string) => void;
   readonly tools?: readonly ToolSpec[];
-  readonly executeTool?: (call: ToolCall) => Promise<{ output: string; isError?: boolean }>;
+  readonly executeTool?: (call: ToolCall) => Promise<ToolExecutionResult>;
   /** Host workspace bind. When set, app-server cwd/sandbox follow this root instead of OS temp. */
   readonly workspace?: WorkspaceBind;
 }
@@ -145,7 +146,11 @@ export function makeCodexAppServerProvider(deps?: {
     ): AsyncIterable<ProviderChunk> {
       const folded = foldMessages(messages);
       const systemPrompt = [opts.systemPrompt, folded.system].filter(Boolean).join("\n\n");
-      const workspace = deps?.workspace?.();
+      const bind = deps?.workspace?.();
+      const toolsEnabled = opts.toolsEnabled !== false;
+      const workspace = bind && !toolsEnabled
+        ? { ...bind, filesystemAccess: "read-only" as const }
+        : bind;
       for await (const event of runTurn({
         model: deps?.model ?? config.model,
         prompt: folded.prompt,
@@ -154,8 +159,9 @@ export function makeCodexAppServerProvider(deps?: {
         ...(systemPrompt ? { systemPrompt } : {}),
         ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
-        ...(opts.tools ? { tools: opts.tools } : {}),
-        ...(opts.executeTool ? { executeTool: opts.executeTool } : {}),
+        ...(opts.onNativeAction ? { onNativeAction: opts.onNativeAction } : {}),
+        ...(toolsEnabled && opts.tools ? { tools: opts.tools } : {}),
+        ...(toolsEnabled && opts.executeTool ? { executeTool: opts.executeTool } : {}),
         ...(workspace ? { workspace } : {}),
       })) {
         if (event.kind === "text") yield { kind: "text", text: event.text };
@@ -165,7 +171,7 @@ export function makeCodexAppServerProvider(deps?: {
         } else if (event.kind === "toolUse") {
           yield { kind: "toolUse", id: event.id, name: event.name, args: event.args, handled: true };
         } else if (event.kind === "toolResult") {
-          yield { kind: "toolResult", id: event.id, name: event.name, output: event.output, success: event.success, handled: true };
+          yield { ...event, handled: true };
         } else {
           yield { kind: "finish" };
         }
@@ -183,6 +189,8 @@ interface RpcMessage {
 }
 
 export interface RpcPeer {
+  /** Readiness to receive a result after a yielded tool request. */
+  canRespond?(): boolean;
   request(method: string, params: unknown): Promise<unknown>;
   notify(method: string, params?: unknown): void;
   respond(id: number | string, result: unknown): void;
@@ -288,6 +296,7 @@ export async function makeCodexRpcPeer(
   };
 
   return {
+    canRespond: () => !closed && !disposed && child.stdin.writable,
     request(method, params) {
       const id = nextId++;
       return new Promise((resolve, reject) => {
@@ -427,6 +436,8 @@ export async function* runCodexAppServerTurn(
       // continue_speaking은 ChatTurnHandler가 인용 검증/상태 전이를 소유하는 내부 제어 도구다.
       // app-server 안에서 선실행하면 그 검증을 우회하므로 외부 executor 도구만 native 실행한다.
       .filter((tool) => tool.name !== "continue_speaking" && (tool.tier === undefined || tool.tier === "none"))
+      // This RPC only carries text results. Never capture a screen implicitly.
+      .filter((tool) => tool.name !== "skill_tab_screenshot")
       .map((tool) => ({
         type: "function" as const,
         name: tool.name,
@@ -458,12 +469,28 @@ export async function* runCodexAppServerTurn(
     signal?.throwIfAborted();
 
     const trackProgress = codexProgress(threadId,turnId,input.onProgress);
+    const streamedItems = new Set<string>();
+    let unidentifiedDelta = false;
+    let completedAnswer = "";
     for await (const message of untilCancelled(peer.notifications(), signal)) {
       if (signal?.aborted) return;
       const params = (message.params ?? {}) as Record<string, unknown>;
       trackProgress(message.method,params);
       if (params["threadId"] !== threadId) continue;
-      if (message.method === "item/tool/call" && params["turnId"] === turnId && message.id !== undefined) {
+      if ((message.method === "item/started" || message.method === "item/completed") && params["turnId"] === turnId) {
+        const item = params["item"] as { type?: string; id?: string; text?: string; phase?: string } | undefined;
+        if (item && ["commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "collabAgentToolCall"].includes(item.type ?? "")) {
+          input.onNativeAction?.();
+        }
+        // A transport may omit text deltas and provide only a completed item.
+        // Never substitute progress commentary or repeat a streamed answer.
+        if (message.method === "item/completed" && item?.type === "agentMessage" &&
+            (!item.phase || item.phase === "final_answer") && typeof item.text === "string") {
+          completedAnswer = !unidentifiedDelta && (item.id ? !streamedItems.has(item.id) : !streamedItems.size)
+            ? item.text : "";
+        }
+      } else if (message.method === "item/tool/call" && params["turnId"] === turnId && message.id !== undefined) {
+        if (peer.canRespond?.() === false) throw new Error("Codex result channel closed before tool execution");
         const id = typeof params["callId"] === "string" ? params["callId"] : String(message.id);
         const name = typeof params["tool"] === "string" ? params["tool"] : "";
         const args = params["arguments"] ?? {};
@@ -481,12 +508,17 @@ export async function* runCodexAppServerTurn(
         }
         yield { kind: "toolUse", id, name, args };
         if (signal?.aborted) return;
-        let result: { output: string; isError?: boolean };
+        if (peer.canRespond?.() === false) throw new Error("Codex result channel closed before tool execution");
+        let result: ToolExecutionResult;
         if (!name || !advertised.has(name) || !input.executeTool) {
           result = { output: `dynamic tool '${name || "unknown"}' is unavailable`, isError: true };
         } else {
           try {
-            result = await waitForCodex(input.executeTool({ id, name, args }), signal);
+            const response = await waitForCodex(input.executeTool({ id, name, args }), signal);
+            // Do not retain image bytes or a misleading success caption, including on replay.
+            result = response.images?.length || /^data:image\//i.test(response.output.trimStart())
+              ? { output: "Image tool results are unavailable. Ask the user to attach an image explicitly.", isError: true }
+              : { output: response.output, isError: response.isError, outcomeUnknown: response.outcomeUnknown };
           } catch (error) {
             result = { output: error instanceof Error ? error.message : String(error), isError: true };
           }
@@ -497,10 +529,15 @@ export async function* runCodexAppServerTurn(
           contentItems: [{ type: "inputText", text: result.output }],
           success: !result.isError,
         });
-        yield { kind: "toolResult", id, name, output: result.output, success: !result.isError };
+        yield { kind: "toolResult", id, name, output: result.output, success: !result.isError, ...(result.outcomeUnknown ? { outcomeUnknown: true } : {}) };
       } else if (message.method === "item/agentMessage/delta" && params["turnId"] === turnId) {
         const delta = params["delta"];
-        if (typeof delta === "string" && delta) yield { kind: "text", text: delta };
+        if (typeof delta === "string" && delta) {
+          completedAnswer = "";
+          if (typeof params["itemId"] === "string") streamedItems.add(params["itemId"]);
+          else unidentifiedDelta = true;
+          yield { kind: "text", text: delta };
+        }
       } else if (message.method === "item/reasoning/summaryTextDelta" && params["turnId"] === turnId) {
         const delta = params["delta"];
         if (typeof delta === "string" && delta) yield { kind: "thinking", text: delta };
@@ -519,6 +556,7 @@ export async function* runCodexAppServerTurn(
         }
         completed = true;
         if (turnResult.status === "interrupted" || input.signal?.aborted) break;
+        if (completedAnswer.trim()) yield { kind: "text", text: completedAnswer };
         const snapshot = totalUsage ?? lastUsage;
         if (snapshot) yield { kind: "usage", ...snapshot };
         yield { kind: "completed" };

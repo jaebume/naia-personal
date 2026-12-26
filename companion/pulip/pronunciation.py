@@ -1,7 +1,8 @@
-"""Korean time and literal pronunciation overrides for Naia -> PulipTTS."""
+"""Korean time, private overrides and local Pulip speech preparation."""
 import re
 from pathlib import Path
 from functools import lru_cache
+from korean_reading import numbers, sites, words
 LEXICON=Path(__file__).with_name('발음사전.txt')
 DIG='영일이삼사오육칠팔구'
 HOURS='열두 한 두 세 네 다섯 여섯 일곱 여덟 아홉 열 열한'.split()
@@ -97,7 +98,6 @@ def clock_text(text,overrides=None):
     text=re.sub(r'(?<=[분초])예요','이에요',text)
     text=text.replace('까지에 ','까지 ')
     return text.strip()
-@lru_cache(maxsize=4)
 def dictionary(data):
     terms={};overrides={}
     for line in data.splitlines()[:1000]:
@@ -115,11 +115,28 @@ def dictionary(data):
         end=r'(?![a-z0-9])' if re.search('[a-z0-9]$',key) else ''
         patterns.append(lead+re.escape(key)+end)
     return re.compile('|'.join(patterns),re.I),terms,overrides
+@lru_cache(maxsize=1)
+def load_private(path,mtime,size):
+    return dictionary(path.read_text('utf-8-sig'))
+
 def prepare(text,path=LEXICON):
+    rx,terms,overrides=None,{},{}
     try:
-        if path.stat().st_size>65536:return clock_text(text)
-        rx,terms,overrides=dictionary(path.read_text('utf-8-sig'))
-    except (OSError,UnicodeError,re.error):return clock_text(text)
-    if rx:
-        text=rx.sub(lambda m:terms.get(m[0].casefold(),m[0]),text)
-    return clock_text(text,overrides)
+        stat=path.stat()
+        if stat.st_size<=65536:
+            rx,terms,overrides=load_private(path,stat.st_mtime_ns,stat.st_size)
+    except (OSError,UnicodeError,re.error):
+        pass
+    text=sites(text,terms)
+    text=clock_text(text,overrides)
+    if not rx:
+        return numbers(words(text))
+    # Private readings are literal. Do not run them through the built-in index.
+    result=[]
+    start=0
+    for m in rx.finditer(text):
+        result.append(numbers(words(text[start:m.start()])))
+        result.append(terms.get(m[0].casefold(),m[0]))
+        start=m.end()
+    result.append(numbers(words(text[start:])))
+    return ''.join(result)

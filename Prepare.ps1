@@ -24,7 +24,8 @@ foreach($name in 'shell','agent'){
   Invoke-CheckedGit -C $dest -c core.autocrlf=false checkout --detach $pin
   if((Invoke-CheckedGit -C $dest rev-parse HEAD) -ne $pin){throw 'Wrong base commit'}
   foreach($entry in $manifest.files | Where-Object repo -eq $name) {
-    if($entry.path -notmatch '^(src|packages|docs)/[A-Za-z0-9_./-]+$' -or $entry.path.Contains('..')){throw 'Unexpected file name'}
+    $compose=$name -eq 'agent' -and $entry.path -ceq 'scripts/builds/compose-agent-deps.mjs'
+    if(!$compose -and ($entry.path -notmatch '^(src|packages|docs)/[A-Za-z0-9_./-]+$' -or $entry.path.Contains('..'))){throw 'Unexpected file name'}
     $source=Join-Path "$PSScriptRoot/changes/$name" $entry.path
     $to=Join-Path $dest $entry.path
     if((Get-FileHash -LiteralPath $source).Hash -ne $entry.sha256){throw "Hash mismatch $source"}

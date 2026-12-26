@@ -33,6 +33,27 @@ def verify(receipt,body):
     audit('verified')
     return dict(id=receipt['id'],roomSeq=seq,senderId='naia',verified=True,calls=receipt.get('calls',0),attachments=len(body['attachments']))
 
+def post_digest(body,meta=None):
+    return hashlib.sha256(json.dumps({**body,'file':meta} if meta else body,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+
+def background_digest(text,mentions):
+    return post_digest(dict(body=text,attachments=[],autoCall=False,mentionAgentIds=sharing.targets(mentions),notifyAgentIds=[]))
+
+def confirm_background(digest,mentions):
+    """Reconcile the last receipt without ever issuing another POST."""
+    with (vault.DIR/'room-post.lock').open('a+b') as guard:
+        msvcrt.locking(guard.fileno(),msvcrt.LK_NBLCK,1)
+        rec=vault.get(RECEIPT) if (vault.DIR/RECEIPT).exists() else {}
+        if rec.get('digest')!=digest:return 'absent'
+        if rec.get('verified'):return 'verified'
+        if not rec.get('id'):return 'unknown'
+        rows=api.call(PATH+'?afterSeq='+str(int(rec['roomSeq'])-1)+'&limit=50')
+        if rows.get('roomId')!=api.ROOM:return 'unknown'
+        row=next((m for m in rows['messages'] if m.get('id')==rec['id']),None)
+        if not row or background_digest(row.get('body'),mentions)!=digest:return 'unknown'
+        verify(rec,dict(body=row['body'],attachments=[]))
+        return 'verified'
+
 def post(args,mobile,background=False):
     require(set(args)<={'body','replyToId','mentionAgentIds','filename'},'지원하지 않는 항목')
     if (vault.DIR/'rate-limit.bin').is_file():require(time.time()>=vault.get('rate-limit.bin')['until'],'서버 대기 시간입니다.')
@@ -52,7 +73,7 @@ def post(args,mobile,background=False):
     if 'replyToId' in args:
         require(api.valid(reply),'올바른 원글 ID가 필요합니다.')
         body['replyToId']=reply
-    digest=hashlib.sha256(json.dumps({**body,'file':meta} if meta else body,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+    digest=post_digest(body,meta)
     api.check_profile()
     require(permission(),'서버가 일반방 게시를 허용하지 않았습니다.')
     if meta:require(any(r.get('roomId')==api.ROOM and r.get('canUpload')==1 for r in api.call('/rooms')['rooms']),'일반방 첨부 권한 없음')

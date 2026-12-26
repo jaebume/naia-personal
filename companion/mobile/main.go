@@ -16,6 +16,22 @@ import (
 	"time"
 )
 
+// Deployment and new chat / workspace jobs compete for the same slot.
+// Once reserved the process must exit, so no request can start after the check.
+func (g *gate) reserveDeployment() bool {
+	g.Lock()
+	defer g.Unlock()
+	if g.job != nil && g.job.state == "unsaved" {
+		return false
+	}
+	select {
+	case busy <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
 func main() {
 	log.SetOutput(io.Discard)
 	exe, err := os.Executable()
@@ -122,6 +138,11 @@ func main() {
 			g.repair()
 		case "revoke":
 			g.revoke()
+		case "deploy-stop":
+			if g.reserveDeployment() {
+				return
+			}
+			tell("notice", "진행 중인 작업이나 미저장 답변이 있어 배포를 보류했습니다.")
 		case "stop":
 			return
 		case "check":

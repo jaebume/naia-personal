@@ -1,6 +1,14 @@
 <!-- Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0 -->
 # User Scenarios (P01) + Test Coverage Map
 
+UC-LOCAL-FACT · 한 작업공간에서 기억 A를 삭제하고 새 대화를 저장한 뒤 에이전트를 닫고 열어도 B만 남는다. 다른 작업공간이나 확인이 없는 요청은 거절한다. 개인용 progress-rpc.cjs에서 가상 저장소와 함께 검증한다.
+
+## UC-AGENT-RECOVERY — 요청이 중단되거나 저장을 실패했을 때
+사용자는 승인 창이 사라진 작업을 다시 요청할 수 있고, 응답이 늦은 도구가 같은 작업을 반복하지 않기를 기대한다. 기록을 저장할 수 없으면 답변과 함께 경고를 받는다. 기억 엔진 초기화 실패 후 설정을 다시 적용하면 재시도한다. 긴 도구 대화에서도 원래 질문을 유지하고, 지원하지 않는 화면 캡처는 전송하지 않는다.
+
+### Test Coverage Map — UC-AGENT-RECOVERY
+agent-recovery.contract.test.ts에서 승인 전달 실패·만료·취소, 도구 기한 초과·재시도, 기록 실패, 기억 엔진 교체, 긴 결과의 예산 재계산과 Codex 화면 캡처 차단을 합성 자료로 검증한다.
+
 UC-PROGRESS · 장시간 요청의 단계와 하위 작업을 보고, 연결이 끊기면 같은 요청의 결과를 재조회한다. 중단과 백그라운드 표시를 지원한다. 시험은 progress.test.cjs에서 수행한다.
 
 ## UC-CHAT-FILE — 첨부 대화

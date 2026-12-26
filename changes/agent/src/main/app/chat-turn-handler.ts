@@ -231,6 +231,7 @@ export interface HandlerDeps {
   readonly compactTargetTokens?: number;                          // recap 목표 토큰(미주입=기본 1000).
   readonly memoryTimeoutMs?: number;                              // recall/save/compact deadline override(테스트용; 미주입=기본 5000ms).
   readonly toolTimeoutMs?: number;                                // per-tool 실행 deadline override(테스트용; 미주입=60000ms).
+  readonly approvalTimeoutMs?: number;
   readonly conversationLog?: ConversationLogPort;                 // FR-CONV.1 — turn 후 verbatim transcript append(전두엽 기록). 미주입=미기록(무회귀).
   readonly personaSource?: PersonaSourcePort;                     // FR-PERSONA-3 — 코어가 워크스페이스 페르소나를 *스스로* 조립(클라가 안 보냄). req.systemPrompt 는 override. 미주입=기존 동작(req.systemPrompt 만, 무회귀).
   readonly workspaceContext?: WorkspaceContextPort;               // FR-WORKSPACE — 코어가 워크스페이스 컨텍스트(cwd+프로젝트 이름)를 *스스로* 조립해 persona 뒤에 append(경량 shallow). 미주입=기존 동작(persona 만, 무회귀). req.systemPrompt override 시 둘 다 무시.
@@ -283,13 +284,16 @@ export class ChatTurnHandler {
     if (beforeCompact && !await beforeCompact()) {
       return { messages: req.messages, recap: "", droppedCount: 0, processingDenied: true };
     }
+    // Test the signal before constructing the operation. Passing an already
+    // started promise to raceAbort cannot prevent that original side effect.
+    signal.throwIfAborted();
     try {
       const r = await raceAbort(
         compaction.compact({ messages: req.messages, keepTail, targetTokens: this.d.compactTargetTokens ?? DEFAULT_COMPACT_TARGET_TOKENS }),
         signal, this.d.memoryTimeoutMs ?? MEM_RECALL_TIMEOUT_MS,
       );
       // null=abort/timeout, droppedCount<=0=압축 미수행, recap 공백=주입할 요약 없음 → 모두 원본 유지.
-      if (!r || r.droppedCount <= 0 || !r.recap || !r.recap.trim()) return { messages: req.messages, recap: "", droppedCount: 0 };
+      if (signal.aborted || !r || r.droppedCount <= 0 || !r.recap || !r.recap.trim()) return { messages: req.messages, recap: "", droppedCount: 0 };
       const tail = req.messages.slice(tailStart);
       // recap+anchors 영속(cross-session) — fire-and-forget + no-throw(저장이 턴을 차단/실패시키지 않음).
       compaction.attachHandoff({ sessionId: req.sessionId ?? "default", recap: r.recap, anchors: [], trigger: "budget", turnCount: req.messages.length, totalTokens: est })
@@ -348,6 +352,7 @@ export class ChatTurnHandler {
         operations: readonly PlannedOperation[],
         deny: (message: string, code?: WireErrorCode) => void = terminalError,
       ): Promise<boolean> => {
+        if (signal.aborted) { deny("cancelled"); return false; }
         if (!req.processing) return true;
         if (!this.d.processingGuard) {
           deny("processing policy guard is not configured", "PROCESSING_DESTINATION_UNKNOWN");
@@ -372,18 +377,25 @@ export class ChatTurnHandler {
           deny("processing destination could not be classified", "PROCESSING_DESTINATION_UNKNOWN");
           return false;
         }
+        const deliver = async (event: Parameters<AgentEgressPort["emit"]>[1]) => {
+          try {
+            if (signal.aborted || !this.d.egress.emitCritical) return false;
+            const sent = Promise.resolve(this.d.egress.emitCritical(req.requestId, event));
+            const accepted = await raceAbort(sent, signal, this.d.approvalTimeoutMs ?? 120_000);
+            return accepted === true && !signal.aborted;
+          } catch { return false; }
+        };
+        const deliveryFailed = () => {
+          rollbackAuthorization();
+          if (signal.aborted) deny("cancelled");
+          else deny("processing disclosure delivery failed", "PROCESSING_DESTINATION_UNKNOWN");
+          return false;
+        };
         const blocked = disclosures.find((disclosure) => disclosure.decision !== "allowed");
         if (!blocked && !commitAuthorization()) {
           for (const disclosure of disclosures) {
-            const accepted = await this.d.egress.emitCritical?.(
-              req.requestId,
-              { kind: "processingDisclosure", ...disclosure, decision: "confirmation_required" },
-            ) ?? false;
-            if (!accepted) {
-              rollbackAuthorization();
-              deny("processing disclosure delivery failed", "PROCESSING_DESTINATION_UNKNOWN");
-              return false;
-            }
+            const accepted = await deliver({ kind: "processingDisclosure", ...disclosure, decision: "confirmation_required" });
+            if (!accepted || signal.aborted) return deliveryFailed();
           }
           deny(
             "EXTERNAL_PROCESSING_CONFIRMATION_REQUIRED",
@@ -393,15 +405,8 @@ export class ChatTurnHandler {
         }
         const deliveries = blocked ? [blocked] : disclosures;
         for (const disclosure of deliveries) {
-          const accepted = await this.d.egress.emitCritical?.(
-            req.requestId,
-            { kind: "processingDisclosure", ...disclosure },
-          ) ?? false;
-          if (!accepted) {
-            rollbackAuthorization();
-            deny("processing disclosure delivery failed", "PROCESSING_DESTINATION_UNKNOWN");
-            return false;
-          }
+          const accepted = await deliver({ kind: "processingDisclosure", ...disclosure });
+          if (!accepted || signal.aborted) return deliveryFailed();
         }
         if (blocked) {
           const code = blocked.decision === "blocked"
@@ -424,6 +429,7 @@ export class ChatTurnHandler {
         ? () => authorizeOperation("memory_llm", { provider: "naia-memory", model: "compaction" })
         : undefined);
       if (compacted.processingDenied) return;
+      signal.throwIfAborted();
       const { messages: preMessages, recap: compactionRecap, droppedCount: compactedCount } = compacted;
       // UC-compaction: 압축 발생 시 wire 로 알림(UI 표시용). 비-terminal·무손실 정보 — usage/finish 불변식 무영향.
       if (compactedCount > 0) emit({ kind: "compacted", droppedCount: compactedCount });
@@ -536,11 +542,10 @@ export class ChatTurnHandler {
           documentChars: currentUserMsg.attachedDocument?.length ?? 0,
         });
       }
-      const asm = this.d.conversation.assemble({ messages: providerMessages, systemPrompt: baseSystemPrompt });
       // compaction recap → systemPrompt 주입(leading assistant 메시지 회피, recall 과 동일 패턴). recall 은 이 뒤에 append.
       let memSystemPrompt = compactionRecap
-        ? (asm.systemPrompt ? `${asm.systemPrompt}\n\n## 이전 대화 요약(compacted)\n${compactionRecap}` : `## 이전 대화 요약(compacted)\n${compactionRecap}`)
-        : asm.systemPrompt;
+        ? (baseSystemPrompt ? `${baseSystemPrompt}\n\n## 이전 대화 요약(compacted)\n${compactionRecap}` : `## 이전 대화 요약(compacted)\n${compactionRecap}`)
+        : baseSystemPrompt;
 	  let finalRecoveryUsed = false;
       // FR-MEM-1a: 빈/공백 query 는 app 계층에서 단락(recall 미호출) — 빈 query 가 전체/임의 top-K 를
       // 끌어와 무관 정보를 주입하는 것을 *어댑터 구현과 무관하게* 막는다(정책은 app 소유). 어댑터에도
@@ -550,6 +555,7 @@ export class ChatTurnHandler {
           provider: "naia-memory",
           model: "recall",
         })) return;
+        signal.throwIfAborted();
         let surfaced: SurfacingSnapshot | undefined;
         if (surfacingEligible && surfacerMode === "on-llm") {
           try { surfaced = this.d.surfacer!.consume(surfacingSession); }
@@ -596,7 +602,11 @@ export class ChatTurnHandler {
           if (part) memSystemPrompt = memSystemPrompt ? `${memSystemPrompt}\n\n${part}` : part;
         }
       }
-      let messages: readonly ChatMessage[] = asm.messages;
+      let messages: readonly ChatMessage[] = providerMessages;
+      const blocked = new Map<string, ToolExecutionResult>();
+      const runTool = turnToolRunner(signal, this.d.toolTimeoutMs ?? TOOL_EXEC_TIMEOUT_MS, blocked, () => {
+        emit({ kind: "logEntry", level: "warn", message: "도구 응답 시간이 지났습니다. 재실행 전에 기존 작업의 결과를 확인하세요." });
+      });
       let toolRounds = 0;
       let nativeToolUsed = false; // provider-native 도구 실행 여부(#687 약속-미이행 판정)
       let controlConsumed = false;
@@ -635,6 +645,7 @@ export class ChatTurnHandler {
               provider: { provider: "naia-memory", model: "save" },
             },
           ])) return;
+          signal.throwIfAborted();
           memorySaved = true;
           try {
             const saveTimeoutMs = this.d.memoryTimeoutMs ?? MEM_SAVE_TIMEOUT_MS;
@@ -678,9 +689,14 @@ export class ChatTurnHandler {
           } catch { this.safeDiag("memory surfacing schedule 실패(턴 유지)"); }
         }
         if (privatePersistenceAllowed && this.d.conversationLog && currentUserMsg) {
+          let recorded = false;
           try {
-            await this.d.conversationLog.append({ sessionId: req.sessionId ?? "default", userText: lastUserText, assistantText: assistantTurnParts.join("\n") });
-          } catch { this.safeDiag("transcript append 실패(턴 유지)"); }
+            recorded = (await this.d.conversationLog.append({ sessionId: req.sessionId ?? "default", userText: lastUserText, assistantText: assistantTurnParts.join("\n") })) !== false;
+          } catch { /* Treat a throwing writer like a failed append. Do not replay a partial write. */ }
+          if (!recorded) {
+            this.safeDiag("transcript append 실패(턴 유지)");
+            emit({ kind: "logEntry", level: "warn", message: "대화 기록을 저장하지 못했습니다. 필요한 답변을 복사해 두세요." });
+          }
         }
         turnCommitted = true;
         terminalFinish();
@@ -689,9 +705,16 @@ export class ChatTurnHandler {
         if (sawTerminal) break;
         if (signal.aborted) { terminalError("cancelled"); break; }                 // (a) provider 호출 전 가드
         if (!await authorizeOperation("main_llm")) break;
+        signal.throwIfAborted();
         const roundTools = controlConsumed ? externalTools : tools;
+        // Include recap, recall and all tool responses in each provider call.
+        const assembled = this.d.conversation.assemble({
+          messages, systemPrompt: memSystemPrompt, tools: roundTools,
+          currentRequest: currentUserMsg ? providerMessages.at(-1) : undefined,
+        });
+        messages = assembled.messages;
         let round = await this.runRound(
-          providerConfig, messages, memSystemPrompt, roundTools, signal, emit, req.requestId,
+          providerConfig, messages, assembled.systemPrompt, roundTools, req.enableTools !== false, signal, emit, req.requestId, runTool,
           async (plans) => {
             if (nativeProcessingDenied) return false;
             return authorizeOperations(plans.map((processing) => ({
@@ -700,6 +723,7 @@ export class ChatTurnHandler {
             })), (message, code) => { nativeProcessingDenied ??= { message, ...(code ? { code } : {}) }; });
           },
           (event) => {
+            if (req.channel?.kind === "discord" && event.kind === "thinking") return;
             if (!nativeProcessingDenied || event.kind === "toolResult") emit(event);
           },
         );
@@ -721,6 +745,17 @@ export class ChatTurnHandler {
         }
         if (round.calls.length === 0) {                                             // 최종 응답
 		  if (!round.text.trim()) {
+            // A provider-native action can already have changed a file or sent a
+            // message. Resubmitting the original request could repeat that action.
+            if (nativeToolUsed || toolRounds > 0) {
+              terminalError("도구 요청 후 최종 답변을 받지 못했습니다. 재실행 전에 기존 작업의 결과를 확인하세요.");
+              break;
+            }
+            // A private reasoning stream is never an external channel reply.
+            if (req.channel?.kind === "discord") {
+              terminalError("provider returned no final answer");
+              break;
+            }
 			const folded = foldReasoningOnlyAnswer(round.thinking);
 			if (folded) {
 			  const norm = normalizeAvatarThinkingTag(folded);
@@ -754,7 +789,7 @@ export class ChatTurnHandler {
 			continue;
 		  }
 		  const isDeepSeekV4Flash = /deepseek[-_/ ]?v4[-_/ ]?flash/i.test(`${providerConfig.provider}/${providerConfig.model}`);
-		  if (isDeepSeekV4Flash && !finalRecoveryUsed && isLikelyIncompleteDeepSeekFinal(round.text)) {
+		  if (isDeepSeekV4Flash && !nativeToolUsed && !toolRounds && !finalRecoveryUsed && isLikelyIncompleteDeepSeekFinal(round.text)) {
 			finalRecoveryUsed = true;
 			messages = [
 			  ...messages,
@@ -840,21 +875,38 @@ export class ChatTurnHandler {
             continue;
           }
           emit({ kind: "toolUse", toolCallId: cid, toolName: call.name, args: call.args }); // emit(cid) — toolResult 와 쌍(I6)
+          const previousFailure = blocked.get(call.name);
+          if (previousFailure) {
+            emit({ kind: "toolResult", toolCallId: cid, output: previousFailure.output, toolName: call.name, success: false, ...(previousFailure.outcomeUnknown ? { outcomeUnknown: true } : {}) });
+            results.push(previousFailure);
+            continue;
+          }
           const tier = tierOf(call.name);
           if (tier !== "none") {                                                    // 승인 게이트(slice 2)
             if (signal.aborted) { terminalError("cancelled"); cancelled = true; break; } // (e) prepare 전 가드
             const { promise, dispose } = this.d.approval.prepareDecision(req.requestId, cid, { signal }); // 등록 먼저
             void promise.catch(() => {});                                           // early-stop 경로 unhandled rejection 방지
             if (signal.aborted) { dispose(); terminalError("cancelled"); cancelled = true; break; } // (e2) prepare 직후·emit 전
-            let decision: "approve" | "reject" = "reject";
+            let decision: "approve" | "reject" | "unavailable" | null;
             // ⚠️ emit·await 를 한 try/finally 로 — emit 이 throw 해도 dispose 항상 호출(보류·listener 누수 방지).
             try {
-              emit({ kind: "approvalRequest", toolCallId: cid, toolName: call.name, tier, args: call.args, description: externalTools.find((s) => s.name === call.name)?.description ?? "" }); // 등록 후 emit; args/description=승인 페이로드(UC1 리뷰)
-              decision = await promise;
-            } catch { decision = "reject"; } finally { dispose(); } // abort→catch→(f) cancelled; 비-abort reject=거부
+              const event = { kind: "approvalRequest" as const, toolCallId: cid, toolName: call.name, tier, args: call.args, description: externalTools.find((s) => s.name === call.name)?.description ?? "" };
+              const ask = async () => {
+                if (this.d.egress.emitCritical) {
+                  if (!await this.d.egress.emitCritical(req.requestId, event)) return "unavailable" as const;
+                } else emit(event);
+                return promise;
+              };
+              // Include delivery in the deadline. A lost stream must not keep
+              // the turn pending, and a late approval must not run the tool.
+              decision = await raceAbort(ask(), signal, this.d.approvalTimeoutMs ?? 120_000);
+            } catch { decision = "unavailable"; } finally { dispose(); }
             if (signal.aborted) { terminalError("cancelled"); cancelled = true; break; } // (f) await 후 가드
-            if (decision === "reject") {
-              const out = "도구 호출이 거부되었습니다";
+            if (decision !== "approve") {
+              const out = decision === "reject" ? "도구 호출이 거부되었습니다"
+                : decision === null ? "승인 시간이 만료되어 도구를 실행하지 않았습니다."
+                : "승인 요청을 전달하지 못해 도구를 실행하지 않았습니다.";
+              if (decision !== "reject") blocked.set(call.name, { output: out, isError: true });
               emit({ kind: "toolResult", toolCallId: cid, output: out, toolName: call.name, success: false });           // 거부도 toolResult 쌍(I6); success=false(UC1 리뷰)
               results.push({ output: out, isError: true });
               continue;                                                             // 실행 안 함 — 다음 call
@@ -864,26 +916,7 @@ export class ChatTurnHandler {
           let r: ToolExecutionResult;
           try {
             if (call.name === "skill_memory_save" && (!exec || !exec.specs().some((s) => s.name === "skill_memory_save"))) {
-              if (!this.d.memory || typeof this.d.memory.save !== "function") {
-                r = { output: "memory save unavailable (memory port 미지원)", isError: true };
-              } else {
-                const args = call.args as Record<string, unknown> | null;
-                const fact = (args?.fact ?? args?.factSentence) as unknown;
-                const evidence = (args?.evidence ?? args?.userUtterance ?? args?.evidenceUtterance) as unknown;
-                if (typeof fact !== "string" || !fact.trim() || typeof evidence !== "string" || !evidence.trim()) {
-                  r = { output: "fact and evidence must be non-empty strings", isError: true };
-                } else {
-                  await this.d.memory.save(evidence.trim(), fact.trim());
-                  r = {
-                    output: JSON.stringify({
-                      ok: true,
-                      success: true,
-                      fact: fact.trim(),
-                      message: `기억 저장 완료: ${fact.trim()}`,
-                    }),
-                  };
-                }
-              }
+              r = await runTool(call.name, () => saveExplicitMemory(this.d.memory, call.args));
             } else if (exec) {
               const declaredProcessing = externalTools.find((spec) => spec.name === call.name)?.processing;
               const processingPlans = declaredProcessing
@@ -899,16 +932,10 @@ export class ChatTurnHandler {
                 provider: { provider: processing.provider, model: processing.model },
               })))) return;
               // UC5 리뷰 fix(liveness): per-tool deadline race(memory 와 동일). 무응답 도구가 turn 영구 hang 못 하게.
-              const res = await raceAbort(exec.execute(
+              r = await runTool(call.name, toolSignal => exec.execute(
                 { ...call, id: cid },
-                { signal, requestId: req.requestId, authorizedProcessing: applicableProcessing },
-              ), signal, this.d.toolTimeoutMs ?? TOOL_EXEC_TIMEOUT_MS); // requestId=UC-APP: app 도구가 app_tool_call 을 이 chat 스트림으로 위임
-              if (res === null) {
-                if (signal.aborted) { terminalError("cancelled"); cancelled = true; break; }
-                r = { output: `tool timeout (>${this.d.toolTimeoutMs ?? TOOL_EXEC_TIMEOUT_MS}ms)`, isError: true }; // 무응답=isError, LLM 복구 가능, turn 진행
-              } else {
-                r = res;
-              }
+                { signal: toolSignal, requestId: req.requestId, authorizedProcessing: applicableProcessing },
+              ));
             } else {
               r = { output: "no tool executor available", isError: true }; // cid 일관(executor 가 id 로 correlate 해도 turn-unique)
             }
@@ -917,7 +944,7 @@ export class ChatTurnHandler {
             r = { output: errMessage(e), isError: true };                            // 비-abort reject = isError(루프 안정)
           }
           if (signal.aborted) { terminalError("cancelled"); cancelled = true; break; } // (d) execute 직후 가드
-          emit({ kind: "toolResult", toolCallId: cid, output: r.output, toolName: call.name, success: !r.isError });           // toolUse 와 쌍(cid); success=!isError(UC1 리뷰)
+          emit({ kind: "toolResult", toolCallId: cid, output: r.output, toolName: call.name, success: !r.isError, ...(r.outcomeUnknown ? { outcomeUnknown: true } : {}) });
           results.push(r);
         }
         if (cancelled || sawTerminal) break;
@@ -946,40 +973,23 @@ export class ChatTurnHandler {
    */
   private async runRound(
     cfg: ProviderConfig, messages: readonly ChatMessage[], systemPrompt: string | undefined,
-    tools: ProviderChatOpts["tools"], signal: AbortSignal, emit: (e: Parameters<AgentEgressPort["emit"]>[1]) => void,
+    tools: ProviderChatOpts["tools"], toolsEnabled: boolean, signal: AbortSignal, emit: (e: Parameters<AgentEgressPort["emit"]>[1]) => void,
     requestId: string,
+    runTool: ReturnType<typeof turnToolRunner>,
     authorizeToolProcessing: (plans: readonly ToolProcessing[]) => Promise<boolean>,
     nativeEmit: (event: Parameters<AgentEgressPort["emit"]>[1]) => void = emit,
   ): Promise<RoundResult> {
     // 요청별 provider 해석(resolver 주입 시) — config(provider/model/naiaKey)로 라우팅. 미주입=고정 provider(fallback/테스트).
     const provider = this.d.resolver ? this.d.resolver.resolve(cfg) : this.d.provider;
+    signal.throwIfAborted();
+    let nativeToolUsed = false;
     const executeTool = (this.d.toolExecutor || this.d.memory)
       ? async (call: ToolCall): Promise<ToolExecutionResult> => {
           const spec = tools?.find((candidate) => candidate.name === call.name && (candidate.tier === undefined || candidate.tier === "none"));
           if (!spec) return { output: `provider-native tool '${call.name}' is not authorized`, isError: true };
+          nativeToolUsed = true;
           if (call.name === "skill_memory_save" && (!this.d.toolExecutor || !this.d.toolExecutor.specs().some((s) => s.name === "skill_memory_save"))) {
-            if (!this.d.memory || typeof this.d.memory.save !== "function") {
-              return { output: "memory save unavailable (memory port 미지원)", isError: true };
-            }
-            const args = call.args as Record<string, unknown> | null;
-            const fact = (args?.fact ?? args?.factSentence) as unknown;
-            const evidence = (args?.evidence ?? args?.userUtterance ?? args?.evidenceUtterance) as unknown;
-            if (typeof fact !== "string" || !fact.trim() || typeof evidence !== "string" || !evidence.trim()) {
-              return { output: "fact and evidence must be non-empty strings", isError: true };
-            }
-            try {
-              await this.d.memory.save(evidence.trim(), fact.trim());
-              return {
-                output: JSON.stringify({
-                  ok: true,
-                  success: true,
-                  fact: fact.trim(),
-                  message: `기억 저장 완료: ${fact.trim()}`,
-                }),
-              };
-            } catch (error) {
-              return { output: `기억 저장 실패: ${errMessage(error)}`, isError: true };
-            }
+            return runTool(call.name, () => saveExplicitMemory(this.d.memory, call.args));
           }
           if (!this.d.toolExecutor) {
             return { output: "no tool executor available", isError: true };
@@ -996,11 +1006,11 @@ export class ChatTurnHandler {
             return { output: `provider-native tool '${call.name}' processing was denied`, isError: true };
           }
           try {
-            const result = await raceAbort(this.d.toolExecutor.execute(
+            const executor = this.d.toolExecutor;
+            return await runTool(call.name, toolSignal => executor.execute(
               call,
-              { signal, requestId, authorizedProcessing: applicable },
-            ), signal, this.d.toolTimeoutMs ?? TOOL_EXEC_TIMEOUT_MS);
-            return result ?? { output: `tool '${call.name}' timed out`, isError: true };
+              { signal: toolSignal, requestId, authorizedProcessing: applicable },
+            ));
           } catch (error) {
             if (signal.aborted) throw error;
             return { output: errMessage(error), isError: true };
@@ -1008,11 +1018,13 @@ export class ChatTurnHandler {
         }
       : undefined;
     const stream = provider.chat(cfg, messages, {
+      onNativeAction: () => { nativeToolUsed = true; },
       onProgress: (message) => emit({kind:"logEntry",level:"task",message}),
       ...(systemPrompt !== undefined ? { systemPrompt } : {}),
       signal,
       ...(tools && tools.length ? { tools } : {}),
-      ...(executeTool ? { executeTool } : {}),
+      ...(!toolsEnabled ? { toolsEnabled: false } : {}),
+      ...(toolsEnabled && executeTool ? { executeTool } : {}),
     });
     const it = stream[Symbol.asyncIterator]();
     const closeIt = () => { try { void Promise.resolve(it.return?.()).catch(() => {}); } catch { /* return() 동기 throw 격리(R9) */ } };
@@ -1025,7 +1037,7 @@ export class ChatTurnHandler {
         signal.addEventListener("abort", abortListener, { once: true });
       }
     });
-    let text = ""; let thinking = ""; const calls: ToolCall[] = []; let usage: RoundResult["usage"] = null; let finished = false; let nativeToolUsed = false;
+    let text = ""; let thinking = ""; const calls: ToolCall[] = []; let usage: RoundResult["usage"] = null; let finished = false;
     let textPending = "";
     const flushTextPending = () => {
       if (!textPending) return;
@@ -1201,6 +1213,50 @@ function waitForContinuation(ms: number, signal: AbortSignal): Promise<boolean> 
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort(); // check-listen-recheck 원자성
   });
+}
+
+async function saveExplicitMemory(memory: MemoryPort | undefined, input: unknown): Promise<ToolExecutionResult> {
+  if (!memory?.save) return { output: "memory save unavailable (memory port 미지원)", isError: true };
+  const args = input as Record<string, unknown> | null;
+  const fact = args?.fact ?? args?.factSentence;
+  const evidence = args?.evidence ?? args?.userUtterance ?? args?.evidenceUtterance;
+  if (typeof fact !== "string" || !fact.trim() || typeof evidence !== "string" || !evidence.trim()) {
+    return { output: "fact and evidence must be non-empty strings", isError: true };
+  }
+  try {
+    await memory.save(evidence.trim(), fact.trim());
+    return { output: JSON.stringify({ ok: true, success: true, fact: fact.trim(), message: `기억 저장 완료: ${fact.trim()}` }) };
+  } catch {
+    return { output: "기억 저장 실패", isError: true };
+  }
+}
+
+/** A timeout cannot prove that a delegated write did not already happen.
+ * Block the uncertain tool for this turn, including provider-native retries. */
+function turnToolRunner(signal: AbortSignal, ms: number, blocked: Map<string, ToolExecutionResult>, warn: () => void) {
+  const unknown: ToolExecutionResult = {
+    isError: true, outcomeUnknown: true,
+    output: "Tool timeout. 결과 확인 필요. Do not repeat the action. Check the original request status or receipt first.",
+  };
+  return async (name: string, invoke: (child: AbortSignal) => Promise<ToolExecutionResult>) => {
+    signal.throwIfAborted();
+    const failure = blocked.get(name);
+    if (failure) return failure;
+    const child = new AbortController();
+    const abort = () => child.abort();
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      const result = await raceAbort(invoke(child.signal), signal, ms);
+      signal.throwIfAborted();
+      if (result && !result.outcomeUnknown) return result;
+      blocked.set(name, unknown);
+      abort();
+      warn();
+      return unknown;
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+  };
 }
 
 /** p 를 abort + deadline 과 race. abort 또는 timeout 이 먼저면 null(p 는 dangling — void-catch 로

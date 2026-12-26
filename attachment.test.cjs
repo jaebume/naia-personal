@@ -11,7 +11,7 @@ const {chatRequestToDomain}=require('./agent/src/main/adapters/grpc/grpc-codec.t
 const {decodeRequest}=require('./agent/src/main/adapters/protocol.ts');
 const {makeCodexAppServerProvider}=require('./agent/src/main/adapters/codex-app-server-provider.ts');
 const mobile=fs.readFileSync(__dirname+'/./companion/mobile/mobile.js','utf8');
-const mobileRead = require('node:vm').runInNewContext('('+mobile.slice(mobile.indexOf('async function readChatFile'),mobile.indexOf('let selectedFile')).trim()+')',{TextDecoder,Uint8Array});
+const mobileRead = require('node:vm').runInNewContext('('+mobile.slice(mobile.indexOf('async function readChatFile'),mobile.indexOf('let selectedFile')).trim()+'\n)',{TextDecoder,Uint8Array});
 for(const read of [readChatFile,mobileRead]){
  test((read===mobileRead?'mobile':'desktop')+' file validation',async()=>{
   assert.equal((await read(new File(['한글'],'글.txt'))).body,'한글');
@@ -39,6 +39,8 @@ test('mobile explicit send only, no body in history, clear on success', async()=
  const html=fs.readFileSync(__dirname+'/companion/mobile/index.html','utf8');
  const fields=Object.fromEntries([...html.matchAll(/\bid=["']([^"']+)["']/g)].map(([,id])=>[id,{setAttribute:noop,removeAttribute:noop}]));
  fields.msg.value='요약';
+ fields.threads.value='abc';
+ fields.msg.addEventListener=(type,handler)=>{fields.msg[type]=handler};
  const calls=[];
  const env={ $:id=>fields[id], desk:false, synced:true, thread:'abc', rev:'old', rows:[],epoch:0,
   stop:noop, bubble:noop, notice:noop, portrait:null, renderHistory:noop, syncChat:noop, crypto:require('node:crypto'),setInterval:noop,
@@ -46,6 +48,12 @@ test('mobile explicit send only, no body in history, clear on success', async()=
  const script=mobile.slice(mobile.indexOf('let selectedFile='),mobile.indexOf("let thread=''"));
  const api=require('node:vm').runInNewContext(script+"\nselectedFile={name:'memo.txt',body:'sample'};({send,get:()=>selectedFile})",env);
  await assert.rejects(api.send(), /첨부를 확인/);
+ fields.msg.input();
+ fields.threads.value='other';
+ await assert.rejects(api.send(true), /선택된 대화/);
+ env.thread='other';
+ await assert.rejects(api.send(true), /선택된 대화/);
+ env.thread=fields.threads.value='abc';
  assert.equal(calls.length,0);
  await api.send(true);
  assert.equal(calls[0].attachment.body,'sample');

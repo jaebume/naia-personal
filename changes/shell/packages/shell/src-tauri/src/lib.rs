@@ -421,6 +421,7 @@ struct AgentProcess {
     tx: tokio::sync::mpsc::UnboundedSender<String>,
     shutdown_tx: tokio::sync::mpsc::UnboundedSender<AgentShutdownCommand>,
     shutdown_nonce: zeroize::Zeroizing<String>,
+    fact_control: zeroize::Zeroizing<String>,
     termination_attempted: bool,
     /// agent-core gRPC listening addr ??寃곌낵 諛섑솚??unary 而ㅻ㎤???? compile_knowledge)媛 蹂꾨룄 ?대씪濡?connect.
     grpc_addr: String,
@@ -3005,6 +3006,7 @@ fn spawn_agent_core(
     reconcile_agent_child_lease_locked(&lease_lock)?;
     let mut child_lease = new_agent_child_lease(None)?;
     let shutdown_nonce = zeroize::Zeroizing::new(new_agent_nonce()?);
+    let fact_control = zeroize::Zeroizing::new(new_agent_nonce()?);
     persist_agent_child_lease_before(
         &child_lease,
         |lease| write_agent_child_lease_locked(&lease_lock, lease),
@@ -3015,6 +3017,7 @@ fn spawn_agent_core(
     // the Discord credential, is never logged, and the Agent deletes it from
     // its environment before loading runtime modules.
     cmd.env("NAIA_AGENT_SHUTDOWN_NONCE", shutdown_nonce.as_str());
+    cmd.env("NAIA_FACT_CONTROL", fact_control.as_str());
 
     log_verbose(&format!(
         "[Naia] Starting agent-core: {} {}",
@@ -3340,6 +3343,7 @@ fn spawn_agent_core(
         tx,
         shutdown_tx,
         shutdown_nonce,
+        fact_control,
         termination_attempted: false,
         grpc_addr: addr,
     })
@@ -5714,13 +5718,44 @@ async fn get_audit_stats(
 // === Facts commands (sessions/messages now managed by Gateway) ===
 
 #[tauri::command]
-async fn memory_get_all_facts() -> Result<Vec<memory::AgentFact>, String> {
-    Ok(memory::get_all_agent_facts())
+fn personal_backup_health() -> Option<serde_json::Value> {
+    use std::io::Read;
+    let p = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join("NaiaBackup").join("last-backup.json");
+    if !p.symlink_metadata().ok()?.is_file() { return None; }
+    let record: serde_json::Value = serde_json::from_reader(std::fs::File::open(p).ok()?.take(16384)).ok()?;
+    let state = record["Result"].as_str()?;
+    if !matches!(state, "Verified" | "Partial" | "Failed" | "ReviewRequired") { return None; }
+    let full = record["LastFullUtc"].as_str().or_else(|| if state == "Verified" {record["CreatedUtc"].as_str()} else {None})
+        .filter(|s| s.len() <= 40 && s.bytes().all(|c| c.is_ascii_digit() || b"-T.Z:+".contains(&c)));
+    Some(serde_json::json!({"state":state, "full":full,
+        "check":record["MobileReviewCount"].as_u64().unwrap_or(0),
+        "sensitive":record["Reason"] == "sensitive-content"}))
 }
 
 #[tauri::command]
-async fn memory_delete_fact(fact_id: String) -> Result<bool, String> {
-    memory::delete_agent_fact(&fact_id)
+async fn memory_get_all_facts(adk_path: String) -> Result<Vec<memory::AgentFact>, String> {
+    Ok(memory::get_all_agent_facts(memory::agent_memory_path(&adk_path)?))
+}
+
+#[tauri::command]
+async fn memory_delete_fact(fact_id: String, adk_path: String, state: tauri::State<'_, AppState>) -> Result<bool, String> {
+    if fact_id.is_empty() || fact_id.len() > 256 { return Ok(false); }
+    let path = memory::agent_memory_path(&adk_path)?;
+    let (addr, proof) = {
+        let guard = state.agent.lock().map_err(|_| "agent unavailable")?;
+        let agent = guard.as_ref().ok_or("agent offline")?;
+        (agent.grpc_addr.clone(), agent.fact_control.clone())
+    };
+    let selection = serde_json::to_vec(&serde_json::json!({"path":path, "id":fact_id}))
+        .map_err(|_| "memory selection unavailable")?;
+    let rid = new_agent_nonce()?;
+    tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        let mut client = agent_grpc::AgentGrpc::connect(format!("http://{}", addr)).await
+            .map_err(|_| "agent unavailable".to_string())?;
+        client.forget_fact(rid, proof.as_str(), &selection).await
+            .map_err(|_| "memory deletion unconfirmed".to_string())
+    }).await.map_err(|_| "memory deletion timeout".to_string())?
 }
 
 /// Export an encrypted memory backup via agent IPC (AES-256-GCM + PBKDF2-SHA256).
@@ -9338,6 +9373,8 @@ const SECURE_STORE_KEYS: &[&str] = &[
     "memoryLlmApiKey",
     "memoryEmbeddingApiKey",
     "qdrantApiKey",
+    "slackWebhookUrl",
+    "googleChatWebhookUrl",
 ];
 static SECURE_STORE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -13898,6 +13935,7 @@ pub fn run() {
             get_audit_log,
             get_audit_stats,
             memory_get_all_facts,
+            personal_backup_health,
             memory_delete_fact,
             memory_export_backup,
             memory_import_backup,

@@ -14,6 +14,7 @@ def check():
                 ast.parse(file.read_text(encoding="utf8"), filename=file.name)
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         trial = Path(tmp)
+        shutil.copyfile(root/'pulip/pronunciation.db', trial/'pronunciation.db')
         for folder in ("naia-access", "whisper", "pulip"):
             for file in (root/folder).glob("*.py"):
                 shutil.copyfile(file, trial/file.name)
@@ -35,7 +36,12 @@ def check():
         else:
             raise AssertionError("unconfigured connector accepted")
         assert native.handle("tools/list", {})["tools"]
-        assert pronunciation.prepare("18:00") == "오후 여섯 시"
+        import korean_reading
+        try:
+            assert pronunciation.prepare("18:00") == "오후 여섯 시"
+            assert pronunciation.prepare("https://github.com/naia 100개") == "깃 허브 백개"
+        finally:
+            korean_reading.close_index()
         assert voice.encode(b"\x00\x02"*16000).startswith(b"RIFF")
     print("PASS syntax, defaults, URL validation, offline MCP schema, time reading and PCM encoding")
 

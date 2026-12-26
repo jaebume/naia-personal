@@ -7,7 +7,7 @@ let token='',seq=0,pairing=false,pending=false,desk=false,current='',version='',
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
 // Only a UI preference goes into localStorage. Never persist a bearer token.
 const pauseKey='naia.manualLock';
-let resumeOnShow=true, idleAt=0, absoluteAt=0;
+let resumeOnShow=true, idleAt=0, absoluteAt=0,warningTimer,releaseLogin,closingLogin;
 let reconnectTimer,attempt=0,returnUntil=0,queuedReturn=false,lastResume=0;
 function cancelRetry(){clearTimeout(reconnectTimer);reconnectTimer=null}
 function scheduleRetry(){
@@ -46,13 +46,25 @@ async function run(fn){
   if(queuedReturn&&!document.hidden){queuedReturn=false;if(!token&&resumeOnShow&&!pairing)queueMicrotask(foreground)}
  }
 }
-function expiry(){
- clearTimeout(sessionTimer);
- idleAt=Math.min(Date.now()+900000,absoluteAt);
+function warnBeforeLock(){
+ if(!token)return;
+ $('expiryText').textContent='2분 이내에 잠깁니다. 작업실 편집을 저장하고 미전송 내용과 첨부를 확인하세요. 잠기면 모두 지워집니다.';
+ $('extend').hidden=idleAt>=absoluteAt;
+ $('expiryWarning').hidden=false;
+}
+on('extend',async()=>{
+ if(!token||Date.now()>=idleAt||idleAt>=absoluteAt)return;
+ await api('status');
+ notice('연결 시간을 연장했습니다. 로그인 후 최대 4시간까지 사용할 수 있습니다.',4000);
+});
+function expiry(start=Date.now()){
+ clearTimeout(sessionTimer);clearTimeout(warningTimer);$('expiryWarning').hidden=true;
+ idleAt=Math.min(start+900000,absoluteAt);
+ warningTimer=setTimeout(warnBeforeLock,Math.max(0,idleAt-Date.now()-120000));
  sessionTimer=setTimeout(()=>{if(token)lock('사용 시간이 지나 잠겼습니다.',true)},Math.max(0,idleAt-Date.now()));
 }
 async function api(path,payload={},type='application/json',requestId='',cancelSignal){
- const generation=seq;
+ const generation=seq,started=Date.now();
  const headers={'Content-Type':type,'X-Naia':'1'};
  if(path==='chat')headers['X-Naia-Request']=requestId;
  if(token)headers.Authorization='Bearer '+token;
@@ -71,10 +83,12 @@ async function api(path,payload={},type='application/json',requestId='',cancelSi
   if(resume){lastResume=Date.now();queueMicrotask(foreground)}
   throw Error('다시 연결하세요.');
  }
- if(!res.ok){let msg=await res.json().catch(()=>({}));throw Error(msg.error||'연결할 수 없습니다.')}
- const data=['tts','portrait','bgm'].includes(path)?await res.arrayBuffer():await res.json();
+ if(!res.ok){let msg=await res.json().catch(()=>({}));throw Object.assign(Error(msg.error||'연결할 수 없습니다.'),{connection:res.status>=500})}
+ let data;
+ try{data=['tts','portrait','bgm'].includes(path)?await res.arrayBuffer():await res.json()}
+ catch{throw Object.assign(Error('응답을 끝까지 받지 못했습니다. 연결을 확인하세요.'),{connection:true})}
  if(seq!==generation)throw Error('잠금 상태입니다.');
- if(token&&!['poll','approvals','portrait','progress','bgm-stop'].includes(path))expiry();return data;
+ if(token&&!['poll','approvals','portrait','progress','bgm-stop'].includes(path)&&started+900000>idleAt)expiry(started);return data;
 }
 // Separate from run(): the chat request itself can be waiting for this vote.
 let ballot=null,checking=false,voting=false,countdown;
@@ -161,6 +175,30 @@ function promptLogin(title,message){
  $('help').hidden=true;
 }
 async function login(automatic=false){
+ // Only one visible tab should start automatic authentication. Hold the
+ // origin-local lock until logout, including across the asynchronous signature.
+ if(!navigator.locks?.request)return loginHere(automatic);
+ const generation=seq;
+ // A 401 may trigger foreground() in the very next microtask. Wait until
+ // this tab's former lease has actually left the browser lock manager.
+ if(closingLogin){await closingLogin;closingLogin=null;if(generation!==seq||token)return}
+ return new Promise((resolve,reject)=>{
+  const lease=navigator.locks.request('naia-device-login',{ifAvailable:true},async held=>{
+   if(generation!==seq||document.hidden){resolve();return}
+   if(!held){
+    if(automatic||!confirm('다른 탭이 나이아에 연결 중입니다. 이 탭으로 전환하면 기존 탭의 저장 전 내용이 사라질 수 있습니다. 계속할까요?')){
+     resumeOnShow=false;
+     promptLogin('다른 탭에서 연결 중','이미 열린 나이아 탭을 사용하거나 아래 버튼으로 전환하세요.');
+     resolve();return;
+    }
+   }
+   await loginHere(automatic);
+   resolve();
+   if(held&&token&&generation===seq)await new Promise(done=>{releaseLogin=()=>{closingLogin=lease;done()}});
+  }).catch(reject);
+ });
+}
+async function loginHere(automatic){
  cancelRetry();
  if(!automatic)attempt=0;
  const generation=seq;
@@ -207,9 +245,10 @@ async function login(automatic=false){
  if(!key)throw Error('이 브라우저에 기기 키가 없습니다. 등록한 브라우저로 열거나 PC의 나이아 모바일에서 ‘브라우저 재등록’을 누른 후 여기서 다시 연결하세요.');
  const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,new TextEncoder().encode(c.challenge));
  if(seq!==generation)return;
- const session=await api('login',{signature:b64(sig)});
+ const started=Date.now();
+ const session=await api('login',{signature:b64(sig),challenge:c.challenge});
  if(seq!==generation)return;
- token=session.token;absoluteAt=Date.now()+14400000;expiry();
+ token=session.token;absoluteAt=started+14400000;expiry(started);
  const status=await api('status');
  if(seq!==generation)return;
  attempt=0;returnUntil=0;queuedReturn=false;
@@ -230,6 +269,9 @@ async function login(automatic=false){
 }
 function stop(){playId++;if(source){try{source.stop()}catch{}source=null}$('silence').hidden=true;portrait?.quiet();bgm.mix()}
 function lock(message,resume=false){
+ releaseLogin?.();releaseLogin=null;
+ clearTimeout(warningTimer);$('expiryWarning').hidden=true;
+ draftOwner=null;historyRetry=null;interrupted=null;
  bgm.reset();
  clearProgress();
  clearFile();
@@ -442,12 +484,12 @@ function bubble(text,mine,scroll=true,emotion){
  $('history').append(el);
  if(scroll)$('history').scrollTop=$('history').scrollHeight;
 }
-async function readChatFile(file) {
+async function readChatFile(file,details={}) {
  if (!file.size || file.size > 12 * 1024 * 1024) throw Error("빈 파일이거나 12MB를 넘습니다.");
  const name = Array.from(file.name.replace(/[\\/\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/g, "_")).slice(-100).join("");
  if (/\.(pdf|docx|hwpx|pptx|xlsx)$/i.test(name)) {
   const {documentText}=await import('./documents.mjs');
-  const body=await documentText(file,name.split('.').pop().toLowerCase());
+  const body=await documentText(file,name.split('.').pop().toLowerCase(),details);
   return {name,body,image:""};
  }
  if (/\.(txt|md|csv|json|log|py|js|ts|html|css|yaml|yml)$/i.test(name)) {
@@ -480,7 +522,13 @@ async function readChatFile(file) {
   throw Error("더 작은 사진을 선택해 주세요.");
  } finally { bitmap.close(); }
 }
-let selectedFile=null;
+// Two explicit new chats are different even before either one has a PC ID.
+let selectedFile=null,draftOwner=null,historyRetry=null,selection=0;
+function trackDraft(){
+ if(desk||!token||(!$('msg').value&&!selectedFile))draftOwner=null;
+ else if(draftOwner===null)draftOwner=thread;
+}
+$('msg').addEventListener('input',trackDraft);
 const pickers={camera:'pickCamera',gallery:'pickPhoto',document:'pickFile'};
 function fileMenu(open){
  $('attachMenu').hidden=!open;
@@ -488,12 +536,13 @@ function fileMenu(open){
 }
 function clearFile(){
  selectedFile=null;fileMenu(false);
+ trackDraft();
  for(const id of Object.values(pickers))$(id).value='';
  $('attachment').hidden=true;$('previewPhoto').removeAttribute('src');
  $('fileName').textContent=$('fileSize').textContent=$('previewText').textContent='';
 }
 function showFile(item,description){
- selectedFile=item;
+ selectedFile=item;trackDraft();
  $('fileName').textContent=item.name;
  $('fileSize').textContent=description;
  $('previewPhoto').hidden=!item.image;
@@ -506,34 +555,58 @@ $('cancelFile').onclick=()=>fileMenu(false);
 $('dropFile').onclick=clearFile;
 for(const [button,id] of Object.entries(pickers)){
  const input=$(id);
+ let intent;
  $(button).onclick=()=>{
   if(pending||desk||record||!token)return;
+  intent={generation:seq,thread,selection};
   fileMenu(false);input.click();
  };
+ input.oncancel=()=>{intent=null};
  input.onchange=()=>{
+  const target=intent;intent=null;
   const file=input.files[0];input.value='';
   if(!file||pending||desk||record||!token)return;
-  const owner=token;
+  const owner=token,here=thread,view=selection;
+  if(target&&(target.generation!==seq||target.thread!==here||target.selection!==view)){
+   notice('파일을 고르는 중 대화가 바뀌었습니다. 원래 대화에서 다시 첨부하세요.',5400);return;
+  }
   clearFile();
   run(async()=>{
    notice('첨부 준비 중…');
-   const item=await readChatFile(file);
+   const details={},item=await readChatFile(file,details);
    if(token!==owner||desk)return;
+   if(thread!==here||selection!==view){notice('대화가 바뀌어 첨부를 중단했습니다.',4600);return}
    const size=Math.ceil(file.size/1024).toLocaleString('ko-KR');
-   showFile(item,size+' KB · '+(item.image?'사진':'본문 텍스트')+'를 Codex에 전송');notice();
+   showFile(item,size+' KB · '+(details.scope?'Codex에 '+details.scope:(item.image?'사진':'본문 텍스트')+'를 Codex에 전송'));notice();
   });
  };
 }
 // Only the opaque ID of the last acknowledged job is retained locally.
-let job=null,jobAt=0,jobPoll=0,jobSerial=0,jobSmall=false,ownJob='',ownThread='',jobBeat=0;
+let job=null,jobAt=0,jobPoll=0,jobSerial=0,jobSmall=false,ownJob='',ownThread='',ownSelection=0,jobBeat=0;
 // One conversation-bound draft in memory only. Never silently resubmit.
-let jobDraft=null;
+let jobDraft=null,interrupted=null;
 function forgetDraft(){jobDraft=null;$('jobRestore').hidden=true}
+// Preserve only the unacknowledged request in memory. Never replay from a
+// timer. A retry of the same input must first look up its original ID.
+function sameInput(d){
+ return !!d&&!desk&&d.thread===thread&&d.selection===selection&&
+  d.text===$('msg').value.trim()&&d.file===selectedFile;
+}
+function recoverInterrupted(next){
+ const d=interrupted;
+ if(!d||next.id!==d.id)return false;
+ interrupted=null;
+ const own=d.thread===thread&&d.selection===selection;
+ if(sameInput(d)){$('msg').value='';clearFile()}
+ if(next.state!=='done')jobDraft=d;
+ showProgress(next,own);
+ return true;
+}
 $('jobRestore').onclick=()=>{
  if(!jobDraft||jobDraft.id!==job?.id||activeJob()||!token||pending||record)return;
  if(desk||jobDraft.thread!==thread){notice('요청을 보낸 대화에서 복원하세요.',4000);return}
  if($('msg').value||selectedFile){notice('현재 입력한 내용과 첨부를 먼저 저장하거나 비워 주세요.',4500);return}
- $('msg').value=jobDraft.text;
+ $('msg').value=jobDraft.text;trackDraft();
  if(jobDraft.file)showFile(jobDraft.file,jobDraft.description);
  forgetDraft();notice('입력 내용을 복원했습니다. 다시 보내기 전에 결과를 확인하세요.',5000);
 };
@@ -585,7 +658,7 @@ function showProgress(next,own=false){
  const fresh=job?.id!==next.id;
  if(fresh){
   jobSmall=false;$('jobDetails').open=false;
-  ownJob=own?next.id:'';ownThread=thread;jobBeat=Math.floor(next.seconds/30);
+  ownJob=own?next.id:'';ownThread=own?thread:next.session;ownSelection=selection;jobBeat=Math.floor(next.seconds/30);
  }
  job=next;jobAt=performance.now();
  const active=activeJob();
@@ -622,16 +695,45 @@ function showProgress(next,own=false){
   if(ownJob===id&&!desk&&thread===job.session)renderHistory(true);
   return;
  }
- if(desk||thread!==ownThread||(fresh&&!ownJob))return;
+ // A recovered task may refresh the current thread, never navigate to another.
+ if(thread!==ownThread||(ownJob!==id&&thread!==job.session))return;
+ // Only this view's first accepted request can name the provisional chat.
+ // An explicit reset while it ran creates another, distinct blank view.
+ const first=!thread&&!!job.session&&ownJob===id&&ownThread==='';
+ if((first&&ownSelection!==selection)||(desk&&!first))return;
+ if(!first&&thread!==job.session&&(selectedFile||$('msg').value)){
+  notice('기존 입력은 유지했습니다. 상세에서 결과 대화를 열어 주세요.',4600);return;
+ }
  const line=speechLine(job.text,job.emotion);
- const speak=ownJob===id&&$('aloud').checked&&!source;
+ const speak=!desk&&ownJob===id&&$('aloud').checked&&!source;
  synced=false;
- portrait?.response(line.mood);
- syncChat(job.session).then(()=>{
-  if(speak&&generation===seq&&job?.id===id&&!record&&!pending&&!desk&&thread===next.session)return say(line.text,line.mood);
- }).catch(e=>{if(generation===seq)notice(e.message||'완료된 답변은 상세에서 확인해 주세요.',4700)});
+ if(!desk)portrait?.response(line.mood);
+ historyRetry={generation,id,target:job.session,from:thread,line,speak,busy:false,first,selection};
+ void retryHistory();
 }
-async function watchProgress(force=false){
+// This is only a history read. Never submit a second chat to recover a reply.
+async function retryHistory(){
+ const h=historyRetry;
+ if(!h||h.busy||!token||h.generation!==seq||document.hidden||desk||record)return;
+ if(thread!==h.from||h.selection!==selection){historyRetry=null;return}
+ if(!h.first&&h.target!==thread&&(selectedFile||$('msg').value)){
+  historyRetry=null;
+  $('syncState').textContent='기존 입력은 유지했습니다. 상세에서 결과 대화를 열거나 현재 대화를 동기화하세요.';
+  return;
+ }
+ h.busy=true;
+ try{
+  const ok=await syncChat(h.target,false,false,h.first?h:null);
+  if(historyRetry!==h||h.generation!==seq||!ok||thread!==h.target)return;
+  historyRetry=null;
+  if(h.speak&&job?.id===h.id&&!record&&!pending&&!desk&&!source&&!document.hidden){
+   try{await say(h.line.text,h.line.mood)}catch{if(seq===h.generation)notice('답변 아래의 다시 듣기를 눌러 주세요.',4500)}
+  }
+ }catch{
+  if(historyRetry===h)$('syncState').textContent='답변 저장 완료 · 대화 기록 연결을 다시 시도합니다.';
+ }finally{h.busy=false}
+}
+async function watchProgress(force=false,claim=''){
  if(!token||document.hidden||jobPoll||record||(!force&&(pending||!activeJob())))return;
  const serial=++jobSerial,previous=job?.id;
  jobPoll=serial;
@@ -639,7 +741,8 @@ async function watchProgress(force=false){
   const next=await api('progress');
   if(jobSerial!==serial||previous!==job?.id||document.hidden||record||(!force&&pending))return;
   if(next.id){
-   if(job?.id!==next.id||activeJob())showProgress(next);
+   if(recoverInterrupted(next))return;
+   if(job?.id!==next.id||activeJob())showProgress(next,next.id===claim);
   }else if(activeJob()){
    clearProgress();portrait?.quiet();notice('PC의 작업 정보를 찾지 못했어요. 대화 기록을 확인하세요.',5000);
   }
@@ -656,17 +759,27 @@ async function send(manual=false){
  const display=item?text+'\n[첨부: '+item.name+']':text;
  if(!text)throw Error('메시지를 입력하세요.');
  if(desk){await assist('draft',text);return}
+ if($('threads').value!==thread||(draftOwner!==null&&draftOwner!==thread))throw Error('입력한 대화와 선택된 대화가 다릅니다. 원래 대화를 확인하세요.');
  if(activeJob())throw Error('현재 작업이 끝난 뒤 보내거나 먼저 중단해 주세요.');
  if($('aloud').checked)audio();stop();
  if(!synced)throw Error('먼저 동기화를 눌러 대화를 확인하세요.');
- const prior=rows, here=thread,requestId=crypto.randomUUID();
- const backup={id:requestId,text:draft,thread:here,file:item,description:$('fileSize').textContent};
- epoch++;$('threads').disabled=true;
- fileMenu(false);bubble(display,true);$('msg').value='';notice('나이아가 답변을 준비하고 있어요.');
+ const retry=sameInput(interrupted)?interrupted:null;
+ if(retry){
+  if(!manual)throw Error('이전 요청의 처리 여부를 확인한 후 보내기를 눌러 주세요.');
+  const next=await api('progress');
+  if(interrupted!==retry||!sameInput(retry))return;
+  if(recoverInterrupted(next))return;
+  if(!confirm('이전 요청의 처리 결과를 확인하지 못했습니다. 작업이 중복될 수 있습니다. 같은 요청 번호로 다시 시도할까요?'))return;
+ }
+ const prior=rows,here=thread,requestId=retry?.id||crypto.randomUUID();
+ const backup={id:requestId,text:draft,thread:here,selection,file:item,description:$('fileSize').textContent};
+ epoch++;$('threads').disabled=true;$('msg').readOnly=true;
+ fileMenu(false);bubble(display,true);$('msg').value='';trackDraft();notice('나이아가 답변을 준비하고 있어요.');
  portrait?.wait();
  let out;
  try{
   out=await api('chat',{text,session:thread,rev:rev||'new',...(item?{attachment:item}:{})},'application/json',requestId);
+  interrupted=null;
   clearFile();
   if(out.id){
    if(out.id===requestId)jobDraft=backup;
@@ -675,19 +788,21 @@ async function send(manual=false){
  }catch(e){
   portrait?.quiet();
   if(token){
-   if(!$('msg').value)$('msg').value=draft;
+   if(!$('msg').value)$('msg').value=draft;trackDraft();
    renderHistory(true);synced=false;
    try{await syncChat(here)}catch{ $('syncState').textContent='연결 확인 필요 · 동기화를 누르세요.' }
-   if(token)await watchProgress(true);
+   if(token)await watchProgress(true,requestId);
    if(token&&job?.id===requestId){
+    interrupted=null;
     if(job.state!=='done'){jobDraft=backup;$('jobRestore').hidden=activeJob()}
-    clearFile();if($('msg').value===draft)$('msg').value='';
-    if(activeJob()){ownJob=requestId;ownThread=here;notice('PC에서 요청을 접수한 것을 확인했습니다.',3200)}
+    clearFile();if($('msg').value===draft)$('msg').value='';trackDraft();
+    if(activeJob()){ownJob=requestId;ownThread=here;ownSelection=selection;notice('PC에서 요청을 접수한 것을 확인했습니다.',3200)}
     return;
    }
+   if(token&&e.connection)interrupted=backup;
   }
   throw e;
- }finally{$('threads').disabled=false}
+ }finally{$('threads').disabled=false;$('msg').readOnly=false}
  const line=speechLine(out.text,out.emotion);
  portrait?.response(line.mood);
  thread=out.session;rev='';synced=false;rows=prior.concat([{role:'user',content:display},{role:'assistant',content:line.text,emotion:line.mood}]);renderHistory(true);
@@ -757,7 +872,7 @@ function threadOptions(list){
  el.replaceChildren(...opts);el.value=thread;
  $('recent').hidden=!list.length||list[0].id===thread;
 }
-async function syncChat(id=thread,quiet=false){
+async function syncChat(id=thread,quiet=false,discard=false,first=null){
  const expected=++epoch, current=thread, old=rev, avatarBefore=avatarRevision;
  if(!quiet)$('syncState').textContent='PC 기록을 확인 중…';
  const sync=syncPresence();
@@ -765,12 +880,16 @@ async function syncChat(id=thread,quiet=false){
  const result=await api(quiet?'poll':'history',{session:id,rev:id===thread?rev:'',catalog:quiet?catalog:'',sync});
  if(!token||expected!==epoch||(quiet&&(pending||record||desk||document.hidden)))return;
  if(quiet&&result.session!==thread&&mobileBusy())return;
+ if(first&&(historyRetry!==first||first.selection!==selection||thread!==''||
+    first.target!==result.session||result.missing))return;
+ if(!first&&!discard&&result.session!==thread&&($('msg').value||selectedFile))return;
  showCheckin(result.pc);
  if(result.pc&&!mobileBusy())seenPC=Math.max(seenPC,result.pc.at);
  if(avatarBefore===avatarRevision)portrait?.select(result.portrait);
  const view=$('history'),bottom=view.scrollHeight-view.scrollTop-view.clientHeight<70;
  const changed=current!==result.session||old!==(result.rev||'');
  thread=result.session;rev=result.rev||'';synced=!result.missing;
+ if(first&&draftOwner==='')draftOwner=thread;
  if(result.missing||result.rows||!thread){
   if(thread!==current)shown=50;
   rows=result.rows||[];
@@ -781,15 +900,23 @@ async function syncChat(id=thread,quiet=false){
        ($('threads').options[1]?.value||'')!==(result.sessions[0]?.id||''))threadOptions(result.sessions);
   catalog=result.catalog||'';
  }
+ $('threads').value=thread;
+ if($('threads').value!==thread){
+  synced=false;catalog='';
+  throw Error('대화 목록을 새로고침해 주세요.');
+ }
  $('syncState').textContent=result.missing?'기록이 삭제되거나 변경됐습니다. 대화를 다시 선택하세요.':thread?
    'PC와 동기화됨 · 메시지 '+rows.length+'개':'새 대화 · PC에 함께 저장';
  if(quiet&&changed&&!result.missing){
   notice('PC에서 추가한 대화를 불러왔습니다.',2600);
   if(result.rows)await readCheckin(rows.at(-1),result.pc?.at);
  }
+ return synced;
 }
 async function watchPC(){
- if(!token||desk||document.hidden||polling||!synced||document.activeElement===$('threads'))return;
+ if(!token||desk||document.hidden||polling||document.activeElement===$('threads'))return;
+ if(historyRetry&&!pending&&!record)return retryHistory();
+ if(!synced)return;
  if(pending||record||activeJob()){
   polling=true;
   try{const state=await api('poll',{session:thread,presenceOnly:true,sync:{...syncPresence(),busy:true}});if(token)showCheckin(state.pc)}catch{}finally{polling=false}
@@ -801,13 +928,19 @@ async function watchPC(){
 function changeSession(id){
  if(pending||record){$('threads').value=thread;return}
  if(($('msg').value.trim()||selectedFile)&&!confirm('입력 중인 메시지와 첨부를 지우고 대화를 전환할까요?')){$('threads').value=thread;return}
- run(async()=>{stop();$('threads').disabled=true;
-    try{followPC=id==='latest';await syncChat(id);clearFile();$('msg').value=''}finally{$('threads').value=thread;$('threads').disabled=false}
+  run(async()=>{stop();$('threads').disabled=true;$('msg').readOnly=true;
+    const previous=followPC;
+    try{
+     followPC=id==='latest';
+     if(await syncChat(id,false,true)){selection++;historyRetry=null;interrupted=null;$('msg').value='';clearFile()}
+     else followPC=previous;
+    }catch(e){followPC=previous;throw e}
+    finally{$('threads').value=thread;$('threads').disabled=false;$('msg').readOnly=false}
  });
 }
 $('threads').onchange=()=>changeSession($('threads').value);
 $('recent').onclick=()=>changeSession('latest');
-on('sync',()=>syncChat(thread));
+on('sync',()=>historyRetry?retryHistory():syncChat(thread));
 on('earlier',()=>{const box=$('history'),prev=box.scrollHeight,before=box.scrollTop;shown+=50;renderHistory(false);box.scrollTop=before+box.scrollHeight-prev});
 setInterval(watchPC,8000);
 function foreground(){
@@ -825,11 +958,12 @@ function discardMic(){
  if(record)endMic(true).catch(()=>{});
 }
 function micActive(ticket){
- return !!token&&ticket.generation===seq&&ticket.epoch===micEpoch&&!document.hidden&&ticket.mode===desk;
+ return !!token&&ticket.generation===seq&&ticket.epoch===micEpoch&&!document.hidden&&ticket.mode===desk&&
+  ticket.thread===thread&&ticket.selection===selection;
 }
 async function mic(){
  if(record)return endMic(false);
- const ticket={generation:seq,epoch:++micEpoch,mode:desk};
+ const ticket={generation:seq,epoch:++micEpoch,mode:desk,thread,selection};
  if(!micActive(ticket))return;
  stop();const a=audio();
  if(!navigator.mediaDevices?.getUserMedia)throw Error('HTTPS 주소를 Chrome 또는 Safari에서 여세요.');
@@ -880,8 +1014,12 @@ async function endMic(discard){
  const pcm=Int16Array.from(mono,x=>Math.round(Math.min(1,Math.max(-1,x))*32767));
  const res=await api('stt',pcm.buffer,'audio/pcm');
  if(!micActive(r.ticket))return;
- $('msg').value=($('msg').value.trim()+' '+res.text).trim();notice();
- if(!desk&&$('auto').checked)await send();
+ const draft=$('msg').value.trim();
+ $('msg').value=(draft+' '+res.text).trim();trackDraft();notice();
+ if(!desk&&$('auto').checked){
+  if(draft||selectedFile){notice('작성 중인 내용이나 첨부가 있어 자동 전송하지 않았습니다. 확인 후 보내세요.',5600);return}
+  await send();
+ }
 }
 function tab(work){
  if(desk!==work)discardMic();
@@ -889,7 +1027,7 @@ function tab(work){
  desk=work;$('talkTab').setAttribute('aria-pressed',String(!work));$('workTab').setAttribute('aria-pressed',String(work));
  $('talk').hidden=work;$('desk').hidden=!work;
  portrait?.resume();
- $('msg').value='';$('msg').placeholder=work?'파일을 열고 작성 또는 수정 요청을 입력하세요.':'나이아에게 메시지 보내기';
+ $('msg').value='';trackDraft();$('msg').placeholder=work?'파일을 열고 작성 또는 수정 요청을 입력하세요.':'나이아에게 메시지 보내기';
  $('send').textContent=work?'초안 만들기':'보내기 ↑';
  $('notice').textContent=work?'요약·초안 요청 시 편집 중인 파일과 요청을 Codex에 보냅니다. 비밀키 등은 제외하세요.':'대화는 PC에 저장됩니다. 최근 대화와 질문, 첨부 내용은 Codex에 보냅니다.';
 }
@@ -898,36 +1036,70 @@ async function refresh(){
  for(const n of a.names.sort())f.add(new Option(n,n));
  f.value=a.names.includes(current)?current:'';
 }
-function dirty(){$('dirty').textContent=original!==$('body').value?'저장 전':version==='new'?'새 파일':'저장됨'}
+// Textarea values use LF. Compare in that representation, but preserve the
+// original line endings in saved files, including untouched mixed endings.
+function editorOriginal(){return original.replace(/\r\n?/g,'\n')}
+function fileBody(value){
+ if(value===editorOriginal())return original;
+ const endings=original.match(/\r\n?|\n/g);
+ if(!endings)return value;
+ let i=0;
+ return value.replace(/\n/g,()=>endings[i++]??endings[0]);
+}
+function dirty(){$('dirty').textContent=editorOriginal()!==$('body').value?'저장 전':version==='new'?'새 파일':'저장됨'}
 async function openFile(){
  const name=$('filename').value.trim();
+ const before=$('body').value;
  if(!name)throw Error('파일 이름과 확장자를 입력하세요.');
- if(current&&original!==$('body').value&&!confirm('저장하지 않은 편집을 버리고 파일을 열까요?'))return;
- const doc=await api('open',{name});current=name;version=doc.version;original=doc.body;
+ if(current&&editorOriginal()!==$('body').value&&!confirm('저장하지 않은 편집을 버리고 파일을 열까요?'))return;
+ const doc=await api('open',{name});
+ if(name!==$('filename').value.trim()||before!==$('body').value)
+  throw Error('열기를 기다리는 동안 파일 이름이나 편집 내용이 바뀌어 현재 내용을 유지했습니다.');
+ current=name;version=doc.version;original=doc.body;
  $('title').textContent=name;$('body').value=original;$('report').textContent='';$('editor').hidden=false;dirty();
 }
 async function assist(mode,text){
  if(!current||current!==$('filename').value.trim())throw Error('먼저 열기 또는 만들기를 누르세요.');
- const body=$('body').value;
+ const body=$('body').value,prompt=$('msg').value,name=current;
  if(mode==='summary'&&!body)throw Error('요약할 내용이 없습니다.');
  if(body&&!confirm(current+'의 편집 내용과 요청을 Codex에 보내시겠습니까?'))return;
  $('body').readOnly=true;notice('파일을 검토하고 있어요.');
  try{
  const result=await api(mode,{name:current,body,text});
+ if(name!==$('filename').value.trim()||name!==current||body!==$('body').value){
+  $('report').textContent='작업 대상이 바뀌어 원본을 유지했습니다. '+name+' 결과\n'+result.text;
+  notice('결과를 보고서에서 확인하세요.',4200);return;
+ }
+ // Server-side version backups do not contain unsaved editor changes.
+ if(mode==='draft'&&body&&body!==editorOriginal()&&body!==result.text&&
+    !confirm('저장하지 않은 편집 내용을 새 초안으로 바꿀까요? 취소하면 현재 편집을 유지하고 아래에 초안을 표시합니다.')){
+  $('report').textContent='적용하지 않은 초안 · '+name+'\n'+result.text;
+  notice('편집 내용을 유지했습니다. 아래에서 초안을 확인하세요.',4200);return;
+ }
  if(mode==='summary'){$('report').textContent=result.text;notice('요약이 준비됐습니다.',2200)}
- else{$('body').value=result.text;$('report').textContent='미리보기입니다. 내용을 확인한 후 저장하세요.';$('msg').value='';dirty();notice('초안이 준비됐습니다.',2200)}
+ else{$('body').value=result.text;$('report').textContent='미리보기입니다. 내용을 확인한 후 저장하세요.';if($('msg').value===prompt)$('msg').value='';dirty();notice('초안이 준비됐습니다.',2200)}
  }finally{$('body').readOnly=false}
 }
 async function save(){
  if(current!==$('filename').value.trim()||!current)throw Error('저장할 파일을 먼저 여세요.');
  // Saving is initiated by a deliberate tap. The server checks the revision and backs up edits.
- const body=$('body').value;const out=await api('save',{name:current,version,body});
+ const body=fileBody($('body').value);const out=await api('save',{name:current,version,body});
  original=body;version=out.version;dirty();$('report').textContent='PC에 저장했습니다.';notice('저장 완료',2000);await refresh();
 }
 on('login',login);on('mic',mic);on('send',()=>send(true));on('refresh',refresh);on('open',openFile);on('save',save);
 on('summary',()=>assist('summary',$('msg').value.trim()||'이 파일을 요약해 주세요.'));
 $('reset').onclick=()=>changeSession('');
-on('talkTab',async()=>{if(desk){tab(false);await syncChat(thread)}});on('workTab',async()=>{stop();if(!desk)tab(true);await refresh()});
+on('talkTab',async()=>{
+ if(!desk)return;
+ if($('msg').value.trim()&&!confirm('작업실에 입력한 요청을 지우고 대화로 이동할까요?'))return;
+ tab(false);
+ if(historyRetry)await retryHistory();
+ else await syncChat(thread);
+});
+on('workTab',async()=>{
+ if(!desk&&($('msg').value.trim()||selectedFile)&&!confirm('작성 중인 메시지와 첨부를 지우고 작업실로 이동할까요?'))return;
+ stop();if(!desk)tab(true);await refresh();
+});
 $('files').onchange=()=>{$('filename').value=$('files').value};
 $('body').oninput=dirty;$('lock').onclick=manualLock;
 $('silence').onclick=stop;

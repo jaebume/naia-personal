@@ -52,7 +52,7 @@ def deployment_check():
                 and request.stat().st_size < 40
                 and request.read_text('ascii').strip()==str(os.getpid())):
             request.unlink()
-            send('stop')
+            send('deploy-stop')
             wait_for_stop(time.monotonic()+18)
             return
     except (OSError,ValueError):

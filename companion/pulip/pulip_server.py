@@ -89,7 +89,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):self.reply(200 if self.allowed() else 403,{})
     def do_GET(self):
         if not self.allowed():return self.reply(403,{})
-        if self.path=='/health':return self.reply(200,dict(service='naia-pulip-ko',port=PORT,voice=current_voice(),pronunciation='ko-clock-v1',**counts))
+        if self.path=='/health':return self.reply(200,dict(service='naia-pulip-ko',port=PORT,voice=current_voice(),pronunciation='ko-lexicon-v2',**counts))
         if self.path.rstrip('/')=='/v1/models':return self.reply(200,{'object':'list','data':[{'id':'tts','object':'model','owned_by':'local','capabilities':['tts']}]})
         self.reply(404,{})
     def do_POST(self):
@@ -121,6 +121,7 @@ def active():
     r=subprocess.run([str(Path(os.environ['SystemRoot'])/'System32/tasklist.exe'),'/FI','IMAGENAME eq naia-shell.exe','/FO','CSV','/NH'],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=10)
     return b'naia-shell.exe' in r.stdout.lower()
 if __name__=='__main__':
+    sys.path.insert(0,str(ROOT))
     render=load_engine()
     with Server(('127.0.0.1',PORT),Handler) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()

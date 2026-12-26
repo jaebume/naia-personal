@@ -13,11 +13,14 @@
 
 ## 소스 복원
 
+개인용 안정성 수정본은 설정 캐시·음성 종료·대화 전환·기억 삭제·도구 기한과 모바일 재접속을 함께 다룹니다. 메모리 삭제는 PC와 에이전트를 함께 업데이트해야 사용할 수 있습니다. 현재 로컬 저장 어댑터 0.1.4로 검증했습니다. 기존 백업의 기억과 과거 대화 원문에는 삭제를 소급 적용하지 않습니다.
+
 Windows PowerShell 7.4 이상, Git, Node.js 22.24 이상 환경에서 새로 복제한 이 저장소의 루트에서 실행합니다.
 
 ```powershell
 .\Prepare.ps1
 node --test progress.test.cjs attachment.test.cjs
+python -I -B companion/check_reliability.py
 ```
 
 두 원본의 고정 커밋을 각각 `shell`, `agent`로 가져와 검증한 변경 파일을 적용합니다. 기존 폴더가 있으면 중단합니다. 이전 커밋까지 필요하면 해당 폴더에서 `git fetch --unshallow origin`으로 이력을 받습니다. 원본 저장소에 변경을 직접 푸시하지 마세요. 내부 체크아웃의 수정분은 이 저장소에 자동 반영되지 않습니다.

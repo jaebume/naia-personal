@@ -29,5 +29,5 @@ if (!$engine) {
   $engine=Get-TrustedEngine $candidates
 }
 if (!$engine) { throw 'Signed Microsoft PowerShell 7.4 or later required.' }
-& $engine -NoProfile -NonInteractive -WindowStyle Hidden -File $tool -Action Backup -Format Zip -StateDir $StateDir -Destination $Destination
+& $engine -NoProfile -NonInteractive -WindowStyle Hidden -File $tool -Action Backup -Format Zip -KeepMemoryOnFailure -StateDir $StateDir -Destination $Destination
 exit $LASTEXITCODE

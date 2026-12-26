@@ -8,6 +8,7 @@ Windows 11, Go 1.27.5, Node.js 22.24.0, 64비트 CPython 3.14와 Tk 환경을 �
 
 ```powershell
 python -I -B -X utf8 check.py
+python -I -B -X utf8 pulip/test_pronunciation.py
 Set-Location mobile
 npm install --ignore-scripts --no-audit --no-fund
 node build.cjs
@@ -41,6 +42,24 @@ node ..\progress-check.cjs
 데스크톱은 `%LOCALAPPDATA%\Naia\naia-shell.exe`, Codex CLI는 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`, 기본 Python은 `%LOCALAPPDATA%\Programs\Python\Python314\python.exe` 기준입니다. ADK와 `.naia\adk-path`는 사용자 홈의 `naia-adk`를 가리켜야 합니다. 모바일 대화는 해당 ADK의 Codex 설정과 공유 대화 폴더를 사용합니다. 외부 모델 사용에는 가입 계정과 비용이 필요할 수 있습니다.
 
 ## 한국어 음성
+
+풀잎·서리·바람은 합성 전에 같은 한국어 읽기 규칙을 사용합니다. 개인 실행 폴더에 `pronunciation.py`, `korean_reading.py`, `pronunciation.db`, `pulip_server.py`를 함께 배치하세요. 기존 `engine`과 개인 `발음사전.txt`는 유지합니다. 실행 중인 음성 서버는 다시 시작해야 새 기본 사전을 읽습니다.
+
+| 입력 | 음성으로 읽는 예 |
+| --- | --- |
+| `https://www.naver.com/search?q=sample` | 네이버 |
+| `news.naver.com에서` | 네이버 뉴스에서 |
+| `3개월, 100개, 21명` | 삼 개월, 백 개, 스물한 명 |
+| `12,500원, 3~5일` | 만 이천오백 원, 삼 일에서 오 일 |
+| `2026-06-15 14:30` | 이천이십육 년 유월 십오 일 오후 두 시 삼십 분 |
+
+PC는 로컬 vLLM TTS 주소가 `http://127.0.0.1:18243` 또는 `http://localhost:18243`일 때 원래 숫자 표기를 보냅니다. 마크다운 링크는 제목을 읽고 웹 주소는 호스트만 남깁니다. 알려진 호스트는 서비스명으로, 그 밖의 주소는 도메인과 닷컴 같은 접미사로 읽습니다. 모르는 영단어는 풀잎 엔진의 원래 발음 규칙을 따릅니다. 전화번호와 인증번호는 각 숫자를 보존합니다. 메시지 원문은 바꾸지 않습니다.
+
+개인 발음은 기존처럼 런처의 **발음 사전 열기**에서 한 줄에 `MyApp=마이앱` 또는 `18:00=저녁 여섯 시` 형태로 지정합니다. UTF-8로 저장하면 다음 요청에서 반영됩니다. 개인 사전은 최대 64KiB와 첫 1,000줄을 사용합니다. 누락되거나 읽을 수 없으면 기본 사전으로 계속 동작합니다.
+
+기본 사전은 읽기 전용 SQLite 파일이며 기본 키로 단어를 조회합니다. 페이지 캐시는 16KiB로 설정했습니다. 발화, 조회 내역, 개인 사전은 DB에 기록하지 않습니다. 기본 사전을 바꾸려면 소스의 `pulip/readings.txt`에서 같은 발음의 표제어를 공백으로 구분해 한 줄에 작성하고 `python -I -B pulip/build_dictionary.py`로 DB를 다시 만드세요. 별도 패키지는 필요 없습니다. DB가 없거나 열리지 않으면 시각·숫자 규칙과 개인 사전은 계속 동작합니다.
+
+### 엔진 준비
 
 1. [원출처와 라이선스](SOURCES.md)의 PulipTTS 버전에서 `examples`의 Python 파일 두 개와 사전 JSON, 루트의 `LICENSE`, `NOTICE`, `README.md`를 `pulip/engine` 바로 아래에 놓습니다. `docs/assets/model.int8.onnx.gz`를 풀어 같은 폴더에 `model.int8.onnx`로 저장합니다. 파일 해시는 `engine.sha256`과 일치해야 합니다.
 2. Whisper 실행 파일과 필수 DLL을 `whisper/bin/b5907/Release`에 두고 `whisper/models/ggml-small-q5_1.bin`을 준비합니다. [무결성 정보](SOURCES.md)를 확인하세요.

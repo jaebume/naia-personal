@@ -30,6 +30,14 @@ function Start-NaiaComponent($key){$script:mockRunning=$true}
 function Wait-NaiaReady($key){if($script:failNext){$script:failNext=$false;throw 'test startup failure'}}
 function Confirm-Build($key,$path){Assert-Plain $path}
 try {
+    foreach($name in 'checkin-pc.json','checkin-phone.json','checkin-job.json'){
+        $state=Join-Path $settings $name
+        [IO.File]::WriteAllText($state,$(if($name -eq 'checkin-job.json'){'{"working":14}'}else{'{"busy":true}'}))
+        try {Invoke-NaiaDeployment;throw 'busy app was stopped'} catch {if($_.Exception.Message -notlike 'Active Naia session*'){throw}}
+        if(!$script:mockRunning -or (Test-Path $store)){throw 'active session affected'}
+        [IO.File]::SetLastWriteTimeUtc($state,[DateTime]::UtcNow.AddMinutes(-2))
+    }
+    Write-Host 'PASS busy desktop, phone and background jobs blocked before shutdown. Stale markers ignored.'
     try {Invoke-NaiaDeployment;throw 'failure was not detected'} catch {if($_.Exception.Message -notlike 'Deployment aborted. test startup failure*'){throw}}
     if([IO.File]::ReadAllText($files.desktop) -ne 'build-v1' -or [IO.File]::ReadAllText($files.panel) -ne 'panel-v1' -or !$script:mockRunning -or (Get-Digest $config) -ne $before){throw 'rollback failed'}
     [IO.File]::SetLastWriteTimeUtc($testSrc,[DateTime]::UtcNow)

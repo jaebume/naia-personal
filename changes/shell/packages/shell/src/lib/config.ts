@@ -13,6 +13,7 @@ import {
 	getSecretKeyAtPath,
 	getSecureStorePath,
 	hasFirstAdkBindingReceipt,
+	firstAdkStorePath,
 	isSecretKey,
 	markFirstAdkBinding,
 	saveSecretKeyAtPath,
@@ -667,9 +668,44 @@ export function normalizeCascadeUrl(raw: string): {
 	return { url: v.replace(/\/+$/, "") };
 }
 
+// Never expose a legacy credential through the public cache API. During the
+// first secure-store migration leave the original bytes intact until readback
+// succeeds, keeping concurrent public preference writes in memory meanwhile.
+let pendingPublic: { original: string; path: string | null; json: string } | null = null;
+
+function publicFields(input: Record<string, unknown>): Record<string, unknown> {
+	const copy = { ...input };
+	for (const key of [...SECRET_KEYS, ...RETIRED_VOICE_CONFIG_KEYS, "labKey"]) delete copy[key];
+	return copy;
+}
+
+function cachedCredentials(raw: string | null): Record<string, string> {
+	if (!raw) return {};
+	try {
+		const parsed = JSON.parse(raw);
+		return Object.fromEntries([...SECRET_KEYS, "labKey"]
+			.filter(key => typeof parsed?.[key] === "string" && parsed[key])
+			.map(key => [key, parsed[key]]));
+	} catch { return {}; }
+}
+
+export function writePublicConfigCache(input: Record<string, unknown> | null): void {
+	const original = localStorage.getItem(STORAGE_KEY);
+	const json = input ? JSON.stringify(publicFields(input)) : "";
+	if (original && Object.keys(cachedCredentials(original)).length) {
+		pendingPublic = { original, path: localStorage.getItem("naia-adk-path"), json };
+		return;
+	}
+	pendingPublic = null;
+	if (json) localStorage.setItem(STORAGE_KEY, json);
+	else localStorage.removeItem(STORAGE_KEY);
+}
+
 export function loadConfig(): AppConfig | null {
 	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
+		const stored = localStorage.getItem(STORAGE_KEY);
+		const raw = pendingPublic && pendingPublic.original === stored &&
+			pendingPublic.path === localStorage.getItem("naia-adk-path") ? pendingPublic.json : stored;
 		if (!raw) return null;
 		const runtimeConfig = reconcileExplicitLocalProfile(
 			normalizeLocalRuntimeConfig(JSON.parse(raw) as AppConfig),
@@ -677,7 +713,7 @@ export function loadConfig(): AppConfig | null {
 		const normalized = normalizeRetiredVoiceConfig(runtimeConfig);
 		const config = normalized.config;
 		if (normalized.changed) {
-			localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+			writePublicConfigCache(config as unknown as Record<string, unknown>);
 		}
 		// Default STT provider: web-speech on Windows/macOS (Chromium WebView),
 		// vosk on Linux (WebKitGTK doesn't support Web Speech API)
@@ -688,7 +724,7 @@ export function loadConfig(): AppConfig | null {
 		if (config.enableTools == null) {
 			config.enableTools = true;
 		}
-		return config;
+		return publicFields(config as unknown as Record<string, unknown>) as unknown as AppConfig;
 	} catch {
 		return null;
 	}
@@ -698,10 +734,7 @@ export function saveConfig(config: AppConfig): void {
 	const normalized = normalizeRetiredVoiceConfig(
 		normalizeLocalRuntimeConfig(config),
 	).config;
-	localStorage.setItem(
-		STORAGE_KEY,
-		JSON.stringify(normalized),
-	);
+	writePublicConfigCache(normalized as unknown as Record<string, unknown>);
 	if (typeof window !== "undefined") {
 		window.dispatchEvent(new CustomEvent("naia-config-changed"));
 	}
@@ -900,21 +933,28 @@ function isMigratableLegacyKey(key: string): boolean {
 	return isSecretKey(key) || key === "labKey" || key.startsWith("app:");
 }
 
-function clearLocalSecretFields(config: AppConfig): boolean {
-	const raw = config as unknown as Record<string, unknown>;
-	let changed = false;
-	for (const key of [
-		...SECRET_KEYS,
-		...RETIRED_VOICE_SECRET_KEYS,
-		"labKey",
-	] as const) {
-		if (raw[key] !== undefined) {
-			raw[key] = undefined;
-			changed = true;
-		}
+async function finishCacheMigration(path: string, original: string | null) {
+	const remote = localStorage.getItem("naia-remote-key");
+	if (remote && (await getSecretKeyAtPath("naiaKey", path)) === remote &&
+		getSecureStorePath() === path && localStorage.getItem("naia-remote-key") === remote)
+		localStorage.removeItem("naia-remote-key");
+	if (!original) return;
+	const credentials = cachedCredentials(original);
+	if (!Object.keys(credentials).length) return;
+	for (const key of Object.keys(credentials)) {
+		// A newer credential already in this store has priority over a stale cache.
+		if (!await getSecretKeyAtPath(key === "labKey" ? "naiaKey" : key, path))
+			throw new Error("Credential migration awaiting secure-store verification");
 	}
-	if (changed) saveConfig(config);
-	return changed;
+	assertSelectedAdkPath(path, "Migrating credentials");
+	if (localStorage.getItem(STORAGE_KEY) !== original) return;
+	const cached = pendingPublic;
+	const json = cached && cached.original === original &&
+		cached.path === localStorage.getItem("naia-adk-path")
+		? cached.json : JSON.stringify(publicFields(JSON.parse(original)));
+	if (json) localStorage.setItem(STORAGE_KEY, json);
+	else localStorage.removeItem(STORAGE_KEY);
+	pendingPublic = null;
 }
 
 /**
@@ -932,9 +972,36 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 		const securePath = getSecureStorePath();
 		// No selected ADK means there is nowhere safe to put a credential. More
 		// importantly, do not write a receipt until one actually exists.
-		if (!securePath || (await hasFirstAdkBindingReceipt())) return;
+		if (!securePath) return;
+		const original = localStorage.getItem(STORAGE_KEY);
+		// A cache with an explicit workspace owner may only be verified or
+		// migrated against that workspace, even during a boot-time ADK switch.
+		if (original && Object.keys(cachedCredentials(original)).length) {
+			const owner = JSON.parse(original).workspaceRoot;
+			const canonical = (path: string) => path.trim().replaceAll("\\", "/").replace(/\/+$/, "");
+			if (typeof owner === "string" && owner.trim() &&
+				canonical(owner) !== canonical(localStorage.getItem("naia-adk-path") ?? "")) return;
+		}
+		if (await hasFirstAdkBindingReceipt()) {
+			// These URLs used to be public preferences. A pre-existing receipt
+			// for the older key set does not prove they have been migrated.
+			const cached = cachedCredentials(original);
+			const owner = original && Object.keys(cached).length ? JSON.parse(original).workspaceRoot : null;
+			if ((typeof owner === "string" && owner.trim()) ||
+				((cached.slackWebhookUrl || cached.googleChatWebhookUrl) && await firstAdkStorePath() === securePath)) {
+				for (const key of ["slackWebhookUrl", "googleChatWebhookUrl"] as const) {
+					if (!cached[key] || await getSecretKeyAtPath(key, securePath)) continue;
+					assertSelectedAdkPath(securePath, "Migrating notification settings");
+					await saveSecretKeyAtPath(key, cached[key], securePath);
+					if (await getSecretKeyAtPath(key, securePath) !== cached[key])
+						throw new Error("Notification migration readback failed");
+				}
+			}
+			await finishCacheMigration(securePath, original);
+			return;
+		}
 
-		const config = loadConfig();
+		const config = cachedCredentials(original);
 		const legacyEntries = new Map<string, string>();
 		for (const [key, value] of await getLegacySecretEntries()) {
 			if (
@@ -961,6 +1028,8 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 			const value = legacy ?? local;
 			if (typeof value === "string" && value.length > 0) {
 				await saveSecretKeyAtPath(key, value, securePath);
+				if (await getSecretKeyAtPath(key, securePath) !== value)
+					throw new Error("Credential migration readback failed");
 			}
 		}
 
@@ -980,6 +1049,8 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 			!(await getSecretKeyAtPath("naiaKey", securePath))
 		) {
 			await saveSecretKeyAtPath("naiaKey", oldLabKey, securePath);
+			if (await getSecretKeyAtPath("naiaKey", securePath) !== oldLabKey)
+				throw new Error("Credential migration readback failed");
 		}
 		if (await getSecretKeyAtPath("labKey", securePath)) {
 			await deleteSecretKeyAtPath("labKey", securePath);
@@ -999,7 +1070,7 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 		// Strip the old webview cache only after every canonical write succeeded.
 		// The old Tauri store remains untouched, so an interrupted migration can
 		// be retried without losing the original credential.
-		if (config) clearLocalSecretFields(config);
+		await finishCacheMigration(securePath, original);
 
 		// A later ADK must start empty rather than inheriting localStorage or the
 		// pre-ADK device credential. The receipt is durable across cache resets.
@@ -1035,13 +1106,11 @@ export async function hasNaiaKeySecure(): Promise<boolean> {
  */
 export async function migrateLabKeyToNaiaKey(): Promise<void> {
 	const securePath = getSecureStorePath();
-	let secureMigrationCompleted = false;
 	// This is the existing startup migration entry point. Keep the legacy
 	// credential copy behind the first-ADK binding guard rather than relying on
 	// every caller to remember to invoke it separately.
 	try {
 		await migrateSecretsToSecureStore();
-		secureMigrationCompleted = Boolean(securePath);
 	} catch {
 		// Leave the marker unset so the migration remains retryable on startup.
 	}
@@ -1060,6 +1129,8 @@ export async function migrateLabKeyToNaiaKey(): Promise<void> {
 			const oldKey = await getSecretKeyAtPath("labKey", securePath);
 			if (oldKey && !(await getSecretKeyAtPath("naiaKey", securePath))) {
 				await saveSecretKeyAtPath("naiaKey", oldKey, securePath);
+				if (await getSecretKeyAtPath("naiaKey", securePath) !== oldKey)
+					throw new Error("Credential migration readback failed");
 			}
 			if (oldKey) await deleteSecretKeyAtPath("labKey", securePath);
 		}
@@ -1073,16 +1144,13 @@ export async function migrateLabKeyToNaiaKey(): Promise<void> {
 	if (!config) return;
 	const raw = config as any;
 	let changed = false;
-	if (secureMigrationCompleted) {
-		changed = clearLocalSecretFields(config) || changed;
-	}
 	if (raw.labUserId && !raw.naiaUserId) {
 		raw.naiaUserId = raw.labUserId;
 		raw.labUserId = undefined;
 		changed = true;
 	}
 	if (changed) {
-		localStorage.setItem("naia-config", JSON.stringify(raw));
+		writePublicConfigCache(raw);
 	}
 }
 
@@ -1119,7 +1187,7 @@ export function migrateLiveProviderToUnifiedModel(): void {
 	if (!config) return;
 	const normalized = normalizeRetiredVoiceConfig(config);
 	if (normalized.changed) {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(normalized.config));
+		writePublicConfigCache(normalized.config as unknown as Record<string, unknown>);
 	}
 }
 

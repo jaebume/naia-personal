@@ -14,6 +14,10 @@ export interface ProviderChatOpts {
   readonly systemPrompt?: string;
   readonly signal?: AbortSignal;
   readonly onProgress?: (message: string) => void;
+  /** Provider-owned actions must prevent a retry of the original prompt. */
+  readonly onNativeAction?: () => void;
+  /** A false turn-level choice must also narrow the provider's own write grant. */
+  readonly toolsEnabled?: boolean;
   readonly tools?: readonly ToolSpec[]; // UC5 — LLM 에 전달할 도구 사양(미지원 provider 는 무시)
   /** Provider-native 도구 호출(app-server 등)이 응답을 계속하려면 즉시 실행 결과가 필요할 때 사용한다.
    *  provider는 자신이 실제로 광고한 자동승인 도구만 호출해야 하며, handled chunk로 실행 사실을 알린다. */
@@ -64,7 +68,13 @@ export interface ToolExecutorPort {
 
 export interface ConversationPort {
   /** 대화조립 — token-budget + system-prompt. */
-  assemble(req: { messages: readonly ChatMessage[]; systemPrompt?: string }): { messages: readonly ChatMessage[]; systemPrompt?: string };
+  assemble(req: {
+    messages: readonly ChatMessage[];
+    systemPrompt?: string;
+    /** Original request remains pinned across tool responses and continuation prompts. */
+    currentRequest?: ChatMessage;
+    tools?: readonly ToolSpec[];
+  }): { messages: readonly ChatMessage[]; systemPrompt?: string };
 }
 
 /** UC-PERSONA-CLI driven — 워크스페이스 설정의 페르소나 프로필 로드(driven). 구현=persona-source-store

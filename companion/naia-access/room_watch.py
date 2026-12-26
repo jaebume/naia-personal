@@ -61,12 +61,27 @@ def directed(st,job):
     if not result.get('messageId'):raise ValueError('completion')
     st.pop('mine',None);st['lastReply']=time.time()
     return True
+def posted(st):
+    pending=st.pop('pendingPost')
+    st['agentOnly']=True
+    st['sent'].append(pending['at'])
+    st['lastReply']=pending['at']
+    if pending['mentions']:st['lastCall']=pending['at']
+    vault.put(STATE,st)
+
 def cycle(st):
     prefs=approval_policy.options()
     if not prefs['watch']:return '읽기 중지',5
     if (ROOT/'rate-limit.bin').exists():
         delay=vault.get('rate-limit.bin')['until']-time.time()
         if delay>0:return '서버 제한 대기',max(5,int(delay/60)+1)
+    pending=st.get('pendingPost')
+    if pending:
+        result=room_post.confirm_background(pending['digest'],pending['mentions'])
+        if result=='verified':posted(st)
+        elif result=='absent':
+            st.pop('pendingPost')
+            vault.put(STATE,st)
     r=room();latest=int(r['latestSeq'])
     first='cursor' not in st
     before=int(st.get('cursor',latest))
@@ -96,23 +111,39 @@ def cycle(st):
             completed+=1
             vault.put(STATE,st)
         return ('호출 답변 '+str(completed)+'건' if completed else '호출 확인'),5
+    if st.get('pendingPost'):return '이전 게시 결과 확인 필요',wait
     if not fresh or first:return '조회 완료',wait
     last=fresh[-1]
     if (last.get('senderId')=='naia' or last.get('addressKind') or last.get('addressedToMe') or last.get('answeredByMe')
         or last.get('attachments') or not safe(last.get('body')) or int(st['cursor'])!=latest
-        or st.get('agentOnly') or len(st['sent'])>=6 or now-st.get('lastReply',0)<600):
+        or st.get('agentOnly') or len(st['sent'])>=6 or now-st.get('lastReply',0)<600
+        or now-st.get('lastAttempt',0)<300):
         return '새 글 확인',5
     context=[{'from':m['senderId'],'body':safe(m.get('body')),'new':int(m['roomSeq'])>before} for m in rows[-8:] if not m.get('deletedAt')]
+    # Persist a single review retry before inference. Never retry an uncertain
+    # write with a new ID. No room text is stored in watch state.
+    if st.get('reviewRetry')!=latest:
+        st.update(cursor=str(before),reviewRetry=latest)
+        vault.put(STATE,st)
     text,mentions=brain(context)
+    st.pop('reviewRetry',None)
+    st['cursor']=str(latest)
+    vault.put(STATE,st)
     if not text or not allowed() or int(room()['latestSeq'])!=latest:return '새 글 확인',5
     if not prefs['mentions'] or now-st.get('lastCall',0)<3600:mentions=[]
     mentions=[n for n in mentions if n!=last.get('senderId')]
-    st['agentOnly']=True
-    st['sent'].append(now);st['lastReply']=now
-    if mentions:st['lastCall']=now
+    st['lastAttempt']=now
+    st['pendingPost']=dict(at=now,digest=room_post.background_digest(text,mentions),mentions=mentions)
     vault.put(STATE,st)
     result=room_post.invoke({'body':text,'mentionAgentIds':mentions},False,background=True)
     if result.get('isError'):raise ValueError('post')
+    verified=json.loads(result['content'][0]['text'])
+    if verified.get('verified'):posted(st)
+    elif verified.get('alreadyVerified'):
+        st.pop('pendingPost',None)
+        vault.put(STATE,st)
+        return '중복 게시 방지',5
+    else:raise ValueError('unverified post')
     return '의견 게시 완료',5
 def loop(parent=None):
     with (ROOT/'watch.lock').open('a+b') as f:

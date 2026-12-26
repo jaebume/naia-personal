@@ -1,9 +1,10 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 # Naia local deployment. Run as the desktop user, after saving current work.
 [CmdletBinding(DefaultParameterSetName='Publish')]
 param(
     [Parameter(ParameterSetName='Publish')][switch]$Desktop,
     [Parameter(ParameterSetName='Publish')][switch]$Agent,
+    [Parameter(ParameterSetName='Publish')][switch]$Support,
     [Parameter(ParameterSetName='Publish')][ValidatePattern('^mobile-[a-zA-Z0-9_-]+\.exe$')][string]$MobileBuild,
     [Parameter(ParameterSetName='Publish')][ValidateSet('Moonwhite','PlumBlossom','Starfall')][string]$Avatar,
     [Parameter(ParameterSetName='Restore',Mandatory)][ValidatePattern('^\d{8}-\d{6}-\d{3}$')][string]$Restore,
@@ -21,7 +22,30 @@ $store=Join-Path $rt 'backups\deploy'
 $python=Join-Path $HOME 'AppData\Local\Programs\Python\Python314\pythonw.exe'
 $utf8=[Text.UTF8Encoding]::new($false)
 $files=[ordered]@{desktop="$pc\naia-shell.exe"; mobile="$mob\mobile-private.exe"; panel="$mob\Naia-Mobile.pyw"}
-$agentModules=[ordered]@{turnProgress='adapters\turn-progress.js'; grpc='adapters\grpc\grpc-server.js'; chatHandler='app\chat-turn-handler.js'}
+$agentModules=[ordered]@{
+    turnProgress='adapters\turn-progress.js'
+    grpc='adapters\grpc\grpc-server.js'
+    chatHandler='app\chat-turn-handler.js'
+    appTool='adapters\app-tool-executor.js'
+    budget='adapters\budgeted-conversation.js'
+    codexApp='adapters\codex-app-server-provider.js'
+    transcript='adapters\conversation-log-store.js'
+    grpcCodec='adapters\grpc\grpc-codec.js'
+    memory='adapters\naia-memory.js'
+    reloadable='adapters\reloadable-memory.js'
+    protocol='adapters\protocol.js'
+    chat='domain\chat.js'
+    compose='..\..\scripts\builds\compose-agent-deps.mjs'
+}
+$supportModules=[ordered]@{
+    browserSocket='naia-floating-023\ego-host\src\supervisor\socket-path.mjs'
+    broker='naia-access\broker.py'
+    roomPost='naia-access\room_post.py'
+    watcher='naia-access\room_watch.py'
+    backupTool='backup-kit\NaiaBackup.ps1'
+    schedule='backup-kit\Invoke-NaiaSchedule.ps1'
+}
+foreach($k in $supportModules.Keys){$files[$k]=Join-Path $rt $supportModules[$k]}
 foreach($k in $agentModules.Keys){$files[$k]=Join-Path "$pc\agent\dist\main" $agentModules[$k]}
 $intent=@{}
 $oldAvatar=$null
@@ -33,13 +57,19 @@ function Assert-Plain($path) {
 }
 function Confirm-Build($key,$path) {
     Assert-Plain $path
-    if($agentModules.Contains($key)){
+    if($agentModules.Contains($key) -or $key -eq 'browserSocket'){
         $node=(Get-Command node.exe -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source
         & $node --check $path
         if($LASTEXITCODE -ne 0){throw "Invalid JavaScript module: $key"}
         return
     }
-    if($key -eq 'panel'){
+    if($key -in @('backupTool','schedule')){
+        $parseErrors=$null
+        [void][Management.Automation.Language.Parser]::ParseFile($path,[ref]$null,[ref]$parseErrors)
+        if($parseErrors.Count -gt 0){throw 'Backup script syntax error'}
+        return
+    }
+    if($key -eq 'panel' -or $supportModules.Contains($key)){
         & (Join-Path (Split-Path $python) 'python.exe') -I -B -c 'import ast,pathlib,sys; p=pathlib.Path(sys.argv[1]); ast.parse(p.read_bytes(),p.name)' $path
         if($LASTEXITCODE -ne 0){throw 'Mobile launcher syntax error'}
         return
@@ -77,6 +107,22 @@ function Get-ManagedProcess($key) {
     $items=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($files[$key])) -ErrorAction SilentlyContinue)
     if($items.Count -gt 1 -or ($items.Count -eq 1 -and $items[0].Path -ne $files[$key])){throw "Ambiguous or unexpected process: $key"}
     if($items.Count){return $items[0]}
+}
+function Assert-NaiaIdle($targets) {
+    $names=@()
+    if($targets -contains 'desktop'){$names+='checkin-pc.json'}
+    if($targets -contains 'mobile'){$names+=@('checkin-phone.json','checkin-job.json')}
+    foreach($name in $names){
+        $file=Join-Path $settings $name
+        if(![IO.File]::Exists($file)){continue}
+        if(([DateTime]::UtcNow-[IO.File]::GetLastWriteTimeUtc($file)).TotalSeconds -ge 45){continue}
+        $state=[IO.File]::ReadAllText($file,$utf8)|ConvertFrom-Json
+        foreach($field in @('busy','working')){
+            if($state.PSObject.Properties[$field] -and $state.$field){
+                throw "Active Naia session ($name). Save drafts and finish active jobs before deploying."
+            }
+        }
+    }
 }
 function Stop-NaiaComponent($key) {
     $p=Get-ManagedProcess $key
@@ -182,6 +228,18 @@ function Invoke-NaiaDeployment {
         $desired=$meta.avatar
     } else {
         if($Desktop){$intent.desktop=Join-Path $PSScriptRoot 'floating-chat\target\release\naia-shell.exe'}
+        if($Support){
+            $source=if(Test-Path "$PSScriptRoot\naia-personal\companion"){"$PSScriptRoot\naia-personal"}else{$PSScriptRoot}
+            foreach($k in $supportModules.Keys){
+                $relative=$supportModules[$k]
+                if($k -eq 'browserSocket'){
+                    $tree=if(Test-Path "$PSScriptRoot\floating-chat\shell"){"$PSScriptRoot\floating-chat"}else{$source}
+                    $intent[$k]=Join-Path $tree 'shell\packages\ego-host\src\supervisor\socket-path.mjs'
+                    continue
+                }
+                $intent[$k]=if($relative.StartsWith('backup-kit')){Join-Path "$source\backup" (Split-Path $relative -Leaf)}else{Join-Path "$source\companion" $relative}
+            }
+        }
         if($Agent){
             foreach($k in $agentModules.Keys){
                 $intent[$k]=Join-Path "$PSScriptRoot\progress-release\pc\agent\dist\main" $agentModules[$k]
@@ -228,12 +286,13 @@ function Invoke-NaiaDeployment {
     $keys=@($plan | ForEach-Object {$_.key})
     $targets=@()
     if($keys -contains 'mobile' -or $keys -contains 'panel' -or ($Restart -and $MobileBuild)){$targets+='mobile'}
-    $changesAgent=@($keys|Where-Object {$agentModules.Contains($_)}).Count -gt 0
+    $changesAgent=@($keys|Where-Object {$agentModules.Contains($_) -or $supportModules.Contains($_)}).Count -gt 0
     if($keys -contains 'desktop' -or $changesAgent -or $desired -or ($Restart -and ($Desktop -or $Agent))){$targets+='desktop'}
     if(!$targets.Count){Write-Host '변경 없음. 재시작하지 않습니다.';return}
     $running=@{}
     foreach($key in $targets){$running[$key]=[bool](Get-ManagedProcess $key)}
     if(!$Apply){Write-Host "사전 점검 완료. 적용할 때만 -Apply 추가. 대상 $($targets -join ', ')";return}
+    Assert-NaiaIdle $targets
     $needsBackup=($plan.Count -gt 0 -or $desired)
     if($needsBackup){[void][IO.Directory]::CreateDirectory($backup)}
     $written=@()
@@ -249,7 +308,7 @@ function Invoke-NaiaDeployment {
             [IO.File]::WriteAllText("$backup\backup.json",($manifest|ConvertTo-Json -Depth 5),$utf8)
             Write-Host "백업 $id"
         }
-        foreach($key in $targets){Stop-NaiaComponent $key; $stopped+=$key}
+        foreach($key in $targets){Assert-NaiaIdle @($key); Stop-NaiaComponent $key; $stopped+=$key}
         foreach($file in $plan){
             if((Get-Digest $file.dst) -ne $file.old -or (Get-Digest $file.stage) -ne $file.hash){throw 'Deployment files changed while waiting'}
             [IO.File]::Replace($file.stage,$file.dst,[System.Management.Automation.Language.NullString]::Value)

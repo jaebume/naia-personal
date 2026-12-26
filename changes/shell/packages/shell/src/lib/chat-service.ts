@@ -80,6 +80,7 @@ async function safeSendToAgent(
 }
 
 interface SendChatOptions {
+	signal?: AbortSignal;
 	message: string;
 	attachments?: ShellSendOptions["attachments"];
 	provider: ProviderConfig;
@@ -238,6 +239,7 @@ export async function sendApprovalResponse(
 const RESPONSE_TIMEOUT_MS = 120_000; // Safety: clean up listener if no finish/error
 
 export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
+	if (opts.signal?.aborted) return;
 	// new-naia 코어 경유(UC1 텍스트). voice/tts/route 는 미지원(UC2 후속) — 기존 경로가 담당.
 	if (isNewCore()) {
 		return coreChat().sendChatMessage({
@@ -372,6 +374,10 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 	});
 
 	// Monitored turns follow the agent's actual lifecycle, including long builds.
+	if (opts.signal?.aborted) {
+		unlisten();
+		return;
+	}
 	monitor=monitorTask(requestId,deliver);
 	if(!monitor)timeoutId = setTimeout(() => {
 		unlisten();

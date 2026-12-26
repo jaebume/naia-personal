@@ -96,6 +96,25 @@ func TestBrowserRepair(t *testing.T) {
 	g.pair(phone.ID)
 	post("pair", obj{"public": oldPub, "code": g.code}, "", 200)
 	originalToken := login(oldKey, 200)
+	stale := post("challenge", obj{}, "", 200)["challenge"].(string)
+	fresh := post("challenge", obj{}, "", 200)["challenge"].(string)
+	signed := func(msg string) obj {
+		digest := sha256.Sum256([]byte(msg))
+		r, s, err := ecdsa.Sign(rand.Reader, oldKey, digest[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sig [64]byte
+		r.FillBytes(sig[:32])
+		s.FillBytes(sig[32:])
+		return obj{"challenge": msg, "signature": base64.StdEncoding.EncodeToString(sig[:])}
+	}
+	post("login", signed(stale), "", 409)
+	post("approvals", obj{}, originalToken, 200)
+	nextToken := post("login", signed(fresh), "", 200)["token"].(string)
+	post("login", signed(fresh), "", 409)
+	post("approvals", obj{}, originalToken, 401)
+	originalToken = nextToken
 	originalSession := g.session
 	post("pair", obj{"public": newPub, "code": ""}, "", 403)
 	checkRegistration(oldPub)

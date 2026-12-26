@@ -105,6 +105,8 @@ export interface InlineImage {
 export interface ToolExecutionResult {
   readonly output: string;
   readonly isError?: boolean;
+  /** A remote action might still finish. Never infer cancellation from timeout. */
+  readonly outcomeUnknown?: boolean;
   readonly images?: readonly InlineImage[];
 }
 
@@ -284,7 +286,7 @@ export type ProviderChunk =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "thinking"; readonly text: string }
   | { readonly kind: "toolUse"; readonly id: string; readonly name: string; readonly args: unknown; readonly handled?: boolean }
-  | { readonly kind: "toolResult"; readonly id: string; readonly name: string; readonly output: string; readonly success: boolean; readonly handled: true }
+  | { readonly kind: "toolResult"; readonly id: string; readonly name: string; readonly output: string; readonly success: boolean; readonly handled: true; readonly outcomeUnknown?: boolean }
   | { readonly kind: "usage"; readonly inputTokens: number; readonly outputTokens: number }
   | { readonly kind: "finish" };
 
@@ -293,7 +295,7 @@ export type AgentEmit =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "thinking"; readonly text: string }
   | { readonly kind: "toolUse"; readonly toolCallId: string; readonly toolName: string; readonly args: unknown }
-  | { readonly kind: "toolResult"; readonly toolCallId: string; readonly output: string; readonly toolName: string; readonly success: boolean } // UC1 리뷰: success/toolName 보존
+  | { readonly kind: "toolResult"; readonly toolCallId: string; readonly output: string; readonly toolName: string; readonly success: boolean; readonly outcomeUnknown?: boolean }
   | { readonly kind: "approvalRequest"; readonly toolCallId: string; readonly toolName: string; readonly tier: string; readonly args: unknown; readonly description: string } // UC5 방출 + UC1 리뷰(args/description)
   | { readonly kind: "gatewayApprovalRequest"; readonly toolCallId: string; readonly toolName: string; readonly args: unknown } // UC5 방출
   | { readonly kind: "usage"; readonly inputTokens: number; readonly outputTokens: number; readonly cost?: number; readonly model?: string }
@@ -327,7 +329,7 @@ export function mapProviderChunk(c: Exclude<ProviderChunk, { kind: "usage" }>): 
     case "text": return { kind: "text", text: c.text };
     case "thinking": return { kind: "thinking", text: c.text };
     case "toolUse": return { kind: "toolUse", toolCallId: c.id, toolName: c.name, args: c.args };
-    case "toolResult": return { kind: "toolResult", toolCallId: c.id, toolName: c.name, output: c.output, success: c.success };
+    case "toolResult": return { kind: "toolResult", toolCallId: c.id, toolName: c.name, output: c.output, success: c.success, ...(c.outcomeUnknown ? { outcomeUnknown: true } : {}) };
     case "finish": return { kind: "finish" };
   }
 }

@@ -72,7 +72,7 @@ export class TurnProgress {
       } catch { /* malformed optional telemetry */ }
     } else if (e.kind==="toolUse" || e.kind==="toolResult" || e.kind==="approvalRequest" || e.kind==="gatewayApprovalRequest" || e.kind==="appToolCall") {
       update("tool/"+e.toolCallId,e.toolName.replace(/[^a-z0-9._-]/gi,"").slice(0,48)||"도구",
-        e.kind==="toolResult" ? (e.success?"done":"failed") : e.kind.endsWith("pprovalRequest")?"waiting":"running");
+        e.kind==="toolResult" ? (e.outcomeUnknown?"unknown":e.success?"done":"failed") : e.kind.endsWith("pprovalRequest")?"waiting":"running");
     } else if (e.kind==="finish" || e.kind==="error") {
       j.state=e.kind==="finish"?"done":e.message==="cancelled"?"stopped":"failed";
       for (const s of j.steps) if (s.state==="running"||s.state==="waiting") s.state=j.state==="stopped"?"stopped":"unknown";

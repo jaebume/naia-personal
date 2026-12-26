@@ -11,12 +11,16 @@ PORT=18242
 MODEL='whisper-small-ko'
 ORIGINS={'http://tauri.localhost','https://tauri.localhost','tauri://localhost'}
 LOCK=threading.Lock()
-import array
+import array,re
 join_cv=threading.Condition()
 pending={}
-def collect(pcm,origin):
+def collect(pcm,origin,filename):
  # Rejoin consecutive three-second frames if speech continues at the boundary.
  if not origin or not 82000 <= len(pcm) <= 112000:return pcm
+ # Requests from different recordings can share the same WebView origin.
+ # Old clients without an identifier should get independent transcripts.
+ if not re.fullmatch(r'audio-[a-f0-9-]{36}\.wav',filename or ''):return pcm
+ origin=(origin,filename)
  owner=object()
  tail=array.array('h',pcm[-8000:])
  speaking=sum(x*x for x in tail)>len(tail)*125**2
@@ -74,7 +78,7 @@ class Api(BaseHTTPRequestHandler):
    with wave.open(io.BytesIO(files[0].get_payload(decode=True))) as f:
     if f.getparams()[:3]!=(1,2,16000) or f.getnframes()>16000*110:return self.send(422,{'error':'16 kHz mono PCM16 WAV required'})
     pcm=f.readframes(f.getnframes())
-   pcm=collect(pcm,self.headers.get('Origin'))
+   pcm=collect(pcm,self.headers.get('Origin'),files[0].get_filename())
    if pcm is None:return self.send(200,{'text':''})
    held=LOCK.acquire(timeout=40)
    if not held:return self.send(429,{'error':'busy'})

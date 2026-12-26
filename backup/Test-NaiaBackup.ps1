@@ -21,7 +21,8 @@ try {
     foreach ($d in @($nas,"$root\conversations","$root\naia-settings\memory","$root\naia-settings\.keys")) {
         [void][IO.Directory]::CreateDirectory($d)
     }
-    [IO.File]::WriteAllText($store,'{"version":1,"facts":[{"content":"한국어 가상 기억"}],"episodes":[]}')
+    $validStore='{"version":1,"facts":[{"id":"f1","content":"한국어 가상 기억","entities":[],"topics":[],"sourceEpisodes":[],"createdAt":123,"updatedAt":124,"importance":1,"recallCount":0,"lastAccessed":123,"strength":1}],"episodes":[],"skills":[],"reflections":[],"associations":{}}'
+    [IO.File]::WriteAllText($store,$validStore)
     [IO.File]::WriteAllText("$root\naia-settings\memory\workspace-id",[guid]::NewGuid().ToString())
     [IO.File]::WriteAllText("$root\naia-settings\config.json",'{"agentName":"가상","persona":"반갑습니다","speechStyle":"polite","apiKey":"EXCLUDED_API","other":{"token":"EXCLUDED_TOKEN"}}')
     [IO.File]::WriteAllText("$root\naia-settings\.keys\secret.txt",'EXCLUDED')
@@ -104,6 +105,33 @@ try {
     Assert-Blocked { & $tool @args1 } snapshot
     Assert-True ((& $tool -Action Status -StateDir $state).Result -eq 'Failed') 'failed status'
     Assert-True ((Get-ChildItem -LiteralPath $nas -Force).Count -eq 3) 'no bad archive'
+    [IO.File]::Delete("$root\naia-settings\memory\future.db")
+    $args1.Format='Zip'
+    $args1.KeepMemoryOnFailure=$true
+    [IO.File]::WriteAllText($session,$chat.Replace('합성 대화','이번 답변의 토큰: 12345'))
+    $complete=& $tool @args1
+    Assert-True ($complete.Result -eq 'Verified' -and !$complete.MobileReviewCount) 'usage count'
+    [IO.File]::WriteAllText($session,$chat.Replace('합성 대화','token: 12345'))
+    $partial=& $tool @args1
+    Assert-True ($partial.Result -eq 'Partial' -and $partial.Conversations -eq 0 -and $partial.Reason -eq 'sensitive-content' -and $partial.LastFullUtc -eq $complete.CreatedUtc) 'partial status'
+    $only=& $tool -Action Restore -Archive (Join-Path $nas $partial.File) -RestoreTo "$base\only" -StateDir $state
+    Assert-True ($only.MemoryOnly -and !(Test-Path "$base\only\conversations") -and (Get-FileHash "$base\only\naia-settings\memory\store.json").Hash -eq (Get-FileHash $store).Hash) 'memory-only restore'
+    [IO.File]::WriteAllText($session,$chat.Split([char]10)[0]+[char]10)
+    $incomplete=& $tool @args1
+    Assert-True ($incomplete.MobileReviewCount -eq 1 -and $incomplete.Result -eq 'Verified') 'mobile warning'
+    $checked=& $tool -Action Verify -Archive (Join-Path $nas $incomplete.File) -StateDir $state
+    Assert-True ($checked.MobileReviewCount -eq 1) 'verify compatibility'
+    foreach ($raw in @('{"version":1,"facts":[{"content":"missing fields"}],"episodes":[]}', $validStore.Replace('"strength":1','"strength":"bad"'), $validStore.Replace('"associations":{}','"associations":{},"factEmbeddings":{"f1":[] }'))) {
+        [IO.File]::WriteAllText($store,$raw)
+        $review=& $tool @args1
+        Assert-True ($review.Result -eq 'ReviewRequired' -and $review.LastFullUtc -eq $incomplete.CreatedUtc) 'never certify an unreadable store'
+        Assert-True ((& $tool -Action Verify -Archive (Join-Path $nas $review.File) -StateDir $state).Result -eq 'ReviewRequired') 'verify warns on incompatible memory'
+    }
+    [IO.File]::WriteAllText($store,$validStore.Replace('한국어 가상 기억','https://hooks.slack.com/services/synthetic/fixture/only'))
+    Assert-Blocked { & $tool @args1 } snapshot
+    [IO.File]::WriteAllText($store,'{"version":1,"facts":[{"content":"password: 12345"}],"episodes":[]}')
+    Assert-Blocked { & $tool @args1 } snapshot
+    Assert-True (([datetimeoffset](& $tool -Action Status -StateDir $state).LastFullUtc).UtcDateTime -eq ([datetimeoffset]$incomplete.CreatedUtc).UtcDateTime) 'last full retained'
     'PASS portable ZIP, keyless recovery, ordinary unzip, encrypted compatibility, UTF-8, allowlist, locking, tamper, malformed input, DB and overwrite refusal.'
 } finally {
     $resolved=[IO.Path]::GetFullPath($base)

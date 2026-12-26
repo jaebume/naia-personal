@@ -15,7 +15,8 @@ param(
     [securestring]$RecoveryPassword,
     [string]$SourceRoot = "$HOME\naia-adk",
     [string]$StateDir = "$env:LOCALAPPDATA\NaiaBackup",
-    [switch]$AllowLocal
+    [switch]$AllowLocal,
+    [switch]$KeepMemoryOnFailure
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -26,6 +27,242 @@ $identity = 'naia-settings/memory/workspace-id'
 $persona = 'naia-settings/persona-only.json'
 $fields = @('agentName','persona','speechStyle','honorific','NAIA_LOCALE')
 $stage = 'input'
+$memoryOnly = $false
+$lastFull = $null
+$reason = 'snapshot'
+$compat = [Collections.Generic.HashSet[string]]::new()
+$memoryReview = $false
+# Shape accepted by Naia LocalAdapter 0.1.4 (memory/adapters/local-model.js).
+# Keep the schema inside the recovery tool so Verify also works on a clean PC.
+# The adapter supplies status="active" for legacy facts that omit status.
+$memorySchema = @'
+{
+ "$defs": {"finite": {"type":"number"}},
+ "type": "object",
+ "required": ["version", "episodes", "facts", "skills", "reflections", "associations"],
+ "properties": {
+  "version": {
+   "const": 1
+  },
+  "episodes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["id", "content", "summary", "timestamp", "importance", "encodingContext", "consolidated", "recallCount", "lastAccessed", "strength"],
+    "properties": {
+     "id": {"type": "string"},
+     "content": {"type": "string"},
+     "summary": {"type": "string"},
+     "timestamp": {"$ref": "#/$defs/finite"},
+     "importance": {
+      "type": "object",
+      "required": ["importance", "surprise", "emotion", "utility"],
+      "properties": {
+       "importance": {"$ref": "#/$defs/finite"},
+       "surprise": {"$ref": "#/$defs/finite"},
+       "emotion": {"$ref": "#/$defs/finite"},
+       "utility": {"$ref": "#/$defs/finite"}
+      }
+     },
+     "encodingContext": {
+      "type": "object",
+      "properties": {
+       "project": {"type": "string"},
+       "activeFile": {"type": "string"},
+       "taskDescription": {"type": "string"},
+       "sessionId": {"type": "string"},
+       "category": {"type": "string"}
+      }
+     },
+     "consolidated": {"type": "boolean"},
+     "recallCount": {"$ref": "#/$defs/finite"},
+     "lastAccessed": {"$ref": "#/$defs/finite"},
+     "strength": {"$ref": "#/$defs/finite"},
+     "role": {
+      "enum": ["user", "assistant", "tool"]
+     },
+     "status": {
+      "enum": ["active", "archived"]
+     }
+    }
+   }
+  },
+  "facts": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["id", "content", "entities", "topics", "sourceEpisodes", "createdAt", "updatedAt", "importance", "recallCount", "lastAccessed", "strength"],
+    "properties": {
+     "id": {"type": "string"},
+     "content": {"type": "string"},
+     "entities": {
+      "type": "array",
+      "items": {"type": "string"}
+     },
+     "topics": {
+      "type": "array",
+      "items": {"type": "string"}
+     },
+     "sourceEpisodes": {
+      "type": "array",
+      "items": {"type": "string"}
+     },
+     "createdAt": {"$ref": "#/$defs/finite"},
+     "updatedAt": {"$ref": "#/$defs/finite"},
+     "importance": {"$ref": "#/$defs/finite"},
+     "recallCount": {"$ref": "#/$defs/finite"},
+     "lastAccessed": {"$ref": "#/$defs/finite"},
+     "strength": {"$ref": "#/$defs/finite"},
+     "status": {
+      "enum": ["active", "superseded", "archived"]
+     },
+     "validTo": {
+      "type": ["number", "null"]
+     },
+     "maxEmotion": {"$ref": "#/$defs/finite"},
+     "validFrom": {"$ref": "#/$defs/finite"},
+     "relevanceScore": {"$ref": "#/$defs/finite"},
+     "supersedes": {
+      "type": ["string", "null"]
+     },
+     "successorId": {
+      "type": ["string", "null"]
+     },
+     "encodingContext": {
+      "type": "object",
+      "properties": {
+       "project": {"type": "string"},
+       "activeFile": {"type": "string"},
+       "taskDescription": {"type": "string"},
+       "sessionId": {"type": "string"},
+       "category": {"type": "string"}
+      }
+     },
+     "structured": {
+      "type": "object",
+      "required": ["subject", "property", "value", "polarity", "cardinality"],
+      "properties": {
+       "subject": {"type": "string"},
+       "property": {"type": "string"},
+       "value": {"type": "string"},
+       "polarity": {
+        "enum": ["affirmed", "negated"]
+       },
+       "cardinality": {
+        "enum": ["single", "multi"]
+       },
+       "subjectId": {"type": "string"},
+       "propertyId": {"type": "string"},
+       "provenance": {
+        "enum": ["extractor", "caller", "heuristic"]
+       }
+      }
+     }
+    }
+   }
+  },
+  "skills": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["id", "name", "description", "learnedAt", "successCount", "failureCount", "confidence"],
+    "properties": {
+     "id": {"type": "string"},
+     "name": {"type": "string"},
+     "description": {"type": "string"},
+     "learnedAt": {"$ref": "#/$defs/finite"},
+     "successCount": {"$ref": "#/$defs/finite"},
+     "failureCount": {"$ref": "#/$defs/finite"},
+     "confidence": {"$ref": "#/$defs/finite"}
+    }
+   }
+  },
+  "reflections": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["task", "failure", "analysis", "correction", "timestamp"],
+    "properties": {
+     "task": {"type": "string"},
+     "failure": {"type": "string"},
+     "analysis": {"type": "string"},
+     "correction": {"type": "string"},
+     "timestamp": {"$ref": "#/$defs/finite"}
+    }
+   }
+  },
+  "associations": {
+   "type": "object",
+   "additionalProperties": {"$ref": "#/$defs/finite"}
+  },
+  "epochs": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["id", "name", "start", "end"],
+    "properties": {
+     "id": {"type": "string"},
+     "name": {"type": "string"},
+     "start": {"$ref": "#/$defs/finite"},
+     "end": {
+      "type": ["number", "null"]
+     },
+     "description": {"type": "string"},
+     "sourceEpisodeId": {"type": "string"}
+    }
+   }
+  },
+  "knowledgeGraph": {
+   "type": "object",
+   "required": ["nodes", "edges"],
+   "properties": {
+    "nodes": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object",
+      "required": ["name", "frequency", "lastSeen"],
+      "properties": {
+       "name": {"type": "string"},
+       "frequency": {"$ref": "#/$defs/finite"},
+       "lastSeen": {"$ref": "#/$defs/finite"}
+      }
+     }
+    },
+    "edges": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "object",
+      "required": ["from", "to", "weight", "coOccurrences"],
+      "properties": {
+       "from": {"type": "string"},
+       "to": {"type": "string"},
+       "weight": {"$ref": "#/$defs/finite"},
+       "coOccurrences": {"$ref": "#/$defs/finite"}
+      }
+     }
+    }
+   }
+  },
+  "factEmbeddings": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "array",
+    "items": {"$ref": "#/$defs/finite"},
+    "minItems": 1
+   }
+  },
+  "episodeEmbeddings": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "array",
+    "items": {"$ref": "#/$defs/finite"},
+    "minItems": 1
+   }
+  },
+  "embeddingSpaceId": {"type": "string"}
+ }
+}
+'@
 $key = $null
 $helpText = @'
 나이아 기억과 대화 복원
@@ -130,12 +367,16 @@ function Read-RecoveryKey([string]$Path) {
 function Assert-SafeText([string]$Text) {
     # Fail closed on recognizable secrets. Do not print matches or alter original memory.
     $patterns = @(
+        '(?i)https://(?:hooks\.slack(?:-gov)?\.com/services/|chat\.googleapis\.com/v1/spaces/[^\s"]+/messages\?[^\s"]*(?:key|token)=|(?:canary\.|ptb\.)?discord(?:app)?\.com/api/(?:v[0-9]+/)?webhooks/)[^\s"]+',
         '(?i)\b(?:sk-[\w-]{16,}|AKIA[A-Z0-9]{16}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xox[abprs]-[\w-]{10,}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{8,})',
         '(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[\w.~+/=-]{10,}|https?://[^/\s:@]+:[^/\s@]+@',
         '(?i)(?:password|passwd|pwd|passcode|비밀번호|비번|api[ _-]?key|secret|token|토큰|access[ _-]?key|인증키|api키|cookie)["'']?\s*[:=：]\s*["'']?(?!null\b|false\b|true\b)[^\s,;''"{}\[\]]{4,}'
     )
     $text = [regex]::Replace($text,'\\u([0-9a-fA-F]{4})',{param($m) [char][Convert]::ToInt32($m.Groups[1].Value,16)})
-    $text = $text.Replace('\"','"')
+    $text = $text.Replace('\"','"').Replace('\/','/')
+    # Only disambiguate explicitly qualified usage counts in the scan copy.
+    # Bare tokens, PINs, passwords and every suffix are still inspected.
+    $text = [regex]::Replace($text,'((?:답변의|사용한|소모한|사용량|출력|입력)\s+)토큰\s*[:：]\s*[0-9]{1,9}(?=개?(?:\s|[",.!?]|$))','$1사용량')
     foreach ($pattern in $patterns) {
         if ([regex]::IsMatch($text,$pattern,'CultureInvariant',[timespan]::FromSeconds(3))) { throw 'possible secret' }
     }
@@ -165,6 +406,13 @@ function Assert-Entry([string]$Name,[byte[]]$Bytes) {
             $root=$doc.RootElement
             if ($root.GetProperty('version').GetInt32() -ne 1 -or $root.GetProperty('facts').ValueKind -ne 'Array' -or
                 $root.GetProperty('episodes').ValueKind -ne 'Array') { throw 'store' }
+            # Recoverable bytes may be valuable even if the running engine
+            # would refuse the store. Never advance LastFullUtc in this case.
+            try {
+                if (!(Test-Json -Json $text -Schema $memorySchema -ErrorAction Stop)) {
+                    $script:memoryReview=$true
+                }
+            } catch { $script:memoryReview=$true }
         } finally { $doc.Dispose() }
     } elseif ($Name -ceq $persona) {
         $info = ConvertFrom-Json -InputObject $text -AsHashtable
@@ -175,16 +423,34 @@ function Assert-Entry([string]$Name,[byte[]]$Bytes) {
     } elseif ($Name.StartsWith('conversations/') -and $Name.Substring(14) -cmatch $chatPattern) {
         if (!$text.EndsWith([char]10)) { throw 'incomplete chat' }
         $messages=0
+        $waiting=$false
+        $supported=$Bytes.Length -le 16MB
         foreach ($line in $text.Substring(0,$text.Length-1).Split([char]10)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
             $doc=[System.Text.Json.JsonDocument]::Parse($line)
             try {
                 if ($doc.RootElement.GetProperty('role').ValueKind -ne 'String' -or
                     $doc.RootElement.GetProperty('content').ValueKind -ne 'String') { throw 'chat' }
+                # Keep historical bytes intact even if mobile cannot open them.
+                $row=$doc.RootElement
+                $role=$row.GetProperty('role').GetString()
+                $content=$row.GetProperty('content').GetString()
+                $prop=[System.Text.Json.JsonElement]::new()
+                $stamp=0L
+                if (!$row.TryGetProperty('timestamp',[ref]$prop) -or $prop.ValueKind -ne 'Number' -or
+                    !$prop.TryGetInt64([ref]$stamp) -or $stamp -le 0) { $supported=$false }
+                $hasFlag=$row.TryGetProperty('proactive',[ref]$prop)
+                if ($hasFlag -and $prop.ValueKind -notin @('True','False','Null')) { $supported=$false }
+                if ($hasFlag -and $prop.ValueKind -eq 'True') {
+                    if ($waiting -or $role -cne 'assistant' -or !$content.Trim() -or $utf.GetByteCount($content) -gt 2048) { $supported=$false }
+                } elseif (!$waiting -and $role -ceq 'user') { $waiting=$true }
+                elseif ($waiting -and $role -ceq 'assistant') { $waiting=$false }
+                else { $supported=$false }
                 $messages++
             } finally { $doc.Dispose() }
         }
         if (!$messages) { throw 'empty chat' }
+        if ($waiting -or !$supported) { [void]$compat.Add($Name) }
     } else { throw 'unknown entry' }
 }
 function Get-ChatFiles([string]$Dir) {
@@ -194,7 +460,7 @@ function Get-ChatFiles([string]$Dir) {
         'conversations/'+$name
     }
 }
-function Read-Snapshot {
+function Read-Snapshot([switch]$OnlyMemory) {
     $root = Get-LocalPath $SourceRoot
     if ($root -eq "$HOME\naia-adk" -and [File]::ReadAllText("$HOME\.naia\adk-path").Trim() -ne $root) { throw 'adk-path' }
     $dir = Get-LocalPath (Join-Path $root 'conversations')
@@ -202,7 +468,7 @@ function Read-Snapshot {
     foreach ($d in @($dir,$storeDir)) {
         if ([Directory]::GetFiles($d) -match '\.(sqlite3?|db)(-wal|-shm)?$') { throw 'unexpected database' }
     }
-    $chats = @(Get-ChatFiles $dir | Sort-Object)
+    $chats = @(if (!$OnlyMemory) { Get-ChatFiles $dir | Sort-Object })
     $sources = @($memory,$identity,'naia-settings/config.json')+$chats
     $files = [ordered]@{}
     $total = 0L
@@ -215,7 +481,7 @@ function Read-Snapshot {
             $total += $files[$name].Length
             if ($files[$name].Length -le 0 -or $total -gt 128MB) { throw 'snapshot size' }
         }
-        if ((@(Get-ChatFiles $dir | Sort-Object) -join '|') -cne ($chats -join '|')) { throw 'session list changed' }
+        if (!$OnlyMemory -and (@(Get-ChatFiles $dir | Sort-Object) -join '|') -cne ($chats -join '|')) { throw 'session list changed' }
         $selected = [ordered]@{}
         foreach ($name in $sources) {
             $stream = $files[$name]
@@ -246,9 +512,12 @@ function New-PortableZip($Files,[string]$Created) {
                 Add-ZipItem $zip $item.name $item.data
                 [ordered]@{name=$item.name;size=$item.data.Length;sha256=$item.sha256}
             }
-            $instructions=$utf.GetBytes(([string][char]0xfeff)+$helpText)
+            $note=if($memoryOnly){"부분 백업입니다. 기억과 기본 프로필만 포함합니다. 대화 복원 단계는 건너뛰세요."}
+                  elseif($compat.Count){"대화 $($compat.Count)개는 모바일 형식과 맞지 않아 별도 확인이 필요합니다. 원본은 보존했습니다."}
+                  else{''}
+            $instructions=$utf.GetBytes(([string][char]0xfeff)+$note+[Environment]::NewLine+$helpText)
             Add-ZipItem $zip 'RESTORE.txt' $instructions
-            $index=[ordered]@{format='Naia-ZIP-1';created=$Created;files=@($items);instructions=(Get-Digest $instructions)}
+            $index=[ordered]@{format='Naia-ZIP-1';created=$Created;files=@($items);instructions=(Get-Digest $instructions);memoryOnly=$memoryOnly}
             Add-ZipItem $zip 'manifest.json' $utf.GetBytes((ConvertTo-Json -InputObject $index -Depth 5))
         } finally { $zip.Dispose() }
         return ,$buffer.ToArray()
@@ -287,7 +556,7 @@ function Read-PortableZip([byte[]]$Blob) {
                 $size+=$bytes.Length
             }
             foreach($required in @($memory,$identity,$persona)){if(!$decoded.ContainsKey($required)){throw 'missing entry'}}
-            return @{Files=$decoded;Created=$index.created;TotalBytes=$size;Sha256=(Get-Digest $Blob)}
+            return @{Files=$decoded;Created=$index.created;TotalBytes=$size;Sha256=(Get-Digest $Blob);MemoryOnly=($index['memoryOnly'] -eq $true)}
         } finally { $zip.Dispose() }
     } finally { $buffer.Dispose() }
 }
@@ -335,8 +604,27 @@ try {
         }
         $stage='state'
         [void][Directory]::CreateDirectory($StateDir)
+        if ([File]::Exists($statusFile)) {
+            try {
+                $prev=ConvertFrom-Json -AsHashtable -InputObject $utf.GetString((Read-BytesBounded $statusFile 16384))
+                $lastFull=if ($prev['LastFullUtc']) { $prev['LastFullUtc'] } elseif ($prev['Result'] -eq 'Verified') { $prev['CreatedUtc'] }
+                if ($lastFull -is [datetime]) { $lastFull=$lastFull.ToUniversalTime().ToString('o') }
+            } catch { $lastFull=$null }
+        }
         $stage='snapshot'
-        $files = @(Read-Snapshot)
+        try { $files = @(Read-Snapshot) }
+        catch {
+            $reason=switch ($_.Exception.Message) {
+                'possible secret' {'sensitive-content'}
+                'snapshot size' {'size-or-empty'}
+                'incomplete chat' {'incomplete-transcript'}
+                default {'snapshot'}
+            }
+            if (!$KeepMemoryOnFailure -or $Format -ne 'Zip') { throw }
+            $compat.Clear()
+            $files = @(Read-Snapshot -OnlyMemory)
+            $memoryOnly=$true
+        }
         $stage='destination'
         if (![Directory]::Exists($Destination)) { throw 'missing directory' }
         $created=[datetime]::UtcNow
@@ -344,6 +632,7 @@ try {
             $stage='zip'
             $blob=New-PortableZip $files $created.ToString('o')
             $name='Naia-'+$created.ToLocalTime().ToString('yyyy-MM-dd_HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8)+'.zip'
+            if ($memoryOnly) { $name='MemoryOnly-'+$name }
         } else {
             $stage='local-key'
             $key=Get-LocalKey $true
@@ -366,7 +655,20 @@ try {
         [File]::Move($tmp,$Archive)
         $stage='status'
         $status=[pscustomobject]@{Result='Verified';Format=$Format;CreatedUtc=$created.ToString('o');File=$name;Conversations=$verified.Files.Count-3;Bytes=$verified.TotalBytes;Sha256=$verified.Sha256}
+        if ($memoryReview) {
+            $status.Result='ReviewRequired'
+            $status | Add-Member NoteProperty Reason 'memory-format'
+            $status | Add-Member NoteProperty MemoryOnly $memoryOnly
+            Write-Warning '기억 파일의 형식을 확인하세요. 원본은 보관했지만 전체 백업 성공으로 기록하지 않았습니다.'
+        } elseif ($memoryOnly) {
+            $status.Result='Partial'
+            $status | Add-Member NoteProperty Reason $reason
+        } else { $lastFull=$status.CreatedUtc }
+        $status | Add-Member NoteProperty LastFullUtc $lastFull
+        $status | Add-Member NoteProperty MobileReviewCount $compat.Count
         Write-Status $status
+        if ($memoryOnly) { Write-Warning '기억만 백업되었습니다. 대화 백업 상태를 확인하세요.' }
+        if ($compat.Count) { Write-Warning '보관된 대화 중 모바일에서 열 수 없는 기록이 있습니다.' }
         return $status
     }
     if ($Action -eq 'ExportKey') {
@@ -403,11 +705,12 @@ try {
         }
         [Directory]::Move($tmp,$target)
     }
-    return [pscustomobject]@{Result=($Action -eq 'Restore' ? 'Restored' : 'Verified');CreatedUtc=$verified.Created;Conversations=$verified.Files.Count-3;Bytes=$verified.TotalBytes;Sha256=$verified.Sha256}
+    if ($memoryReview) { Write-Warning '기억 파일은 나이아에서 열리지 않을 수 있습니다. 기존 기억을 교체하지 마세요.' }
+    return [pscustomobject]@{Result=($memoryReview ? 'ReviewRequired' : ($Action -eq 'Restore' ? 'Restored' : 'Verified'));CreatedUtc=$verified.Created;Conversations=$verified.Files.Count-3;Bytes=$verified.TotalBytes;Sha256=$verified.Sha256;MobileReviewCount=$compat.Count;MemoryOnly=[bool]$verified['MemoryOnly']}
 } catch {
     # Never include a failing JSON line, path, or credentials in console or status.
     if ($Action -eq 'Backup' -and $stage -notin @('input','state','status')) {
-        try { Write-Status @{Result='Failed';FailedUtc=[datetime]::UtcNow.ToString('o');Stage=$stage} } catch {}
+        try { Write-Status @{Result='Failed';FailedUtc=[datetime]::UtcNow.ToString('o');Stage=$stage;LastFullUtc=$lastFull;Reason=($stage -eq 'snapshot' ? $reason : $stage)} } catch {}
     }
     throw "Naia backup failed ($stage)."
 } finally {

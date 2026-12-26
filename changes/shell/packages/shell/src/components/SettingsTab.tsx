@@ -1,0 +1,6663 @@
+// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+import type { EnvironmentAwareness } from "@nextain/naia-os-core/composition";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import {
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
+import { resetAdkPathWithRelaunch } from "../lib/adk-path-reset";
+import {
+	agentKeyExists,
+	applyModelSelectionToConfig,
+	buildNaiaConfigEnv,
+	getAdkPath,
+	listNaiaAssets,
+	resetAdkPathBinding,
+	resetNaiaPersistedSettings,
+	toLocalBlobUrl,
+	writeAgentKeyStrictAtPath,
+	writeAgentSecretAtPath,
+	writeNaiaConfig,
+	writeNaiaConfigAtPath,
+	writeNaiaUiConfig,
+	writeSlotsManifest,
+} from "../lib/adk-store";
+import {
+	DEFAULT_AVATAR_MODEL,
+	DEFAULT_NVA_MODEL,
+	getDefaultTtsVoiceForAvatar,
+	getDefaultVoiceForAvatar,
+} from "../lib/avatar-presets";
+import { effectiveAvatarProviderFromConfig } from "../lib/avatar/nva-gate";
+import { detectGpuVramGb } from "../lib/capabilities/gpu";
+import { deriveSettingsSlots } from "../lib/capabilities/slots";
+import {
+	isRecommendedLocalValue,
+	slotRecommendation,
+} from "../lib/capabilities/tier-slots";
+import {
+	VRAM_TIERS,
+	type VramTierId,
+	resolveActiveTier,
+	resolveLocalCapabilities,
+	tierProvidedCapabilities,
+} from "../lib/capabilities/vram-tiers";
+import {
+	activateNaiaLlm,
+	configureSpeechProfile,
+	reloadAgentSettings,
+	sendAppSkillsClear,
+	sendAuthUpdateStrict,
+	sendCredsUpdate,
+	sendNotifyConfig,
+} from "../lib/chat-service";
+import {
+	type AppConfig,
+	DEFAULT_GATEWAY_URL,
+	DEFAULT_LOCAL_LLM_MODEL,
+	DEFAULT_LOCAL_VOICE_HOST,
+	DEFAULT_NAIA_LOCAL_URL,
+	DEFAULT_OLLAMA_HOST,
+	DEFAULT_VLLM_HOST,
+	LAB_GATEWAY_URL,
+	type LlmRoleConfig,
+	NAIA_WEB_BASE_URL,
+	type SttProviderId,
+	type ThemeId,
+	type TtsProviderId,
+	clearAllowedTools,
+	loadConfig,
+	loadConfigWithSecrets,
+	removeAllowedTool,
+	resolveThinkingLevel,
+	saveConfig,
+	saveConfigSecure,
+	type ThinkingLevel,
+} from "../lib/config";
+import {
+	type AgentFact,
+	deleteAgentFact,
+	exportMemoryBackup,
+	watchAgentFacts,
+	importMemoryBackup,
+} from "../lib/db";
+import {
+	ENVIRONMENT_APP_ID,
+	environmentSession,
+	noteEnvironmentClear,
+} from "../lib/environment-skill";
+import { resetGatewaySession } from "../lib/gateway-sessions";
+import {
+	type Locale,
+	type TranslationKey,
+	getLocale,
+	setLocale,
+	t,
+} from "../lib/i18n";
+import { DevicePairingSection } from "./DevicePairingSection";
+import { SmallLlmSection } from "./SmallLlmSection";
+import {
+	fetchLabBalancePayload,
+	isLabBalanceUnauthorized,
+	markNaiaKeyUnauthorized,
+	onNaiaKeyUnauthorized,
+	parseLabCredits,
+} from "../lib/lab-balance";
+import { diffConfigs, fetchLabConfig, pushConfigToLab } from "../lib/lab-sync";
+import {
+	type LlmModelMeta,
+	type ModelSortMode,
+	applyNaiaModelMetadata,
+	fetchGatewayModelCatalog,
+	fetchNaiaModelMetadata,
+	fetchNaiaPricing,
+	fetchOllamaModels,
+	fetchVllmModels,
+	formatModelLabel,
+	getDefaultLlmModel,
+	getLlmProvider,
+	getStaticModelsRecord,
+	isApiKeyOptional,
+	isOmniModel,
+	listLlmProviders,
+	shouldHideModelPicker,
+	sortModels,
+} from "../lib/llm";
+import {
+	keepsProviderWhenLoggedOut,
+	resolveLoggedOutLlm,
+} from "../lib/llm/logged-out-default";
+import {
+	readConfiguredLlmRoles,
+	writeConfiguredLlmRole,
+} from "../lib/llm/roles";
+import { Logger } from "../lib/logger";
+import { OAUTH_CALLBACK_URL } from "../lib/oauth-callback-url";
+import { DEFAULT_PERSONA, FORMALITY_LOCALES } from "../lib/persona";
+import {
+	type ProactiveSpeechSettings,
+	toSpeechProfileCommandInput,
+} from "../lib/proactive-speech-settings";
+import {
+	deleteSecretKeyAtPath,
+	getSecureStorePath,
+	saveSecretKeyAtPath,
+} from "../lib/secure-store";
+import {
+	type GateMode,
+	SLOT_GROUPS,
+	type SlotId,
+	applyNaiaSlotDefaults,
+	deriveGate,
+	effectiveMainRole,
+	effectiveTtsProvider,
+	readSlots,
+} from "../lib/slots/model";
+import { listSttProviders } from "../lib/stt/registry";
+import { listTtsProviderMetas } from "../lib/tts/registry";
+import { synthesizeTts } from "../lib/tts/synthesize";
+import type { ModelCapability, ProviderId } from "../lib/types";
+import { type UpdateInfo, checkForUpdate } from "../lib/updater";
+import { type VoiceHostGpu, voiceHostProfile } from "../lib/voice/host-profile";
+import {
+	clearLocalVoiceAccessToken,
+	localVoiceFacadeUrlFromReady,
+} from "../lib/voice/local-runtime";
+import { useAppStore } from "../stores/app";
+import { useAvatarStore } from "../stores/avatar";
+import { useCascadeAvatarStore } from "../stores/cascade-avatar";
+import { useChatStore } from "../stores/chat";
+import { clearSavedCamera } from "./AvatarCanvas";
+import { KnowledgeSettingsTab } from "./KnowledgeSettingsTab";
+import {
+	ProactiveSpeechSettingsSection,
+	RadioDjSettingsCard,
+} from "./ProactiveSpeechSettingsSection";
+import { RefAudioSection } from "./RefAudioSection";
+
+const SkillsTab = lazy(() =>
+	import("./SkillsTab").then(({ SkillsTab }) => ({ default: SkillsTab })),
+);
+
+const LLM_PROVIDERS = listLlmProviders();
+
+function vramTierLabelKey(_id: VramTierId) {
+	return "settings.vramTier.windows-voice-6g" as const;
+}
+
+type CodexPreflightStatus =
+	| "idle"
+	| "checking"
+	| "ready"
+	| "not-installed"
+	| "login-required"
+	| "error";
+
+const CODEX_PREFLIGHT_LABELS: Record<CodexPreflightStatus, TranslationKey> = {
+	idle: "settings.codexReadinessIdle",
+	checking: "settings.codexReadinessChecking",
+	ready: "settings.codexReadinessReady",
+	"not-installed": "settings.codexReadinessNotInstalled",
+	"login-required": "settings.codexReadinessLoginRequired",
+	error: "settings.codexReadinessError",
+};
+
+const GROK_PREFLIGHT_LABELS: Record<CodexPreflightStatus, TranslationKey> = {
+	idle: "settings.grokReadinessIdle",
+	checking: "settings.grokReadinessChecking",
+	ready: "settings.grokReadinessReady",
+	"not-installed": "settings.grokReadinessNotInstalled",
+	"login-required": "settings.grokReadinessLoginRequired",
+	error: "settings.grokReadinessError",
+};
+
+const CLAUDE_PREFLIGHT_LABELS: Record<CodexPreflightStatus, TranslationKey> = {
+	idle: "settings.claudeReadinessIdle",
+	checking: "settings.claudeReadinessChecking",
+	ready: "settings.claudeReadinessReady",
+	"not-installed": "settings.claudeReadinessNotInstalled",
+	"login-required": "settings.claudeReadinessLoginRequired",
+	error: "settings.claudeReadinessError",
+};
+
+type VoxCpm2InstallationStatus = {
+	phase: "ready" | "ready-to-start" | "requires-action" | "blocked";
+	ready: boolean;
+	canStart: boolean;
+	summary: string;
+	steps: Array<{
+		id: string;
+		label: string;
+		state: "complete" | "waiting" | "blocked";
+		action: "install" | "download" | "verify";
+		actionAvailable: boolean;
+		progressPercent: number;
+		retryable: boolean;
+		failure?: { code: string; message: string; retryable: boolean } | null;
+	}>;
+};
+
+function isVoxCpm2InstallationStatus(
+	value: unknown,
+): value is VoxCpm2InstallationStatus {
+	if (!value || typeof value !== "object") return false;
+	const candidate = value as Partial<VoxCpm2InstallationStatus>;
+	return (
+		typeof candidate.canStart === "boolean" &&
+		typeof candidate.ready === "boolean" &&
+		typeof candidate.summary === "string" &&
+		Array.isArray(candidate.steps)
+	);
+}
+
+function buildNaiaLoginConfig(
+	current: AppConfig | null,
+	nextNaiaKey: string,
+	nextNaiaUserId: string,
+): AppConfig {
+	const nextModel =
+		current?.provider === "nextain" && current.model
+			? current.model
+			: getDefaultLlmModel("nextain");
+	const base: AppConfig = current ?? {
+		provider: "nextain",
+		model: nextModel,
+		apiKey: "",
+		locale: getLocale(),
+	};
+
+	// FR-SLOT.3 / R2-1: naia 게이트 통과 → 미설정 슬롯에 Gemini 기본값 자동 적용.
+	// applyNaiaSlotDefaults 는 비파괴(사용자가 이미 설정한 슬롯은 보존). §9 #5 모델 문자열 SoT.
+	const withNaiaKey: AppConfig = {
+		...base,
+		provider: "nextain",
+		model: nextModel,
+		apiKey: "",
+		naiaKey: nextNaiaKey,
+		naiaUserId: nextNaiaUserId || undefined,
+		voice: base.voice ?? getDefaultVoiceForAvatar(base.vrmModel),
+	};
+	// A Settings-tab Naia login is an explicit main-brain selection. Keep the
+	// structured role mirror in lockstep with the top-level provider/model;
+	// otherwise a previous Gemini main role remains authoritative to the Agent.
+	const withNaiaMain = writeConfiguredLlmRole(withNaiaKey, "main", {
+		provider: "nextain",
+		model: nextModel,
+	});
+	return applyNaiaSlotDefaults(withNaiaMain);
+}
+const BG_VIDEO_EXTS = new Set(["mp4", "webm", "mov", "ogg", "avi"]);
+const BG_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif"]);
+
+function getBackgroundMediaType(path: string): "image" | "video" | "" {
+	const ext = path.split("?")[0].split(".").pop()?.toLowerCase() ?? "";
+	if (BG_VIDEO_EXTS.has(ext)) return "video";
+	if (BG_IMAGE_EXTS.has(ext)) return "image";
+	return "";
+}
+
+// Fallback voice lists for Edge TTS
+const ALL_EDGE_VOICES: string[] = [
+	// 한국어
+	"ko-KR-SunHiNeural",
+	"ko-KR-InJoonNeural",
+	"ko-KR-HyunsuMultilingualNeural",
+	// English
+	"en-US-AvaNeural",
+	"en-US-AndrewNeural",
+	"en-US-EmmaNeural",
+	"en-US-BrianNeural",
+	"en-US-AriaNeural",
+	"en-US-AnaNeural",
+	"en-US-ChristopherNeural",
+	"en-US-EricNeural",
+	"en-US-GuyNeural",
+	"en-US-JennyNeural",
+	"en-US-MichelleNeural",
+	"en-US-RogerNeural",
+	"en-US-SteffanNeural",
+	"en-US-AndrewMultilingualNeural",
+	"en-US-AvaMultilingualNeural",
+	"en-US-BrianMultilingualNeural",
+	"en-US-EmmaMultilingualNeural",
+	"en-GB-LibbyNeural",
+	"en-GB-SoniaNeural",
+	"en-GB-RyanNeural",
+	"en-GB-ThomasNeural",
+	"en-GB-MaisieNeural",
+	"en-AU-NatashaNeural",
+	"en-AU-WilliamMultilingualNeural",
+	// 日本語
+	"ja-JP-NanamiNeural",
+	"ja-JP-KeitaNeural",
+	// 中文
+	"zh-CN-XiaoxiaoNeural",
+	"zh-CN-XiaoyiNeural",
+	"zh-CN-YunjianNeural",
+	"zh-CN-YunxiNeural",
+	"zh-CN-YunxiaNeural",
+	"zh-CN-YunyangNeural",
+	"zh-TW-HsiaoChenNeural",
+	"zh-TW-HsiaoYuNeural",
+	"zh-TW-YunJheNeural",
+	// Français
+	"fr-FR-DeniseNeural",
+	"fr-FR-HenriNeural",
+	"fr-FR-EloiseNeural",
+	"fr-FR-VivienneMultilingualNeural",
+	"fr-FR-RemyMultilingualNeural",
+	// Deutsch
+	"de-DE-KatjaNeural",
+	"de-DE-ConradNeural",
+	"de-DE-AmalaNeural",
+	"de-DE-KillianNeural",
+	"de-DE-SeraphinaMultilingualNeural",
+	"de-DE-FlorianMultilingualNeural",
+	// Русский
+	"ru-RU-SvetlanaNeural",
+	"ru-RU-DmitryNeural",
+	// Español
+	"es-ES-ElviraNeural",
+	"es-ES-AlvaroNeural",
+	"es-ES-XimenaNeural",
+	"es-MX-DaliaNeural",
+	"es-MX-JorgeNeural",
+	// العربية
+	"ar-SA-ZariyahNeural",
+	"ar-SA-HamedNeural",
+	"ar-EG-SalmaNeural",
+	"ar-EG-ShakirNeural",
+	// हिन्दी
+	"hi-IN-SwaraNeural",
+	"hi-IN-MadhurNeural",
+	// বাংলা
+	"bn-BD-NabanitaNeural",
+	"bn-BD-PradeepNeural",
+	"bn-IN-TanishaaNeural",
+	"bn-IN-BashkarNeural",
+	// Português
+	"pt-BR-FranciscaNeural",
+	"pt-BR-AntonioNeural",
+	"pt-BR-ThalitaMultilingualNeural",
+	"pt-PT-RaquelNeural",
+	"pt-PT-DuarteNeural",
+	// Bahasa Indonesia
+	"id-ID-GadisNeural",
+	"id-ID-ArdiNeural",
+	// Tiếng Việt
+	"vi-VN-HoaiMyNeural",
+	"vi-VN-NamMinhNeural",
+];
+
+/** Filter Edge voices by locale; multilingual voices always included */
+function getEdgeVoicesForLocale(loc: string): string[] {
+	const langPrefix = `${loc.slice(0, 2).toLowerCase()}-`;
+	return ALL_EDGE_VOICES.filter(
+		(v) => v.toLowerCase().startsWith(langPrefix) || v.includes("Multilingual"),
+	);
+}
+
+const LOCALES: { id: Locale; label: string }[] = [
+	{ id: "ko", label: "한국어" },
+	{ id: "en", label: "English" },
+	{ id: "ja", label: "日本語" },
+	{ id: "zh", label: "中文" },
+	{ id: "fr", label: "Français" },
+	{ id: "de", label: "Deutsch" },
+	{ id: "ru", label: "Русский" },
+	{ id: "es", label: "Español" },
+	{ id: "ar", label: "العربية" },
+	{ id: "hi", label: "हिन्दी" },
+	{ id: "bn", label: "বাংলা" },
+	{ id: "pt", label: "Português" },
+	{ id: "id", label: "Bahasa Indonesia" },
+	{ id: "vi", label: "Tiếng Việt" },
+];
+
+function LocalePicker({
+	value,
+	onChange,
+}: {
+	value: Locale;
+	onChange: (locale: Locale) => void;
+}) {
+	const [open, setOpen] = useState(false);
+	const selected = LOCALES.find((locale) => locale.id === value) ?? LOCALES[1];
+
+	return (
+		<div
+			className="locale-select"
+			onBlur={(event) => {
+				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+					setOpen(false);
+				}
+			}}
+			onKeyDown={(event) => {
+				if (event.key === "Escape") setOpen(false);
+			}}
+		>
+			<button
+				type="button"
+				id="locale-select"
+				className="locale-select__trigger"
+				// 지금 고른 언어를 기계가 읽을 수 있게 남긴다. 네이티브 select 를
+				// 커스텀 드롭다운으로 바꾸면서 값이 이름표 안에만 남아, 밖에서는
+				// 무엇이 골라져 있는지 알 수 없게 됐다.
+				data-value={value}
+				aria-controls="locale-select-options"
+				aria-expanded={open}
+				onClick={() => setOpen((current) => !current)}
+			>
+				<span>{selected.label}</span>
+				<span aria-hidden="true">▾</span>
+			</button>
+			{open && (
+				<div id="locale-select-options" className="locale-select__options">
+					{LOCALES.map((locale) => (
+						<button
+							type="button"
+							key={locale.id}
+							aria-pressed={locale.id === value}
+							onClick={() => {
+								onChange(locale.id);
+								setOpen(false);
+							}}
+						>
+							{locale.label}
+						</button>
+					))}
+				</div>
+			)}
+		</div>
+	);
+}
+
+function getNaiaWebBaseUrl() {
+	return NAIA_WEB_BASE_URL;
+}
+
+function normalizeLocalPath(path: string): string {
+	if (!path.startsWith("file://")) return path;
+	try {
+		return decodeURIComponent(new URL(path).pathname);
+	} catch {
+		return path.replace(/^file:\/\//, "");
+	}
+}
+
+const THEMES: { id: ThemeId; label: string; preview: string }[] = [
+	{
+		id: "system",
+		label: "System",
+		preview: "linear-gradient(to right, #ffffff 50%, #1a1a2e 50%)",
+	},
+	{ id: "espresso", label: "Light", preview: "#ffffff" },
+	{ id: "midnight", label: "Dark", preview: "#1a1a2e" },
+	{ id: "ocean", label: "Ocean", preview: "#1b2838" },
+	{ id: "forest", label: "Forest", preview: "#1a2e1a" },
+	{ id: "rose", label: "Rose", preview: "#2e1a2a" },
+	{ id: "latte", label: "Latte", preview: "#fffcf5" },
+	{ id: "sakura", label: "Sakura", preview: "#fdf2f8" },
+	{ id: "cloud", label: "Cloud", preview: "#f1f5f9" },
+];
+
+interface SttModelInfo {
+	engine: string;
+	modelId: string;
+	modelName: string;
+	language: string;
+	sizeMb: number;
+	wer: string;
+	downloadUrl: string;
+	description: string;
+	downloaded: boolean;
+	ready: boolean;
+}
+
+/**
+ * Sanitize USB/audio device label strings.
+ * USB device names stored in EUC-KR (common for Korean audio hardware) are misread as UTF-8
+ * by Linux/PipeWire, producing mojibake:
+ *   - Some byte pairs form valid 2-byte UTF-8 → Latin-1 Supplement chars (ï, ë, é, ñ…)
+ *   - Invalid byte pairs → U+FFFD replacement chars (■ boxes)
+ * Fix: strip U+007F–U+00FF (Latin-1 Supplement) and U+FFFD entirely, then remove
+ * short leftover tokens (≤2 non-CJK chars) that are stray ASCII bytes from Korean sequences.
+ * The ASCII prefix ("USB Audio", "Realtek HD"…) survives intact.
+ */
+function sanitizeDeviceLabel(label: string): string {
+	// 1. Strip C0/C1 controls, Latin-1 Supplement (0x7F–0xFF), U+FFFD
+	const stripped = [...label]
+		.filter((c) => {
+			const cp = c.codePointAt(0) ?? 0;
+			return !(cp <= 0x1f || (cp >= 0x7f && cp <= 0x00ff) || cp === 0xfffd);
+		})
+		.join("")
+		// 2. Punctuation isolated by stripping → collapse to space
+		.replace(/[,.\-_·•]+/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+	// 3. Remove short tokens (≤2 chars) that aren't Korean/CJK — EUC-KR byte remnants
+	const result = stripped
+		.split(" ")
+		.filter(
+			(tok) =>
+				tok.length >= 3 ||
+				/[\uAC00-\uD7A3\u4E00-\u9FFF\uFF00-\uFFEF]/.test(tok),
+		)
+		.join(" ")
+		.trim();
+	return result || label.trim();
+}
+
+/** Custom dropdown for audio device selection.
+ * Replaces native <select> to avoid WebKitGTK native popup ignoring CSS font-family (Korean garbling). */
+function DeviceSelect({
+	value,
+	options,
+	onChange,
+	placeholder = "기본 장치",
+}: {
+	value: string;
+	options: { value: string; label: string }[];
+	onChange: (value: string) => void;
+	placeholder?: string;
+}) {
+	const [open, setOpen] = useState(false);
+	const ref = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (!open) return;
+		const handler = (e: MouseEvent) => {
+			if (!ref.current?.contains(e.target as Node)) setOpen(false);
+		};
+		window.addEventListener("mousedown", handler);
+		return () => window.removeEventListener("mousedown", handler);
+	}, [open]);
+
+	const selected = options.find((o) => o.value === value);
+	const label = selected?.label ?? placeholder;
+
+	return (
+		<div ref={ref} className="device-select">
+			<div className="device-select-trigger" onClick={() => setOpen((v) => !v)}>
+				<span>{label}</span>
+				<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+					<path fill="currentColor" d="M2 4l4 4 4-4" />
+				</svg>
+			</div>
+			{open && (
+				<div className="device-select-dropdown">
+					<div
+						className={`device-select-option${!value ? " selected" : ""}`}
+						onClick={() => {
+							onChange("");
+							setOpen(false);
+						}}
+					>
+						{placeholder}
+					</div>
+					{options.map((o) => (
+						<div
+							key={o.value}
+							className={`device-select-option${o.value === value ? " selected" : ""}`}
+							onClick={() => {
+								onChange(o.value);
+								setOpen(false);
+							}}
+						>
+							{o.label}
+						</div>
+					))}
+				</div>
+			)}
+		</div>
+	);
+}
+
+function subscribeWorkspace(changed: () => void) {
+	window.addEventListener("naia-adk-path-changed", changed);
+	return () => window.removeEventListener("naia-adk-path-changed", changed);
+}
+
+export function SettingsTab() {
+	const path = useSyncExternalStore(subscribeWorkspace, getAdkPath);
+	// Browser login may return after a switch. Its originating path must outlive
+	// the form, whereas the password fields and memory list must not.
+	const loginAdkPathRef = useRef<string | null>(null);
+	return <WorkspaceSettings key={path} boundPath={path} loginAdkPathRef={loginAdkPathRef} />;
+}
+
+function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
+	boundPath: string | null;
+	loginAdkPathRef: { current: string | null };
+}) {
+	const [activeSettingsTab, setActiveSettingsTab] = useState<
+		| "profile"
+		| "brain"
+		| "voice"
+		| "avatar"
+		| "persona"
+		| "memory"
+		| "knowledge"
+		| "skills"
+		| "general"
+	>("profile");
+	// 통합 "AI 모델" 탭의 backend 축(main/small/embedding 공통): naia 계정 / 외부 API / 로컬(embedding=임베드).
+	// 기존 provider·memoryLlm·memoryEmbedding state 에서 파생 표시 + 변경 시 해당 state 갱신(재사용, 중복 state 없음).
+	const [agentHealthStatus, setAgentHealthStatus] = useState<
+		"idle" | "checking" | "healthy" | "unhealthy"
+	>("idle");
+	const [agentHealthCheckedAt, setAgentHealthCheckedAt] = useState<Date | null>(
+		null,
+	);
+	const [codexPreflightStatus, setCodexPreflightStatus] =
+		useState<CodexPreflightStatus>("idle");
+	const [grokPreflightStatus, setGrokPreflightStatus] =
+		useState<CodexPreflightStatus>("idle");
+	const [claudePreflightStatus, setClaudePreflightStatus] =
+		useState<CodexPreflightStatus>("idle");
+	const existing = loadConfig();
+	const setAvatarModelPath = useAvatarStore((s) => s.setModelPath);
+	const setAvatarBackgroundImage = useAvatarStore((s) => s.setBackgroundImage);
+	const setBackgroundVideoUrl = useAvatarStore((s) => s.setBackgroundVideoUrl);
+	const setBackgroundMediaType = useAvatarStore(
+		(s) => s.setBackgroundMediaType,
+	);
+	const pushModal = useAppStore((s) => s.pushModal);
+	const popModal = useAppStore((s) => s.popModal);
+	// 설정 화면이 실제로 열렸는지 — 오디오 장치 enumerate(navigator.mediaDevices)를 *기동 시*(SettingsTab 은
+	// keepAlive 로 항상 마운트)가 아니라 사용자가 설정을 열 때만 실행하기 위함. getUserMedia/enumerateDevices 는
+	// WebKitGTK + 일부 오디오 장치(USB Audio IEC958)에서 GstIntRange 버그로 web process 를 ~90초 동기 stall
+	// 시켜 *전체 기동을 90초 막는다*(2026-06-13 실측·격리 확정). 설정 미개방 시 미디어 미접촉 = 기동 즉시.
+	const isSettingsActive = useAppStore((s) => s.activeApp === "settings");
+	const storeTtsEnabled = useAppStore((s) => s.ttsEnabled);
+	const setStoreTtsEnabled = useAppStore((s) => s.setTtsEnabled);
+	const [savedVrmModel, setSavedVrmModel] = useState(
+		normalizeLocalPath(existing?.vrmModel ?? DEFAULT_AVATAR_MODEL),
+	);
+	const initialMainRole = existing ? effectiveMainRole(existing) : {};
+	const initProvider = (initialMainRole.provider ?? "") as ProviderId;
+	const savedModel = initialMainRole.model;
+	const [provider, setProvider] = useState<ProviderId>(initProvider);
+	const modelValid =
+		savedModel &&
+		(initProvider === "ollama" ||
+			initProvider === "vllm" ||
+			(getLlmProvider(initProvider)?.models.some((m) => m.id === savedModel) ??
+				false));
+	const [model, setModel] = useState(
+		modelValid ? savedModel : getDefaultLlmModel(initProvider),
+	);
+	const [configSecretsSettled, setConfigSecretsSettled] = useState(false);
+	const [naiaKey, setNaiaKeyState] = useState(existing?.naiaKey ?? "");
+	const [secureNaiaCredentialReady, setSecureNaiaCredentialReady] =
+		useState(false);
+	const naiaCredentialEpochRef = useRef(0);
+	// SettingsTab remains mounted while the Shell starts.  The workspace config
+	// hydrates asynchronously, so its initial state can otherwise keep showing
+	// the bootstrap provider even after the agent has loaded the workspace's
+	// actual brain. Keep the editable main-brain controls synchronized with the
+	// config SoT; user changes emit the same event and therefore converge on
+	// their persisted selection rather than being reverted.
+	useEffect(() => {
+		const syncMainBrainFromConfig = () => {
+			const cfg = loadConfig();
+			if (!cfg) return;
+			const mainRole = effectiveMainRole(cfg);
+			if (!mainRole.provider) return;
+			const nextProvider = mainRole.provider as ProviderId;
+			setProvider(nextProvider);
+			setModel(
+				typeof mainRole.model === "string" && mainRole.model.trim()
+					? mainRole.model
+					: getDefaultLlmModel(nextProvider),
+			);
+		};
+		window.addEventListener("naia-config-changed", syncMainBrainFromConfig);
+		return () =>
+			window.removeEventListener(
+				"naia-config-changed",
+				syncMainBrainFromConfig,
+			);
+	}, []);
+	const [apiKey, setApiKey] = useState(existing?.apiKey ?? "");
+	// config.json 은 비밀을 strip(키는 키체인/credentials 매니페스트)하므로 existing.apiKey 는 항상 "".
+	// provider 에 저장된 키가 있으면 입력란을 `*****`(저장됨)로 마스킹 표기(값은 안 읽음 — agentKeyExists 는
+	// credentials 매니페스트의 존재여부만). 빈 입력으로 저장 시 기존 키 보존(아래 resolvedApiKey 로직).
+	const [hasStoredApiKey, setHasStoredApiKey] = useState(false);
+	const [locale, setLocaleState] = useState<Locale>(
+		existing?.locale ?? getLocale(),
+	);
+	const [theme, setTheme] = useState<ThemeId>(existing?.theme ?? "midnight");
+	const [vrmModel, setVrmModel] = useState(savedVrmModel);
+	const [naiaVrms, setNaiaVrms] = useState<string[]>([]);
+	const [naiaBgs, setNaiaBgs] = useState<string[]>([]);
+	const [naiaNvas, setNaiaNvas] = useState<string[]>([]);
+	const [avatarProvider, setAvatarProvider] = useState<
+		"vrm" | "naia-video-avatar"
+	>(existing?.avatarProvider ?? "naia-video-avatar");
+	const [nvaModel, setNvaModel] = useState(existing?.nvaModel ?? "");
+	const [activeBgPath, setActiveBgPath] = useState<string>("");
+	const [backgroundVideoFilename, setBackgroundVideoFilename] = useState<
+		string | undefined
+	>(existing?.backgroundVideo);
+	const [customVrms] = useState<string[]>(
+		(existing?.customVrms ?? []).map(normalizeLocalPath),
+	);
+	const [customBgs] = useState<string[]>(
+		(existing?.customBgs ?? []).map(normalizeLocalPath),
+	);
+	const [backgroundImage] = useState(
+		normalizeLocalPath(existing?.backgroundImage ?? ""),
+	);
+	const defaultVoiceForProvider = getDefaultTtsVoiceForAvatar(
+		existing?.ttsProvider ?? "edge",
+		existing?.vrmModel,
+	);
+	const [ttsVoice, setTtsVoice] = useState(
+		existing?.ttsVoice ?? defaultVoiceForProvider,
+	);
+	// 기본값은 `effectiveTtsProvider` 한 곳에서 정한다 — 프로파일 카드도 같은 함수를
+	// 읽는다. 여기에만 두면 카드가 "미설정" 이라 적는 동안 이 드롭다운은 Edge 를
+	// 보여 준다(#575).
+	const [ttsProvider, setTtsProvider] = useState<TtsProviderId>(
+		effectiveTtsProvider((existing ?? {}) as AppConfig),
+	);
+	const [sttProvider, setSttProvider] = useState<SttProviderId>(
+		existing?.sttProvider ?? "",
+	);
+	const [sttModel, setSttModel] = useState(existing?.sttModel ?? "");
+	const [sttModels, setSttModels] = useState<SttModelInfo[]>([]);
+	const [sttDownloading, setSttDownloading] = useState<string | null>(null);
+	const localGpuTier = "off" as const;
+	const [detectedVramGb, setDetectedVramGb] = useState<number | null>(null);
+	// Mirror App.tsx's syncAvatarConfig: without this, `naia-config-changed`
+	// (login/remote hydration, other tabs) leaves this tab's own avatar state
+	// stale — main switches to NVA while Settings' detail view stays on VRM.
+	useEffect(() => {
+		const syncAvatarFromConfig = () => {
+			const cfg = loadConfig();
+			setAvatarProvider(effectiveAvatarProviderFromConfig(cfg, detectedVramGb));
+			setNvaModel(cfg?.nvaModel ?? "");
+		};
+		window.addEventListener("naia-config-changed", syncAvatarFromConfig);
+		return () =>
+			window.removeEventListener("naia-config-changed", syncAvatarFromConfig);
+	}, [detectedVramGb]);
+	// Detect GPU VRAM once on mount (#2 / FR-VRAM.1); null when unavailable.
+	useEffect(() => {
+		detectGpuVramGb().then(setDetectedVramGb);
+	}, []);
+	const [sttDownloadProgress, setSttDownloadProgress] = useState(0);
+
+	const [ttsEnabled, setTtsEnabledState] = useState(
+		existing?.ttsEnabled ?? false,
+	);
+	// One setter owns both surfaces. The previous pair of opposing effects could
+	// leave Settings off while the persisted profile and voice runtime were on.
+	const setTtsEnabled = useCallback(
+		(enabled: boolean) => {
+			setTtsEnabledState(enabled);
+			setStoreTtsEnabled(enabled);
+		},
+		[setStoreTtsEnabled],
+	);
+	// Quick toggle remains an input into the Settings state.
+	useEffect(() => {
+		setTtsEnabledState(storeTtsEnabled);
+	}, [storeTtsEnabled]);
+	// provider 별 저장된 apiKey 존재여부 조회 → 입력란 마스킹(루크 #3: 키가 연결돼 있으면 ***** 표기).
+	useEffect(() => {
+		let cancelled = false;
+		agentKeyExists(provider, "apiKey").then((exists) => {
+			if (!cancelled) setHasStoredApiKey(exists);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [provider]);
+	const [persona, setPersona] = useState(existing?.persona ?? DEFAULT_PERSONA);
+	const [personaDisabled, setPersonaDisabled] = useState(
+		existing?.personaDisabled ?? false,
+	);
+	const [userName, setUserName] = useState(existing?.userName ?? "");
+	const [agentName, setAgentName] = useState(existing?.agentName ?? "");
+	const [honorific, setHonorific] = useState(existing?.honorific ?? "");
+	const [speechStyle, setSpeechStyle] = useState(
+		existing?.speechStyle ?? "casual",
+	);
+	const [enableTools, setEnableTools] = useState(existing?.enableTools ?? true);
+	// #502 (FR-ENV-ATTENTION.4): 작업 표면 인지는 사용자가 직접 고른다.
+	// 설정 파일에만 있고 화면에 없으면 "사용자에게 옵셔널하게"가 아니다.
+	const [environmentAwareness, setEnvironmentAwareness] =
+		useState<EnvironmentAwareness>(existing?.environmentAwareness ?? "auto");
+	const [environmentTerminalInput, setEnvironmentTerminalInput] = useState(
+		existing?.environmentTerminalInput === true,
+	);
+	const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(() =>
+		resolveThinkingLevel(existing),
+	);
+	const workspaceRoot = existing?.workspaceRoot || getAdkPath() || "";
+	const [voice, setVoice] = useState(
+		existing?.voice ?? getDefaultVoiceForAvatar(existing?.vrmModel),
+	);
+	const [dynamicModels, setDynamicModels] = useState<
+		Record<string, LlmModelMeta[]>
+	>(getStaticModelsRecord);
+	const [naiaModelsSettled, setNaiaModelsSettled] = useState(false);
+	const [modelSortMode, setModelSortMode] = useState<ModelSortMode>(
+		existing?.modelSortMode ?? "price",
+	);
+	const [ollamaHost, setOllamaHost] = useState(
+		existing?.ollamaHost ?? DEFAULT_OLLAMA_HOST,
+	);
+	const [ollamaConnected, setOllamaConnected] = useState(false);
+	const [vllmHost, setVllmHost] = useState(
+		existing?.vllmHost ?? DEFAULT_VLLM_HOST,
+	);
+	// Naia Local: ws:// address of the user's own omni-24g container (shown when
+	// the `naia-local` model is selected). Reuses the logged-in key — no key input.
+	const [naiaLocalUrl, setNaiaLocalUrl] = useState(
+		existing?.naiaLocalUrl ?? DEFAULT_NAIA_LOCAL_URL,
+	);
+	const [vllmConnected, setVllmConnected] = useState(false);
+	const [vllmSttHost, setVllmSttHost] = useState(existing?.vllmSttHost ?? "");
+	const [vllmTtsHost, setVllmTtsHost] = useState(existing?.vllmTtsHost ?? "");
+	// R2.2b: 로컬 cascade(naia-local-voice) lifecycle 토글 상태.
+	const [cascadeRunning, setCascadeRunning] = useState(false);
+	const [cascadeBusy, setCascadeBusy] = useState(false);
+	const [cascadeMsg, setCascadeMsg] = useState("");
+	// #453 FR-VOICE.17: live download/install progress for the local voice
+	// runtime. Rust emits `voxcpm2_install_progress` during the multi-GB archive
+	// download and each install step, so the user sees the download is actually
+	// happening (select -> download -> verify -> install -> engine build -> ready)
+	// instead of a frozen "Installing..." message.
+	const [voxcpm2Progress, setVoxcpm2Progress] = useState<{
+		phase: string;
+		downloaded?: number;
+		total?: number;
+		percent?: number;
+		label?: string;
+		step?: string;
+	} | null>(null);
+	// #453: a failed local-voice install rolls the provider back to a cloud/edge
+	// default, which unmounts the naia-local-voice section — and with it any
+	// error shown inside that section. Keep the reason in a provider-independent
+	// banner so the user can actually read why it failed (e.g. disk space) and
+	// retry, instead of the dialog "just closing".
+	const [voxcpm2InstallError, setVoxcpm2InstallError] = useState<string | null>(
+		null,
+	);
+	useEffect(() => {
+		const unlisten = listen<{
+			phase: string;
+			downloaded?: number;
+			total?: number;
+			percent?: number;
+			label?: string;
+			step?: string;
+		}>("voxcpm2_install_progress", (event) => {
+			if (event.payload.phase === "failed") {
+				setVoxcpm2Progress(null);
+				if (event.payload.label)
+					setVoxcpm2InstallError(String(event.payload.label));
+				return;
+			}
+			setVoxcpm2Progress(event.payload);
+		});
+		return () => {
+			void unlisten.then((fn) => fn());
+		};
+	}, []);
+	// FR-VOICE.13 (#419): 마이그레이션이 로컬 음성을 껐다면 사유를 표기하고 복구 액션 제공.
+	const [voiceMigrationNotice, setVoiceMigrationNotice] = useState(
+		existing?.localVoiceMigrationNotice != null,
+	);
+	useEffect(() => {
+		const syncVoiceMigrationNotice = () => {
+			setVoiceMigrationNotice(loadConfig()?.localVoiceMigrationNotice != null);
+		};
+		window.addEventListener("naia-config-changed", syncVoiceMigrationNotice);
+		return () =>
+			window.removeEventListener(
+				"naia-config-changed",
+				syncVoiceMigrationNotice,
+			);
+	}, []);
+	const [voxcpm2Installation, setVoxCpm2Installation] =
+		useState<VoxCpm2InstallationStatus | null>(null);
+	const voxcpm2InstallationRequestRef = useRef(0);
+	const refreshVoxCpm2Installation = useCallback(async () => {
+		const generation = ++voxcpm2InstallationRequestRef.current;
+		try {
+			const status = await invoke<unknown>("voxcpm2_installation_status");
+			if (generation !== voxcpm2InstallationRequestRef.current) return null;
+			if (!isVoxCpm2InstallationStatus(status)) {
+				Logger.warn("Settings", "Malformed cascade installation status", {});
+				setVoxCpm2Installation(null);
+				return null;
+			}
+			setVoxCpm2Installation(status);
+			return status;
+		} catch (error) {
+			if (generation !== voxcpm2InstallationRequestRef.current) return null;
+			Logger.warn("Settings", "Cascade installation status unavailable", {
+				error: String(error),
+			});
+			return null;
+		}
+	}, []);
+	useEffect(() => {
+		invoke<boolean>("voxcpm2_status")
+			.then(setCascadeRunning)
+			.catch(() => {});
+	}, []);
+	useEffect(() => {
+		void refreshVoxCpm2Installation();
+	}, [refreshVoxCpm2Installation]);
+	// 슬롯 오버뷰 실시간 상태 — facade /health({ok,tts,avatar,tts_enabled,avatar_enabled})를
+	// 폴링해 로컬 음성/아바타 슬롯이 실제로 도는지 표시. 좀비(facade 는 떴으나 tts_enabled=false 로
+	// 붙은 상태)를 가시화한다. localFacadeUrl 없으면(로컬 cascade 미가동) 상태 = null.
+	const [cascadeHealth, setCascadeHealth] = useState<{
+		ok: boolean;
+		tts: boolean;
+		avatar: boolean;
+		tts_enabled: boolean;
+		avatar_enabled: boolean;
+	} | null>(null);
+	const localFacadeUrl = useCascadeAvatarStore((s) => s.localFacadeUrl);
+	// NVA(prebaked web player)는 백엔드/façade가 없다 — 실제 상태는 VideoAvatarCanvas가
+	// PrebakedAvatarRenderer를 등록했는지로만 판단한다(더는 cascade avatar 헬스체크 없음).
+	const nvaRendererActive = useCascadeAvatarStore((s) => !!s.renderer);
+	const nvaLoadError = useCascadeAvatarStore((s) => s.nvaLoadError);
+	const cascadeProbeUrl =
+		localFacadeUrl?.trim() ||
+		(ttsProvider === "naia-local-voice" ? vllmTtsHost?.trim() : "") ||
+		null;
+	useEffect(() => {
+		if (!cascadeProbeUrl) {
+			setCascadeHealth(null);
+			return;
+		}
+		let alive = true;
+		const poll = async () => {
+			try {
+				const ctrl = new AbortController();
+				const to = setTimeout(() => ctrl.abort(), 2500);
+				const res = await fetch(
+					`${cascadeProbeUrl.replace(/\/$/, "")}/health`,
+					{ signal: ctrl.signal },
+				);
+				clearTimeout(to);
+				const h = await res.json();
+				// The direct VoxCPM2 runtime has no tts_enabled/avatar fields — its
+				// contract is {service:"voxcpm2-tensorrt", ready, capabilities}.
+				// Without this mapping the TTS slot read "◌ 대기 중" forever while
+				// the engine was fully serving (2026-08-18 실측).
+				const normalized =
+					h?.service === "voxcpm2-tensorrt"
+						? {
+								ok: h.ready === true,
+								tts: h.ready === true,
+								avatar: false,
+								tts_enabled: h.ready === true,
+								avatar_enabled: false,
+							}
+						: h;
+				if (alive) setCascadeHealth(normalized);
+			} catch {
+				if (alive) setCascadeHealth(null);
+			}
+		};
+		void poll();
+		const iv = setInterval(poll, 4000);
+		return () => {
+			alive = false;
+			clearInterval(iv);
+		};
+	}, [cascadeProbeUrl]);
+	// naia-local-voice 선택 상태에서 Local Voice Host 가 비어있으면 기본값(:8910 로컬 façade —
+	// OpenAI 표면 /v1/audio/speech 서빙)으로 채운다. 구 :22600 은 raw /tts 라 이 표면이 없다.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: ttsProvider 전환 시에만 보정
+	useEffect(() => {
+		if (ttsProvider === "naia-local-voice" && !vllmTtsHost) {
+			setVllmTtsHost(DEFAULT_LOCAL_VOICE_HOST);
+			persistConfig({ vllmTtsHost: DEFAULT_LOCAL_VOICE_HOST });
+		}
+	}, [ttsProvider]);
+	// A loader's CASCADE_READY payload only proves its ports were bound.  Rust
+	// checks the facade too; repeat that public check here so an IPC stub or an
+	// older loader cannot make the Shell show a false ready state.
+	// #537 — 카드가 두 장 이상일 때만 고를 수 있게 한다. 한 장뿐인 기계에서
+	// 고르라고 물으면 답이 하나뿐인 질문이 된다.
+	const [voiceGpus, setVoiceGpus] = useState<VoiceHostGpu[]>([]);
+	const [voiceGpuChoiceMeaningful, setVoiceGpuChoiceMeaningful] =
+		useState(false);
+	useEffect(() => {
+		let alive = true;
+		void voiceHostProfile().then((host) => {
+			if (!alive) return;
+			setVoiceGpus(host.gpus);
+			setVoiceGpuChoiceMeaningful(host.gpuChoiceIsMeaningful);
+		});
+		return () => {
+			alive = false;
+		};
+	}, []);
+
+	const startCascadeAndConfirm = async (
+		expectedLoaderProfile?: string,
+	): Promise<{
+		ready: string | null;
+		message?: string;
+	}> => {
+		try {
+			let installation = await refreshVoxCpm2Installation();
+			if (!installation?.canStart) {
+				setCascadeMsg(t("voice.hostEngineInstalling"));
+				const installed = await invoke<unknown>(
+					"install_voxcpm2_runtime",
+					{ gpuIndex: existing?.localVoiceGpuIndex ?? null },
+				);
+				if (isVoxCpm2InstallationStatus(installed))
+					setVoxCpm2Installation(installed);
+				installation = await refreshVoxCpm2Installation();
+				if (!installation?.canStart)
+					return {
+						ready: null,
+						message: installation?.summary ?? t("settings.cascadeError"),
+					};
+			}
+			// Do not keep the last install percent (often 40% on Windows) while
+			// the runtime is starting or after it has already exited.
+			setVoxcpm2Progress(null);
+			// CASCADE_READY now exposes only the local voice facade URL.
+			// Pre-baked NVA playback remains independent from this voice runtime.
+			const ready = await invoke<string>("start_voxcpm2", {
+				expectedLoaderProfile,
+				// 사람이 고른 카드가 있으면 그것으로 (#537).
+				gpuIndex: existing?.localVoiceGpuIndex ?? null,
+			});
+			const afterStart = await refreshVoxCpm2Installation();
+			return afterStart?.ready
+				? { ready }
+				: {
+						ready: null,
+						message: afterStart?.summary,
+					};
+		} catch (error) {
+			setVoxcpm2Progress(null);
+			throw error;
+		}
+	};
+	const rollbackLocalVoiceSelection = async (
+		cfg: AppConfig,
+		restoreMigrationNotice: Partial<
+			Pick<AppConfig, "localVoiceMigrationNotice">
+		> = {},
+		normalizeBlockedLocal = false,
+	) => {
+		const shouldNormalizeBlockedLocal =
+			normalizeBlockedLocal && cfg.ttsProvider === "naia-local-voice";
+		const fallbackConfig: AppConfig = {
+			...cfg,
+			localVoiceEnabled: shouldNormalizeBlockedLocal
+				? false
+				: cfg.localVoiceEnabled,
+			ttsEnabled: shouldNormalizeBlockedLocal ? false : cfg.ttsEnabled,
+			ttsProvider: shouldNormalizeBlockedLocal ? "edge" : cfg.ttsProvider,
+			...restoreMigrationNotice,
+		};
+		saveConfig(fallbackConfig);
+		setTtsProvider(fallbackConfig.ttsProvider ?? "edge");
+		setTtsEnabled(fallbackConfig.ttsEnabled === true);
+		setVllmTtsHost(fallbackConfig.vllmTtsHost ?? DEFAULT_LOCAL_VOICE_HOST);
+		setCascadeRunning(false);
+		useCascadeAvatarStore.getState().setLocalFacadeUrl(null);
+		await writeNaiaConfig({
+			...fallbackConfig,
+			...(naiaKey ? { naiaKey } : {}),
+		} as unknown as Record<string, unknown>);
+		if (boundPath !== getAdkPath()) return;
+		await writeSlotsManifest({ ...fallbackConfig, naiaKey }, detectedVramGb ?? undefined, boundPath);
+	};
+	// #507: a local-voice revert must never be silent. Publish the reason on
+	// BOTH surfaces — voxcpm2InstallError renders in the voice tab even after
+	// the provider rolled back, and the profile voice slot group shows the same
+	// message right next to the selector that triggered the attempt.
+	const surfaceLocalVoiceRevert = (message: string) => {
+		setCascadeMsg(message);
+		setVoxcpm2InstallError(message);
+	};
+	async function recoverRejectedVoxCpm2Credential(): Promise<void> {
+		const sourceAdkPath = getAdkPath();
+		const sourceSecureStorePath = getSecureStorePath();
+		if (!sourceAdkPath || sourceAdkPath !== boundPath) return;
+		const rejectedEpoch = naiaCredentialEpochRef.current;
+		clearLocalVoiceAccessToken();
+		try {
+			await invoke("stop_voxcpm2");
+		} catch {
+			// The rejected child normally exited before readiness.
+		}
+		if (getAdkPath() !== sourceAdkPath || rejectedEpoch !== naiaCredentialEpochRef.current) return;
+		setCascadeRunning(false);
+		useCascadeAvatarStore.getState().setLocalFacadeUrl(null);
+		naiaCredentialEpochRef.current += 1;
+		setNaiaKeyState("");
+		setSecureNaiaCredentialReady(false);
+		setLabBalance(null);
+		if (sourceSecureStorePath)
+			await deleteSecretKeyAtPath("naiaKey", sourceSecureStorePath);
+		if (getAdkPath() !== sourceAdkPath) return;
+		const current = loadConfig();
+		if (current) {
+			const loginRequiredConfig: AppConfig = {
+				...current,
+				naiaKey: undefined,
+				naiaUserId: undefined,
+				localVoiceEnabled: false,
+				ttsEnabled: false,
+			};
+			saveConfig(loginRequiredConfig);
+			await writeNaiaConfigAtPath(
+				loginRequiredConfig as unknown as Record<string, unknown>,
+				sourceAdkPath,
+			);
+			if (getAdkPath() !== sourceAdkPath) return;
+			await writeSlotsManifest(loginRequiredConfig, undefined, sourceAdkPath);
+			if (getAdkPath() !== sourceAdkPath) return;
+		}
+		await sendAuthUpdateStrict("", sourceAdkPath);
+	}
+	const localVoiceTransactionRef = useRef(false);
+	useEffect(() => {
+		if (localVoiceTransactionRef.current) return;
+		if (voxcpm2Installation?.canStart !== false) return;
+		const cfg = loadConfig();
+		if (!cfg || cfg.ttsProvider !== "naia-local-voice") return;
+		const blockedSummary = voxcpm2Installation?.summary?.trim() ?? "";
+		void rollbackLocalVoiceSelection(cfg, {}, true)
+			.then(() => {
+				// #507: this normalization used to be silent — the saved host-voice
+				// selection just disappeared into browser voice. Say what happened
+				// and why, so the revert is observable instead of mysterious.
+				surfaceLocalVoiceRevert(
+					`${t("settings.localVoiceBlockedReverted")}${
+						blockedSummary ? ` (${blockedSummary})` : ""
+					}`,
+				);
+			})
+			.catch((error) => {
+				Logger.warn("Settings", "Blocked local voice normalization failed", {
+					error: String(error),
+				});
+			});
+	}, [voxcpm2Installation]);
+	const ensureLocalVoiceReady = async (
+		normalizeFailedLocal = false,
+	): Promise<boolean> => {
+		Logger.debug("Settings", "ensureLocalVoiceReady:entry", {
+			cascadeRunning,
+			hasFacade: !!useCascadeAvatarStore.getState().localFacadeUrl,
+			transaction: localVoiceTransactionRef.current,
+		});
+		if (cascadeRunning) {
+			// The engine is already running (auto-start / a prior selection), but the
+			// webview may never have captured its facade URL + per-launch token — then
+			// RefAudioSection, preview, upload and synthesis all 401 (empty palette,
+			// no sound, upload error). Re-fetch the ready payload (start_voxcpm2
+			// returns the cached ready of the app's own running engine, incl. the
+			// token) so the webview is authenticated to the loopback runtime.
+			const store = useCascadeAvatarStore.getState();
+			if (!store.localFacadeUrl) {
+				try {
+					const start = await startCascadeAndConfirm(
+						(await voiceHostProfile()).profile ?? undefined,
+					);
+					const url = start.ready
+						? localVoiceFacadeUrlFromReady(start.ready)
+						: null;
+					if (url) store.setLocalFacadeUrl(url);
+					Logger.debug("Settings", "ensureLocalVoiceReady:facade-recovered", {
+						gotReady: !!start.ready,
+						facade: url,
+					});
+				} catch (error) {
+					Logger.warn(
+						"Settings",
+						"ensureLocalVoiceReady:facade-recovery-failed",
+						{ error: String(error) },
+					);
+				}
+			}
+			return true;
+		}
+		if (localVoiceTransactionRef.current) return false;
+		const voiceEpoch = naiaCredentialEpochRef.current;
+		const stillBound = () => boundPath === getAdkPath() && voiceEpoch === naiaCredentialEpochRef.current;
+		if (!stillBound()) return false;
+		localVoiceTransactionRef.current = true;
+		setCascadeBusy(true);
+		setCascadeMsg("");
+		setVoxcpm2InstallError(null);
+		// FR-VOICE.13: enabling clears the migration notice via normalization,
+		// but only a SUCCESSFUL start is a real recovery — a failed attempt
+		// that turns voice back off must not erase the recorded reason.
+		let restoreMigrationNotice: Partial<
+			Pick<AppConfig, "localVoiceMigrationNotice">
+		> = {};
+		let originalConfig: AppConfig | null = null;
+		try {
+			const cfg = loadConfig();
+			if (!cfg || detectedVramGb == null || detectedVramGb < 6) {
+				setCascadeMsg(t("settings.localVoiceVramRequired"));
+				return false;
+			}
+			if (!naiaKey) {
+				setCascadeMsg(t("settings.ttsNaiaRequired"));
+				return false;
+			}
+			originalConfig = cfg;
+			// Missing runtime is an installable state. startCascadeAndConfirm owns
+			// install -> verify -> start -> health as one selection transaction.
+			if (cfg.localVoiceMigrationNotice) {
+				restoreMigrationNotice = {
+					localVoiceMigrationNotice: cfg.localVoiceMigrationNotice,
+				};
+			}
+			const voiceConfig = {
+				...cfg,
+				localVoiceEnabled: true,
+				ttsProvider: "naia-local-voice" as const,
+				ttsEnabled: true,
+				vllmTtsHost: DEFAULT_LOCAL_VOICE_HOST,
+			};
+			saveConfig(voiceConfig);
+			setTtsProvider("naia-local-voice");
+			setTtsEnabled(true);
+			setVllmTtsHost(DEFAULT_LOCAL_VOICE_HOST);
+			// Await the complete config -> manifest transaction before native start.
+			// A fire-and-forget persistence call can race start_voxcpm2 and leave it
+			// observing the prior dormant manifest on an upgraded profile.
+			await writeNaiaConfig({
+				...voiceConfig,
+				...(naiaKey ? { naiaKey } : {}),
+			} as unknown as Record<string, unknown>);
+			if (!stillBound()) return false;
+			await writeSlotsManifest({ ...voiceConfig, naiaKey }, detectedVramGb, boundPath);
+			const profile = (await voiceHostProfile()).profile;
+			if (!stillBound()) return false;
+			const start = await startCascadeAndConfirm(profile ?? undefined);
+			if (!stillBound()) return false;
+			if (!start.ready) {
+				await rollbackLocalVoiceSelection(
+					cfg,
+					restoreMigrationNotice,
+					normalizeFailedLocal,
+				);
+				surfaceLocalVoiceRevert(
+					`${start.message ?? t("settings.cascadeError")} — ${t(
+						"settings.localVoiceSelectionReverted",
+					)}`,
+				);
+				return false;
+			}
+			const localUrl = localVoiceFacadeUrlFromReady(start.ready);
+			useCascadeAvatarStore.getState().setLocalFacadeUrl(localUrl);
+			setCascadeRunning(true);
+			setCascadeMsg(t("settings.cascadeStarted"));
+			setVoxcpm2InstallError(null);
+			return true;
+		} catch (e) {
+			if (!stillBound()) return false;
+			setVoxcpm2Progress(null);
+			const errorCode = e instanceof Error ? e.message.trim() : String(e).trim();
+			const loginRequired =
+				errorCode === "voxcpm2_naia_member_login_required";
+			const entitlementRejected =
+				errorCode === "voxcpm2_entitlement_rejected";
+			if (originalConfig) {
+				try {
+					await rollbackLocalVoiceSelection(
+						originalConfig,
+						restoreMigrationNotice,
+						normalizeFailedLocal,
+					);
+				} catch (rollbackError) {
+					Logger.warn("Settings", "Local voice rollback persistence failed", {
+						error: String(rollbackError),
+					});
+				}
+			}
+			if (!stillBound()) return false;
+			if (loginRequired) {
+				await recoverRejectedVoxCpm2Credential();
+				setCascadeMsg(t("settings.ttsNaiaRequired"));
+				setVoxcpm2InstallError(t("settings.ttsNaiaRequired"));
+			} else {
+				surfaceLocalVoiceRevert(
+					`${t("settings.cascadeError")}${entitlementRejected ? "" : `: ${String(e)}`} — ${t(
+						"settings.localVoiceSelectionReverted",
+					)}`,
+				);
+			}
+			return false;
+		} finally {
+			localVoiceTransactionRef.current = false;
+			setCascadeBusy(false);
+			setVoxcpm2Progress(null);
+		}
+	};
+	const handleToggleCascade = async () => {
+		if (!cascadeRunning) {
+			await ensureLocalVoiceReady();
+			return;
+		}
+		setCascadeBusy(true);
+		setCascadeMsg("");
+		try {
+			clearLocalVoiceAccessToken();
+			await invoke("stop_voxcpm2");
+			setCascadeRunning(false);
+			useCascadeAvatarStore.getState().setLocalFacadeUrl(null);
+			const cfg = loadConfig();
+			if (cfg) persistConfig({ localVoiceEnabled: false, ttsEnabled: false });
+			setTtsEnabled(false);
+			setCascadeMsg(t("settings.cascadeStopped"));
+		} catch (e) {
+			setCascadeMsg(`${t("settings.cascadeError")}: ${String(e)}`);
+		} finally {
+			setCascadeBusy(false);
+		}
+	};
+
+	// R4/R5: 로컬 프로파일(GPU 티어/포커스) 선택 → 관련 슬롯을 로컬로 스테이징 + 백엔드 warm(대기).
+	// 스테이징이라 config 는 "적용"(handleSave) 전까지 안 바뀐다(앱 그대로). warm 은 스테이징
+	// config 로 slots-manifest 를 써서 백엔드를 미리 띄운다 → 적용 시 즉시 아바타 연결.
+	const localVoiceRestoreAttemptedRef = useRef(false);
+	useEffect(() => {
+		const persisted = loadConfig();
+		if (
+			localVoiceRestoreAttemptedRef.current ||
+			!secureNaiaCredentialReady || !naiaKey ||
+			localVoiceTransactionRef.current ||
+			detectedVramGb == null ||
+			detectedVramGb < 6 ||
+			cascadeRunning ||
+			ttsProvider !== "naia-local-voice" ||
+			persisted?.localVoiceEnabled !== true ||
+			persisted.ttsEnabled !== true ||
+			voxcpm2Installation?.canStart !== true
+		) {
+			return;
+		}
+		localVoiceRestoreAttemptedRef.current = true;
+		Logger.info("Settings", "Restoring enabled local voice runtime", {
+			detectedVramGb,
+			loaderProfile: "windows_trt_6g",
+		});
+		void ensureLocalVoiceReady(true);
+	}, [detectedVramGb, cascadeRunning, ttsProvider, voxcpm2Installation, secureNaiaCredentialReady, naiaKey]);
+
+	const warmedProfileRef = useRef<string>("");
+
+	// R5: 티어 capability 로 로컬 슬롯을 스테이징(setState). 반환 = warm manifest 에 쓸 값.
+	const stageLocalSlots = (
+		tier: typeof localGpuTier,
+	): {
+		avatar: "vrm" | "naia-video-avatar";
+		nva: string;
+		tts: TtsProviderId;
+		ttsHost: string;
+		mainProvider: ProviderId;
+		mainModel: string;
+	} => {
+		const resolvedTier = resolveActiveTier(tier, detectedVramGb);
+		const caps = resolveLocalCapabilities(resolvedTier, undefined);
+		const nextAvatar = avatarProvider;
+		const nextNva = nvaModel;
+		let nextTts = ttsProvider;
+		let nextTtsHost = vllmTtsHost;
+		let nextMainProvider = provider;
+		let nextMainModel = model;
+		// 프로파일 = 자동 설정(2026-07-15 루크): llm capability 티어를 고르면 두뇌도 로컬로
+		// 자동 전환. 이미 ollama 면 사용자가 고른 모델 보존, 아니면 compact 기본(DNA3.0-4B)으로.
+		if (caps.includes("llm") && provider !== "ollama") {
+			nextMainProvider = "ollama";
+			nextMainModel = DEFAULT_LOCAL_LLM_MODEL;
+			setProvider("ollama");
+			setModel(DEFAULT_LOCAL_LLM_MODEL);
+		}
+		// GPU profiles configure compute services only; avatar selection is independent.
+		if (caps.includes("tts")) {
+			nextTts = "naia-local-voice";
+			setTtsProvider("naia-local-voice");
+			setTtsEnabled(true);
+			// 프로파일 = 자동 설정하되 **원격 호스트는 보존**(2026-07-15 리뷰): 로컬 프로파일이
+			// 원격 GPU(Tailscale, 예: http://pc-*.ts.net:8910)로 음성을 쓰는 문서화된 워크플로를
+			// 프로파일 클릭이 로컬로 초기화하면 안 된다. 교체 대상 = 빈 값 + **localhost/127.0.0.1
+			// 변형만**(잘못된 :8892 잔재를 잡으면서 원격은 살림). 앞의 "무조건 덮어쓰기"는 원격
+			// 사용자의 호스트를 매 프로파일 조작마다 지웠다.
+			const isLocalHostUrl = /^(https?:\/\/)?(localhost|127\.0\.0\.1)([:/]|$)/i;
+			if (!vllmTtsHost || isLocalHostUrl.test(vllmTtsHost)) {
+				nextTtsHost = DEFAULT_LOCAL_VOICE_HOST;
+				setVllmTtsHost(DEFAULT_LOCAL_VOICE_HOST);
+			}
+		}
+		return {
+			avatar: nextAvatar,
+			nva: nextNva,
+			tts: nextTts,
+			ttsHost: nextTtsHost,
+			mainProvider: nextMainProvider,
+			mainModel: nextMainModel,
+		};
+	};
+
+	// R4: 스테이징 config 로 백엔드 warm(기동·대기). 티어/포커스 변경 시 재기동(manifest 반영).
+	const warmLocalProfile = async (
+		tier: typeof localGpuTier,
+		staged: {
+			avatar: "vrm" | "naia-video-avatar";
+			nva: string;
+			tts: TtsProviderId;
+			mainProvider: ProviderId;
+			mainModel: string;
+		},
+	) => {
+		const resolvedTier = resolveActiveTier(tier, detectedVramGb);
+		if (!naiaKey || tier === "off" || !resolvedTier) {
+			// 로컬 해제 → 백엔드 정지
+			if (cascadeRunning) {
+				try {
+					clearLocalVoiceAccessToken();
+					await invoke("stop_voxcpm2");
+				} catch {
+					/* 정지 실패 비치명 */
+				}
+				setCascadeRunning(false);
+				useCascadeAvatarStore.getState().setLocalFacadeUrl(null);
+			}
+			warmedProfileRef.current = "";
+			setCascadeMsg("");
+			return;
+		}
+		const key = tier;
+		if (warmedProfileRef.current === key && cascadeRunning) return; // 이미 이 프로파일로 warm됨
+		setCascadeBusy(true);
+		setCascadeMsg(t("settings.cascadeBusy"));
+		try {
+			if (cascadeRunning) {
+				// 프로파일 바뀜 → manifest 반영 위해 재기동
+				try {
+					clearLocalVoiceAccessToken();
+					await invoke("stop_voxcpm2");
+				} catch {
+					/* 무시 */
+				}
+			}
+			const cfg = {
+				...(loadConfig() ?? {}),
+				// The persisted config intentionally excludes secrets. Include the
+				// restored credential only in this in-memory manifest build so the
+				// member gate is regenerated correctly after an app restart.
+				naiaKey,
+				localGpuTier: tier,
+				avatarProvider: staged.avatar,
+				nvaModel: staged.nva || undefined,
+				ttsProvider: staged.tts,
+				provider: staged.mainProvider,
+				model: staged.mainModel,
+			} as AppConfig;
+			const manifest = await writeSlotsManifest(cfg);
+			if (
+				!manifest?.gate.naiaAccount ||
+				manifest.gpu.loaderProfile !== resolvedTier.loaderProfile
+			) {
+				throw new Error("cascade_profile_manifest_not_ready");
+			}
+			const start = await startCascadeAndConfirm(resolvedTier.loaderProfile);
+			if (!start.ready) {
+				setCascadeRunning(false);
+				setCascadeMsg(start.message ?? t("settings.cascadeError"));
+				return;
+			}
+			// A pre-reload WebView can finish an older manifest write while the
+			// model is loading. Re-assert the authenticated profile after readiness
+			// so subsequent cached-ready checks remain fail-closed and startable.
+			await writeSlotsManifest(cfg, detectedVramGb ?? undefined);
+			useCascadeAvatarStore
+				.getState()
+				.setLocalFacadeUrl(localVoiceFacadeUrlFromReady(start.ready));
+			setCascadeRunning(true);
+			warmedProfileRef.current = key;
+			setCascadeMsg(t("settings.cascadeStarted"));
+		} catch (e) {
+			setCascadeMsg(
+				String(e).includes("cascade_naia_member_required")
+					? t("settings.localProfileLoginRequired")
+					: `${t("settings.cascadeError")}: ${String(e)}`,
+			);
+		} finally {
+			setCascadeBusy(false);
+		}
+	};
+
+	const handleSelectLocalTier = (tier: typeof localGpuTier) => {
+		if (!naiaKey) return;
+		const staged =
+			tier === "off"
+				? {
+						avatar: avatarProvider,
+						nva: nvaModel,
+						tts: ttsProvider,
+						ttsHost: vllmTtsHost,
+						mainProvider: provider,
+						mainModel: model,
+					}
+				: stageLocalSlots(tier);
+		void warmLocalProfile(tier, staged);
+		// #auto-apply: GPU 프로파일 선택도 적용 버튼 없이 즉시 config 반영. staged 슬롯까지 영속해야
+		// 앱 재시작·cascade 재기동 시 slots-manifest 가 로컬 음성/아바타를 담는다(focus 즉시적용과 동형).
+		persistConfig({
+			localGpuTier: tier !== "off" ? tier : undefined,
+			// Legacy focus is not persisted; the profile configures voice services only.
+			avatarProvider: staged.avatar,
+			nvaModel: staged.nva || undefined,
+			ttsProvider: staged.tts,
+			// 로컬 음성 티어면 host 도 교정된 값을 영속(localhost raw /tts 잔재만 :8910 으로 보정).
+			vllmTtsHost: staged.ttsHost || undefined,
+			// 프로파일 = 자동 설정: 두뇌(main)도 스테이징 값으로 영속 (2026-07-15 루크).
+			provider: staged.mainProvider,
+			model: staged.mainModel,
+			...(staged.tts === "naia-local-voice" ? { ttsEnabled: true } : {}),
+		});
+	};
+
+	const [vllmSttModels, setVllmSttModels] = useState<
+		import("../lib/llm/types").LlmModelMeta[]
+	>([]);
+	const [audioInputDevices, setAudioInputDevices] = useState<MediaDeviceInfo[]>(
+		[],
+	);
+	const [audioOutputDevices, setAudioOutputDevices] = useState<
+		MediaDeviceInfo[]
+	>([]);
+	const [sttInputDeviceId, setSttInputDeviceId] = useState(
+		existing?.sttInputDeviceId ?? "",
+	);
+	const [ttsOutputDeviceId, setTtsOutputDeviceId] = useState(
+		existing?.ttsOutputDeviceId ?? "",
+	);
+	const [micTestActive, setMicTestActive] = useState(false);
+	const [micTestLevel, setMicTestLevel] = useState(0);
+	const micTestCleanupRef = useRef<(() => void) | null>(null);
+	const [gatewayUrl] = useState(existing?.gatewayUrl ?? "");
+	const [gatewayToken] = useState(existing?.gatewayToken ?? "");
+	const [error, setError] = useState("");
+	const [saved, setSaved] = useState(false);
+	const [isPreviewing, setIsPreviewing] = useState(false);
+	const [dynamicTtsVoices, setDynamicTtsVoices] = useState<
+		{ id: string; label: string; gender?: string }[]
+	>([]);
+	const [factList, setFactList] = useState<{ path: string | null; rows: AgentFact[] }>({ path: null, rows: [] });
+	const facts = factList.path === getAdkPath() ? factList.rows : [];
+	const [backupNote, setBackupNote] = useState("");
+
+	// Memory adapter settings
+	const [memoryAdapter, setMemoryAdapter] = useState<"local" | "qdrant">(
+		existing?.memoryAdapter ?? "local",
+	);
+	const [qdrantUrl, setQdrantUrl] = useState(existing?.qdrantUrl ?? "");
+	const [qdrantApiKey, setQdrantApiKey] = useState(
+		existing?.qdrantApiKey ?? "",
+	);
+	const [memoryEmbeddingProvider, setMemoryEmbeddingProvider] = useState<
+		"none" | "offline" | "vllm" | "ollama" | "naia"
+	>(existing?.memoryEmbeddingProvider ?? "none");
+	const [memoryOfflineModel, setMemoryOfflineModel] = useState<
+		| "all-MiniLM-L6-v2"
+		| "all-mpnet-base-v2"
+		| "multilingual-e5-large"
+		| "paraphrase-multilingual-MiniLM-L12-v2"
+		// 기본값 = 다국어(한국어) e5 — 한국어 우선 정책(2026-07-15 루크 승인 "e5 추가 + 기본값으로").
+		// 영어 전용 MiniLM/mpnet 은 한국어 회상 품질이 낮아 기본이 될 수 없다(피커에 [영어 전용] 표기).
+	>(existing?.memoryOfflineModel ?? "multilingual-e5-large");
+	const [memoryEmbeddingDevice, setMemoryEmbeddingDevice] = useState<
+		"cpu" | "gpu" | "auto"
+	>(existing?.memoryEmbeddingDevice ?? "cpu");
+	const [memoryEmbeddingBaseUrl, setMemoryEmbeddingBaseUrl] = useState(
+		existing?.memoryEmbeddingBaseUrl ?? "",
+	);
+	const [memoryEmbeddingApiKey, setMemoryEmbeddingApiKey] = useState(
+		existing?.memoryEmbeddingApiKey ?? "",
+	);
+	const [memoryEmbeddingModel, setMemoryEmbeddingModel] = useState(
+		existing?.memoryEmbeddingModel ?? "",
+	);
+	const [smallLlmRev, setSmallLlmRev] = useState(0);
+	// 보조·전문가·기억 LLM 역할 편집기 제거 (에픽 #589 할 일 2·3, #598): 나이아 로그인은
+	// 모델 하나만 알고, 두뇌 화면에는 역할 편집기를 그리지 않는다. main 역할만 정본으로 남는다.
+	// 옛 config 의 sub/expert/memory 역할 필드는 roles.ts 가 무손실로 읽어 두므로(에이전트
+	// 호환) 여기서 다시 쓰지 않는다 — 저장 시 main 만 갱신한다.
+	const [backupPassword, setBackupPassword] = useState("");
+	const [backupStatus, setBackupStatus] = useState<
+		"idle" | "exporting" | "importing" | "done" | "error"
+	>("idle");
+	const [backupError, setBackupError] = useState("");
+
+	const [allowedTools, setAllowedTools] = useState<string[]>(
+		existing?.allowedTools ?? [],
+	);
+	const [adkRestartRequired, setAdkRestartRequired] = useState(false);
+	const [naiaUserId, setNaiaUserIdState] = useState(existing?.naiaUserId ?? "");
+	const [sttModelModalOpen, setSttModelModalOpen] = useState(false);
+	const [syncDialogOpen, setSyncDialogOpen] = useState(false);
+	const [syncDialogOnlineConfig, setSyncDialogOnlineConfig] = useState<Record<
+		string,
+		unknown
+	> | null>(null);
+	const labSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const labBrowserVisibleRef = useRef(false);
+
+	// A profile can have been saved before its automatic slot wiring was
+	// available (or while the app was being restarted). Reconcile it once after
+	// login so an already-selected local profile does not silently keep an old
+	// cloud main model and leave the cascade stopped until the user changes the
+	// selector a second time.
+	const restoredLocalProfileRef = useRef<string>("");
+	useEffect(() => {
+		// `auto` only describes detected hardware. It is not an explicit request
+		// to replace the user's configured remote model on startup.
+		if (
+			!naiaKey ||
+			!secureNaiaCredentialReady ||
+			localGpuTier === "off" ||
+			localGpuTier === "auto"
+		)
+			return;
+		const key = localGpuTier;
+		if (restoredLocalProfileRef.current === key) return;
+		restoredLocalProfileRef.current = key;
+
+		const staged = stageLocalSlots(localGpuTier);
+		void warmLocalProfile(localGpuTier, staged);
+		persistConfig({
+			localGpuTier,
+			avatarProvider: staged.avatar,
+			nvaModel: staged.nva || undefined,
+			ttsProvider: staged.tts,
+			vllmTtsHost: staged.ttsHost || undefined,
+			provider: staged.mainProvider,
+			model: staged.mainModel,
+			...(staged.tts === "naia-local-voice" ? { ttsEnabled: true } : {}),
+		});
+	}, [naiaKey, secureNaiaCredentialReady, localGpuTier]);
+
+	// Hide Chrome X11 embed while STT model modal is open
+	useEffect(() => {
+		if (sttModelModalOpen) {
+			pushModal();
+			return () => popModal();
+		}
+	}, [sttModelModalOpen, pushModal, popModal]);
+
+	// Hide Chrome X11 embed while sync dialog is open
+	useEffect(() => {
+		if (syncDialogOpen) {
+			pushModal();
+			return () => popModal();
+		}
+	}, [syncDialogOpen, pushModal, popModal]);
+
+	// Load STT model catalog on mount
+	useEffect(() => {
+		invoke<SttModelInfo[]>("list_stt_models")
+			.then(setSttModels)
+			.catch((e) =>
+				Logger.warn("Settings", "Failed to load STT models", {
+					error: String(e),
+				}),
+			);
+	}, []);
+
+	// Listen for download progress events
+	useEffect(() => {
+		let unlisten: (() => void) | null = null;
+		listen<{ status: string; model: string; progress: number }>(
+			"stt://download-progress",
+			(event) => {
+				const { status, progress } = event.payload;
+				setSttDownloadProgress(Math.min(progress, 100));
+				if (status === "complete") {
+					setSttDownloading(null);
+					setSttDownloadProgress(0);
+					// Refresh catalog
+					invoke<SttModelInfo[]>("list_stt_models")
+						.then(setSttModels)
+						.catch(() => {});
+				}
+			},
+		).then((fn) => {
+			unlisten = fn;
+		});
+		return () => {
+			unlisten?.();
+		};
+	}, []);
+
+	useEffect(() => {
+		// #602: 타사 직결 클라우드 LLM 공급자(gemini/openai/anthropic/xai/zai)는 제거했다.
+		// 게이트웨이는 자기 경로를 azure/vertexai/upstage/clova prefix 로 내주며 이는 아래
+		// NAIA_ROUTE_PREFIXES 에서 nextain 으로 묶인다. 남는 alias 는 나이아 계정·CLI·로컬뿐.
+		const modelPrefixPattern =
+			/^(nextain|claude-code-cli|claude-code|ollama)[:/](.+)$/i;
+		const providerAlias: Record<string, ProviderId> = {
+			nextain: "nextain",
+			"claude-code-cli": "claude-code-cli",
+			"claude-code": "claude-code-cli",
+			ollama: "ollama",
+		};
+
+		const normalizeModelId = (raw: string): string => {
+			const matched = modelPrefixPattern.exec(raw);
+			if (matched?.[2]) return matched[2];
+			return raw;
+		};
+
+		const resolveProvider = (raw: unknown): ProviderId | null => {
+			if (typeof raw !== "string") return null;
+			return providerAlias[raw.toLowerCase()] ?? null;
+		};
+
+		const resolveProviderFromId = (id: string): ProviderId | null => {
+			const matched = modelPrefixPattern.exec(id);
+			if (!matched?.[1]) return null;
+			return resolveProvider(matched[1]);
+		};
+
+		async function fetchModels() {
+			try {
+				// E1 셸-직결: 게이트웨이 `/v1/pricing` 전체 카탈로그(구 skill_config directToolCall 대체 — 신코어
+				// tool_request 미지원. nextain(vertexai) 가격은 별도 fetchNaiaPricing 가 다룸 → 아래 dedup 로 중복 회피).
+				const models = await fetchGatewayModelCatalog(LAB_GATEWAY_URL);
+				if (models && models.length > 0) {
+					const grouped = Object.fromEntries(
+						Object.entries(getStaticModelsRecord()).map(([k, v]) => [
+							k,
+							[...v],
+						]),
+					) as Record<string, LlmModelMeta[]>;
+
+					for (const m of models) {
+						if (!m || typeof m.id !== "string") continue;
+						const modelId = normalizeModelId(m.id);
+						const priceStr = m.price
+							? ` ($${m.price.input ?? "?"} / $${m.price.output ?? "?"})`
+							: "";
+						const label = `${m.name || modelId}${priceStr}`;
+
+						const pushModel = (key: string) => {
+							// #602: 제거된 공급자로 매핑되면 grouped[key] 가 없으므로 건너뛴다.
+							if (!grouped[key]) return;
+							if (!grouped[key].some((x) => x.id === modelId)) {
+								grouped[key].push({
+									id: modelId,
+									label,
+									capabilities: ["llm"] as const,
+								});
+							}
+						};
+
+						// Models the Naia gateway serves under its own route (Azure:
+						// grok/deepseek/gpt/claude, Vertex: gemini, and the Korean
+						// domestic direct providers Upstage: solar, CLOVA: HCX) all
+						// group under the single "nextain" provider — mirrors the
+						// Naia-route set in fetchNaiaPricing.
+						const NAIA_ROUTE_PREFIXES = [
+							"azure",
+							"vertexai",
+							"upstage",
+							"clova",
+						];
+						const mappedProvider = NAIA_ROUTE_PREFIXES.includes(
+							m.provider.toLowerCase(),
+						)
+							? "nextain"
+							: resolveProvider(m.provider) || resolveProviderFromId(m.id);
+						if (mappedProvider) pushModel(mappedProvider);
+					}
+
+					setDynamicModels(grouped);
+				}
+			} catch {
+				// Fallback to static registry models
+			}
+		}
+		fetchModels();
+	}, []);
+
+	useEffect(() => {
+		if (provider !== "ollama") return;
+		fetchOllamaModels(ollamaHost).then(({ models, connected }) => {
+			setOllamaConnected(connected);
+			if (models.length > 0) {
+				setDynamicModels((prev) => ({ ...prev, ollama: models }));
+				if (!model) {
+					setModel(models[0].id);
+				}
+			}
+		});
+	}, [provider, ollamaHost]);
+
+	useEffect(() => {
+		if (provider !== "vllm") return;
+		fetchVllmModels(vllmHost).then(({ models, connected }) => {
+			setVllmConnected(connected);
+			if (models.length > 0) {
+				setDynamicModels((prev) => ({ ...prev, vllm: models }));
+				// Auto-select: skip ASR-only models (they belong in STT, not LLM)
+				const nonAsrModels = models.filter(
+					(m) => !m.capabilities.includes("asr"),
+				);
+				const currentValid = nonAsrModels.some((m) => m.id === model);
+				if (!currentValid) {
+					setModel(nonAsrModels[0]?.id ?? "");
+				}
+			}
+		});
+	}, [provider, vllmHost]);
+
+	// Fetch live Naia pricing from gateway (DB = SoT).
+	// Runs when provider switches to "nextain" so the displayed price always
+	// matches what the gateway actually charges.
+	useEffect(() => {
+		if (provider !== "nextain") {
+			setNaiaModelsSettled(false);
+			return;
+		}
+		let active = true;
+		setNaiaModelsSettled(false);
+		// Pricing (DB SoT) + capability catalog (#365: gateway SoT for caps).
+		// If the catalog fetch fails, models keep their static capabilities.
+		Promise.all([
+			fetchNaiaPricing(LAB_GATEWAY_URL),
+			fetchNaiaModelMetadata(LAB_GATEWAY_URL),
+		])
+			.then(([liveModels, metadata]) => {
+				if (!active) return;
+				// Apply gateway capabilities even if pricing failed (the two are
+				// independent): override the priced live models, or fall back to the
+				// existing static nextain models when pricing is unavailable.
+				if (!liveModels && !metadata) return;
+				setDynamicModels((prev) => ({
+					...prev,
+					nextain: applyNaiaModelMetadata(
+						liveModels ?? prev.nextain ?? [],
+						metadata,
+					),
+				}));
+			})
+			.finally(() => {
+				if (active) setNaiaModelsSettled(true);
+			});
+		return () => {
+			active = false;
+		};
+	}, [provider]);
+
+	// Fetch ASR models from vLLM STT host (separate from LLM vllmHost)
+	useEffect(() => {
+		if (sttProvider !== "vllm") return;
+		const host = vllmSttHost || DEFAULT_VLLM_HOST;
+		fetchVllmModels(host).then(({ models }) => {
+			const asrModels = models.filter((m) => m.capabilities.includes("asr"));
+			setVllmSttModels(asrModels);
+		});
+	}, [sttProvider, vllmSttHost]);
+
+	// Enumerate audio input/output devices — ⚠️ 설정 화면이 열렸을 때만(기동 90초 stall 회피, 위 isSettingsActive 주석).
+	useEffect(() => {
+		if (!isSettingsActive) return;
+		if (!navigator.mediaDevices?.enumerateDevices) return;
+
+		// Output devices: WebKitGTK does not expose audiooutput via enumerateDevices().
+		// Use pw-dump (Tauri) to list PipeWire sinks directly.
+		const refreshOutputDevices = () => {
+			invoke<{ id: string; label: string }[]>("list_audio_output_devices")
+				.then((sinks) => {
+					Logger.debug("SettingsTab", "pw-dump sinks", { count: sinks.length });
+					setAudioOutputDevices(
+						sinks.map(
+							(s) =>
+								({
+									deviceId: s.id,
+									label: s.label,
+									kind: "audiooutput",
+									groupId: "",
+								}) as MediaDeviceInfo,
+						),
+					);
+				})
+				.catch((e) =>
+					Logger.warn("SettingsTab", "list_audio_output_devices failed", { e }),
+				);
+		};
+		refreshOutputDevices();
+
+		const enumerate = () => {
+			refreshOutputDevices();
+			navigator.mediaDevices
+				.enumerateDevices()
+				.then((devices) => {
+					const inputs = devices.filter((d) => d.kind === "audioinput");
+					// Debug: check raw label encoding — if Korean appears garbled, chars will show wrong codepoints
+					Logger.debug("SettingsTab", "Audio input devices enumerated", {
+						inputs: inputs.map((d) => ({
+							label: d.label,
+							codes: [...d.label].map((c) => c.codePointAt(0)),
+						})),
+					});
+					setAudioInputDevices(inputs);
+				})
+				.catch(() => {});
+		};
+		// Request mic permission briefly — WebKitGTK requires this before enumerating input labels.
+		navigator.mediaDevices
+			.getUserMedia({ audio: true })
+			.then((stream) => {
+				stream.getTracks().forEach((t) => t.stop());
+				enumerate();
+			})
+			.catch(() => enumerate());
+
+		navigator.mediaDevices.addEventListener("devicechange", enumerate);
+		return () =>
+			navigator.mediaDevices.removeEventListener("devicechange", enumerate);
+	}, [isSettingsActive]);
+
+	async function startMicTest() {
+		if (micTestActive) return;
+		setMicTestActive(true);
+		setMicTestLevel(0);
+		try {
+			const stream = await navigator.mediaDevices.getUserMedia({
+				audio: {
+					echoCancellation: false,
+					noiseSuppression: false,
+					autoGainControl: false,
+					...(sttInputDeviceId
+						? { deviceId: { exact: sttInputDeviceId } }
+						: {}),
+				},
+			});
+			const ctx = new AudioContext();
+			const source = ctx.createMediaStreamSource(stream);
+			const processor = ctx.createScriptProcessor(4096, 1, 1);
+			processor.onaudioprocess = (e) => {
+				const raw = e.inputBuffer.getChannelData(0);
+				let sumSq = 0;
+				for (let i = 0; i < raw.length; i++) sumSq += raw[i] * raw[i];
+				const rms = Math.sqrt(sumSq / raw.length);
+				setMicTestLevel(Math.min(100, rms * 1000));
+			};
+			source.connect(processor);
+			processor.connect(ctx.destination);
+			const stopTimeout = setTimeout(() => stopMicTest(), 8000);
+			micTestCleanupRef.current = () => {
+				clearTimeout(stopTimeout);
+				processor.disconnect();
+				source.disconnect();
+				ctx.close().catch(() => {});
+				for (const track of stream.getTracks()) track.stop();
+				setMicTestActive(false);
+				setMicTestLevel(0);
+			};
+		} catch {
+			setMicTestActive(false);
+		}
+	}
+
+	function stopMicTest() {
+		micTestCleanupRef.current?.();
+		micTestCleanupRef.current = null;
+	}
+
+	function playTestBeep() {
+		const sampleRate = 44100;
+		// C major arpeggio: C4 → E4 → G4 → C5
+		const notes = [
+			{ freq: 261.63, dur: 0.15 },
+			{ freq: 329.63, dur: 0.15 },
+			{ freq: 392.0, dur: 0.15 },
+			{ freq: 523.25, dur: 0.3 },
+		];
+		const allSamples: number[] = [];
+		for (const { freq, dur } of notes) {
+			const n = Math.floor(sampleRate * dur);
+			for (let i = 0; i < n; i++) {
+				const t = i / sampleRate;
+				const attack = Math.min(1, t / 0.01);
+				const release = Math.min(1, (dur - t) / 0.04);
+				allSamples.push(
+					Math.round(
+						0.35 * 32767 * attack * release * Math.sin(2 * Math.PI * freq * t),
+					),
+				);
+			}
+		}
+		const pcm = new Int16Array(allSamples);
+		const wavBuffer = new ArrayBuffer(44 + pcm.byteLength);
+		const view = new DataView(wavBuffer);
+		const ws = (o: number, s: string) => {
+			for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i));
+		};
+		ws(0, "RIFF");
+		view.setUint32(4, 36 + pcm.byteLength, true);
+		ws(8, "WAVE");
+		ws(12, "fmt ");
+		view.setUint32(16, 16, true);
+		view.setUint16(20, 1, true);
+		view.setUint16(22, 1, true);
+		view.setUint32(24, sampleRate, true);
+		view.setUint32(28, sampleRate * 2, true);
+		view.setUint16(32, 2, true);
+		view.setUint16(34, 16, true);
+		ws(36, "data");
+		view.setUint32(40, pcm.byteLength, true);
+		new Uint8Array(wavBuffer, 44).set(new Uint8Array(pcm.buffer));
+		const url = URL.createObjectURL(
+			new Blob([wavBuffer], { type: "audio/wav" }),
+		);
+		const audio = new Audio(url);
+		const setSinkId = (
+			audio as unknown as { setSinkId?: (id: string) => Promise<void> }
+		).setSinkId;
+		if (ttsOutputDeviceId && setSinkId) {
+			setSinkId.call(audio, ttsOutputDeviceId).catch(() => {});
+		}
+		audio.play().catch(() => {});
+		audio.onended = () => URL.revokeObjectURL(url);
+	}
+
+	useEffect(() => {
+		let cancelled = false;
+		const credentialEpoch = naiaCredentialEpochRef.current;
+		loadConfigWithSecrets()
+			.then((cfg) => {
+				if (
+					cancelled ||
+					credentialEpoch !== naiaCredentialEpochRef.current ||
+					!cfg
+				)
+					return;
+				setApiKey(cfg.apiKey ?? "");
+						setMemoryEmbeddingApiKey(cfg.memoryEmbeddingApiKey ?? "");
+				setQdrantApiKey(cfg.qdrantApiKey ?? "");
+				setGatewayTtsApiKey("");
+				if (!cfg.naiaKey) return;
+				setNaiaKeyState(cfg.naiaKey);
+				setSecureNaiaCredentialReady(true);
+				setNaiaUserIdState(cfg.naiaUserId ?? "");
+				if (cfg.provider === "nextain") {
+					setProvider("nextain");
+					setModel(cfg.model || getDefaultLlmModel("nextain"));
+				}
+			})
+			.catch(() => {})
+			.finally(() => {
+				if (!cancelled) setConfigSecretsSettled(true);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+	const [, setLabWaiting] = useState(false);
+	const [labBalance, setLabBalance] = useState<number | null>(null);
+	const [labBalanceLoading, setLabBalanceLoading] = useState(false);
+	const [labBalanceError, setLabBalanceError] = useState(false);
+	// #402: a 401 means the stored key itself is invalid, not a transient
+	// fetch failure — the account must flip to a re-login state instead of
+	// staying "connected" with a retryable balance error.
+	const [naiaKeyUnauthorized, setNaiaKeyUnauthorized] = useState(false);
+	// #402: a chat completion 401 (surfaced via ChatArea's error handling)
+	// must flip this same account state, not just a balance-fetch 401.
+	useEffect(() => onNaiaKeyUnauthorized(() => setNaiaKeyUnauthorized(true)), []);
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		// React StrictMode runs effect setup → cleanup → setup in development.
+		// Re-arm the ref on every setup or the first synthetic cleanup leaves
+		// balance loading permanently disabled for the lifetime of this mount.
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+
+	const startLabLogin = async () => {
+		loginAdkPathRef.current = getAdkPath();
+		setLabWaiting(true);
+		const timeout = window.setTimeout(() => setLabWaiting(false), 180_000);
+		try {
+			const state = await invoke<string>("generate_oauth_state").catch(
+				() => "",
+			);
+			const params = new URLSearchParams({
+				redirect: "desktop",
+				// www.naia.land buildLoginRedirect requires BOTH redirect=desktop
+				// AND app=naia-os (2026-05-28 security gate) — without `app` it
+				// redirects to /dashboard and the desktop callback never fires.
+				app: "naia-os",
+				source: "desktop",
+				// #341 옵션 B — Linux dev:tauri 의 naia:// 미등록 우회.
+				// 운영 웹 측이 redirect_uri 받으면 그 URL 로 redirect;
+				// 받지 못해도 기존 deep-link path 가 fallback.
+				redirect_uri: OAUTH_CALLBACK_URL,
+			});
+			if (state) params.set("state", state);
+			Logger.info("SettingsTab", "[lab-login] opening system browser");
+			await openUrl(
+				`${getNaiaWebBaseUrl()}/${locale}/login?${params.toString()}`,
+			).catch((e: unknown) => {
+				Logger.error("SettingsTab", "[lab-login] openUrl failed", {
+					error: String(e),
+				});
+				window.clearTimeout(timeout);
+				setLabWaiting(false);
+			});
+		} catch (e: unknown) {
+			Logger.error("SettingsTab", "[lab-login] unexpected error", {
+				error: String(e),
+			});
+			window.clearTimeout(timeout);
+			setLabWaiting(false);
+		}
+	};
+
+	const [, setGatewayTtsApiKey] = useState("");
+
+	// Voice wake state removed (UI + handlers deleted)
+
+	// In-app confirmation state (replaces window.confirm to avoid WebKitGTK double-dialog)
+	const [showResetConfirm, setShowResetConfirm] = useState(false);
+	const [resetClearHistory, setResetClearHistory] = useState(false);
+	const [showLabDisconnect, setShowLabDisconnect] = useState(false);
+	const [_showReOnboarding, _setShowReOnboarding] = useState(false);
+
+
+	useEffect(() => {
+		void invoke<{state:string;full:string|null;check:number;sensitive:boolean}|null>("personal_backup_health")
+			.then((status) => {
+				if (!status) return;
+				const last = status.full ? Date.parse(status.full) : NaN;
+				const note = status.state === "Verified" ? "전체 백업 확인" :
+					status.state === "ReviewRequired" ? "기억 형식 확인 필요 · 복원 전 점검하세요" :
+					status.state === "Partial" ? "기억만 백업됨 · 대화 백업 확인 필요" : "백업 실패";
+				setBackupNote([
+					"NAS · " + note,
+					Number.isFinite(last) ? "마지막 전체 백업 " + new Date(last).toLocaleString("ko-KR") : "최근 전체 백업 일시 미확인",
+					status.sensitive ? "민감한 정보로 보이는 내용이 있어 백업을 제한했습니다." : "",
+					status.check ? "모바일에서 열기 전 확인이 필요한 대화 " + status.check + "개" : "",
+				].filter(Boolean).join(" · "));
+			}).catch(() => {});
+	}, []);
+	useEffect(() => {
+		if (!isSettingsActive || activeSettingsTab !== "memory") return;
+		return watchAgentFacts(
+			getAdkPath,
+			(path, rows) => setFactList({ path, rows }),
+			() => Logger.warn("SettingsTab", "Failed to load agent memory facts"),
+		);
+	}, [isSettingsActive, activeSettingsTab]);
+
+	// Fetch Lab balance for a given key
+	const LAB_BALANCE_FETCH_TIMEOUT_MS = 8_000;
+
+	async function fetchLabBalance(
+		key: string,
+		requireValid = false,
+	): Promise<number | null> {
+		if (!mountedRef.current) return null;
+		Logger.debug("SettingsTab", "fetchLabBalance called", {
+		});
+		setLabBalanceLoading(true);
+		setLabBalanceError(false);
+		setNaiaKeyUnauthorized(false);
+		const controller = new AbortController();
+		const timeout = window.setTimeout(
+			() => controller.abort(),
+			LAB_BALANCE_FETCH_TIMEOUT_MS,
+		);
+		try {
+			const data = await fetchLabBalancePayload(
+				LAB_GATEWAY_URL,
+				key,
+				controller.signal,
+			);
+			const credits = parseLabCredits(data);
+			if (credits == null)
+				throw new Error("Authenticated balance response is invalid");
+			if (!mountedRef.current) return null;
+			setLabBalance(credits);
+			setLabBalanceError(false);
+			setNaiaKeyUnauthorized(false);
+			return credits;
+		} catch (err) {
+			if (mountedRef.current) {
+				Logger.warn("SettingsTab", "Lab balance fetch failed", {
+					error: String(err),
+				});
+				if (isLabBalanceUnauthorized(err)) {
+					setNaiaKeyUnauthorized(true);
+					setLabBalanceError(false);
+					markNaiaKeyUnauthorized();
+				} else {
+					setLabBalanceError(true);
+				}
+			}
+			if (requireValid) throw err;
+			return null;
+		} finally {
+			window.clearTimeout(timeout);
+			// 마운트 여부를 묻지 않는다. 물으면 StrictMode 의 setup→cleanup→setup 이나
+			// 언마운트와 겹친 실패에서 "잔액 조회 중…" 이 영원히 남는다 — 실패해도
+			// 문구가 바뀌지 않는다는 관측이 그 자리였다(#575). 언마운트 뒤의 상태
+			// 갱신은 React 18 에서 조용한 no-op 이다.
+			setLabBalanceLoading(false);
+		}
+	}
+
+	// Fetch Lab balance when naiaKey is available
+	useEffect(() => {
+		if (!naiaKey) return;
+		fetchLabBalance(naiaKey);
+	}, [naiaKey]);
+
+	// Listen for Lab auth deep-link callback
+	useEffect(() => {
+		const unlisten = listen<{ naiaKey: string; naiaUserId?: string }>(
+			"naia_auth_complete",
+			async (event) => {
+				naiaCredentialEpochRef.current += 1;
+				const nextNaiaKey = event.payload.naiaKey;
+				const nextNaiaUserId = event.payload.naiaUserId ?? "";
+				const currentAdkPath = getAdkPath();
+				const sourceAdkPath = loginAdkPathRef.current ?? currentAdkPath;
+				const capturedSecureStorePath = getSecureStorePath();
+				if (
+					sourceAdkPath !== currentAdkPath ||
+					!sourceAdkPath ||
+					!capturedSecureStorePath
+				) {
+					setLabWaiting(false);
+					setError("The login callback belongs to a different ADK.");
+					return;
+				}
+				const assertCurrentAdk = () => {
+					if (getAdkPath() !== sourceAdkPath)
+						throw new Error("The login callback belongs to a different ADK.");
+				};
+				setLabWaiting(true);
+				setError("");
+				try {
+					const nextConfig = buildNaiaLoginConfig(
+						loadConfig(),
+						nextNaiaKey,
+						nextNaiaUserId,
+					);
+					await saveSecretKeyAtPath(
+						"naiaKey",
+						nextNaiaKey,
+						capturedSecureStorePath,
+					);
+					assertCurrentAdk();
+					await writeAgentKeyStrictAtPath(
+						"nextain",
+						"naiaKey",
+						nextNaiaKey,
+						sourceAdkPath,
+					);
+					assertCurrentAdk();
+					saveConfig(nextConfig);
+					assertCurrentAdk();
+					await writeNaiaConfigAtPath({
+						...(nextConfig as unknown as Record<string, unknown>),
+						...buildNaiaConfigEnv(nextConfig),
+					}, sourceAdkPath);
+					assertCurrentAdk();
+					await sendAuthUpdateStrict(nextNaiaKey, sourceAdkPath);
+					assertCurrentAdk();
+					loginAdkPathRef.current = null;
+					await activateNaiaLlm(
+						nextNaiaKey,
+						String(nextConfig.provider || "nextain"),
+						String(nextConfig.model || getDefaultLlmModel("nextain")),
+					);
+					assertCurrentAdk();
+					await fetchLabBalance(nextNaiaKey, true);
+					assertCurrentAdk();
+
+					setNaiaKeyState(nextNaiaKey);
+					setNaiaUserIdState(nextNaiaUserId);
+					setProvider("nextain");
+					setModel(nextConfig.model);
+					setApiKey("");
+					setSecureNaiaCredentialReady(true);
+					window.dispatchEvent(
+						new CustomEvent("naia_auth_ready", {
+							detail: { source: "auth-complete" },
+						}),
+					);
+
+					if (labBrowserVisibleRef.current) {
+						labBrowserVisibleRef.current = false;
+						useAppStore.getState().setActiveApp(null);
+					}
+
+					// (gateway sync 제거됨 2026-06-12 — gateway.json 은 아무도 안 읽는 죽은 경로. config 영속=naia-settings, naiaKey=키체인.)
+
+					if (nextNaiaUserId) {
+						const onlineConfig = await fetchLabConfig(
+							nextNaiaKey,
+							nextNaiaUserId,
+						);
+						assertCurrentAdk();
+						if (onlineConfig) {
+							const diffs = diffConfigs(nextConfig, onlineConfig);
+							if (diffs.length > 0) {
+								setSyncDialogOnlineConfig(
+									onlineConfig as Record<string, unknown>,
+								);
+								setSyncDialogOpen(true);
+							}
+						}
+					}
+				} catch (activationError) {
+					Logger.error("SettingsTab", "Naia login activation failed", {
+						error: String(activationError),
+					});
+					setSecureNaiaCredentialReady(false);
+					setLabBalanceError(true);
+					setError(t("cost.labError"));
+				} finally {
+					setLabWaiting(false);
+				}
+			},
+		);
+		return () => {
+			unlisten.then((fn) => fn());
+		};
+	}, []);
+
+	// Live-preview: apply VRM instantly on selection
+	function handleVrmSelect(path: string) {
+		const normalized = normalizeLocalPath(path);
+		setVrmModel(normalized);
+		setAvatarModelPath(normalized);
+		setSavedVrmModel(normalized);
+		const cfg = loadConfig();
+		if (cfg) saveConfig({ ...cfg, vrmModel: normalized || undefined });
+	}
+
+	function handleNaiaBgSelect(path: string) {
+		const filename = path.split(/[/\\]/).pop() ?? "";
+		setActiveBgPath(path);
+		setBackgroundVideoFilename(filename || undefined);
+		setBackgroundMediaType(getBackgroundMediaType(path));
+		void toLocalBlobUrl(path).then(setBackgroundVideoUrl);
+		const cfg = loadConfig();
+		if (cfg) saveConfig({ ...cfg, backgroundVideo: filename || undefined });
+	}
+
+	function handleClearNaiaBg() {
+		setActiveBgPath("");
+		setBackgroundVideoFilename(undefined);
+		setBackgroundMediaType("");
+		setBackgroundVideoUrl("");
+		const cfg = loadConfig();
+		if (cfg) saveConfig({ ...cfg, backgroundVideo: undefined });
+	}
+
+	// #12: Import file (Downloads → naia-settings/{subdir}/)
+	async function handleImportAsset(
+		subdir: "vrm-files" | "background" | "nva-files",
+	) {
+		const adkPath = getAdkPath();
+		if (!adkPath) return;
+		const selected = await open({
+			multiple: false,
+			filters:
+				subdir === "vrm-files"
+					? [{ name: "VRM", extensions: ["vrm"] }]
+					: subdir === "nva-files"
+						? [{ name: "NVA", extensions: ["nva"] }]
+						: [
+								{
+									name: "Image",
+									extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"],
+								},
+							],
+		});
+		if (!selected || typeof selected !== "string") return;
+		try {
+			await invoke("import_naia_asset", {
+				adkPath,
+				subdir,
+				sourcePath: selected,
+			});
+			const paths = await listNaiaAssets(subdir);
+			if (subdir === "vrm-files") {
+				setNaiaVrms(paths.filter((p) => p.toLowerCase().endsWith(".vrm")));
+			} else if (subdir === "nva-files") {
+				setNaiaNvas(paths);
+			} else {
+				setNaiaBgs(paths);
+			}
+		} catch (e) {
+			Logger.warn("SettingsTab", "[import-asset] failed", {
+				error: String(e),
+			});
+		}
+	}
+
+	// #13: Delete file from naia-settings/{subdir}/
+	async function handleDeleteAsset(
+		subdir: "vrm-files" | "background" | "nva-files",
+		filename: string,
+	) {
+		const adkPath = getAdkPath();
+		if (!adkPath) return;
+		// 레거시로 nvaModel 등이 절대경로면 delete_naia_asset 이 경로(\\,/) 를 거부해 삭제 실패 →
+		// basename 만 취해 견고화. 신규 선택은 bare 이름이라 무영향.
+		const bare = filename.split(/[/\\]/).filter(Boolean).pop() ?? filename;
+		if (!globalThis.confirm(t("settings.deleteAssetConfirm"))) return;
+		try {
+			await invoke("delete_naia_asset", { adkPath, subdir, filename: bare });
+			const paths = await listNaiaAssets(subdir);
+			if (subdir === "vrm-files") {
+				setNaiaVrms(paths.filter((p) => p.toLowerCase().endsWith(".vrm")));
+				if (vrmModel && vrmModel.endsWith(filename)) handleVrmSelect("");
+			} else if (subdir === "nva-files") {
+				setNaiaNvas(paths);
+				if (nvaModel && nvaModel.endsWith(filename)) {
+					setNvaModel("");
+					persistConfig({ nvaModel: "" });
+				}
+			} else {
+				setNaiaBgs(paths);
+				if (activeBgPath && activeBgPath.endsWith(filename))
+					handleClearNaiaBg();
+			}
+		} catch (e) {
+			Logger.warn("SettingsTab", "[delete-asset] failed", {
+				error: String(e),
+			});
+		}
+	}
+
+	// Revert-on-unmount 제거 (2026-06-29): handleVrmSelect / handleNaiaBgSelect 가
+	// saveConfig 로 즉시 영속하므로 "미리보기 되돌림" 계약이 폐기됨. stale closure 로 인해
+	// 아바타 전환 시 두 번 클릭해야 하는 버그의 원인이었음.
+
+	/** #auto-apply: 즉시 config 영속 (localStorage + naia-settings/config.json).
+	 *  Save 버튼 없이 onChange/onBlur 로 바로 적용 — 비밀키 필드는 제외. */
+	function persistConfig(updates: Record<string, unknown>) {
+		const cfg = loadConfig();
+		if (!cfg) return;
+		const next = { ...cfg, ...updates };
+		saveConfig(next);
+		// Public config deliberately omits secrets, but manifest generation needs
+		// the restored credential to keep an active member profile startable.
+		void writeNaiaConfig({
+			...next,
+			...(naiaKey ? { naiaKey } : {}),
+		} as unknown as Record<string, unknown>);
+	}
+
+	const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "low", "high"];
+
+	function handleThinkingChange(level: ThinkingLevel) {
+		setThinkingLevel(level);
+		persistConfig({
+			thinkingLevel: level,
+			enableThinking: level !== "off",
+		});
+	}
+
+	function handleThinkingKeyDown(
+		e: React.KeyboardEvent<HTMLButtonElement>,
+		currentLevel: ThinkingLevel,
+	) {
+		let targetLevel: ThinkingLevel | null = null;
+		if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+			e.preventDefault();
+			const idx = THINKING_LEVELS.indexOf(currentLevel);
+			targetLevel = THINKING_LEVELS[(idx + 1) % THINKING_LEVELS.length];
+		} else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+			e.preventDefault();
+			const idx = THINKING_LEVELS.indexOf(currentLevel);
+			targetLevel =
+				THINKING_LEVELS[(idx - 1 + THINKING_LEVELS.length) % THINKING_LEVELS.length];
+		}
+		if (targetLevel) {
+			handleThinkingChange(targetLevel);
+			const parent = e.currentTarget.parentElement;
+			const nextButton = parent?.querySelector<HTMLButtonElement>(
+				`[data-testid="thinking-level-${targetLevel}"]`,
+			);
+			nextButton?.focus();
+		}
+	}
+
+
+	function persistVideoAvatarSelection(nextNva?: string) {
+		const selectedNva = nextNva || nvaModel || DEFAULT_NVA_MODEL;
+		setAvatarProvider("naia-video-avatar");
+		setNvaModel(selectedNva);
+		persistConfig({
+			avatarProvider: "naia-video-avatar",
+			nvaModel: selectedNva,
+		});
+	}
+
+	function handleProviderChange(id: ProviderId) {
+		setProvider(id);
+		// Provider switch resets all CLI readiness state (#605 defect fix).
+		setCodexPreflightStatus("idle");
+		setGrokPreflightStatus("idle");
+		setClaudePreflightStatus("idle");
+		if (id !== "ollama") {
+			setModel(getDefaultLlmModel(id));
+		}
+		setError("");
+		if (id === "nextain" && !naiaKey) {
+			setError(t("settings.naiaLoginRequiredFirst"));
+			startLabLogin();
+			return; // login first; naia_auth_complete persists once the key arrives
+		}
+		// UC-MODEL-SELECT contract: persist the provider/model switch so the gRPC
+		// agent reloads with it (prev. only Save persisted → stale provider/model).
+		const selectedModel =
+			id !== "ollama"
+				? getDefaultLlmModel(id)
+				: ((loadConfig()?.model as string | undefined) ?? "");
+		const legacySelection = applyModelSelectionToConfig(
+			loadConfig() as Record<string, unknown> | null,
+			id,
+			selectedModel,
+		);
+		const provSel = writeConfiguredLlmRole(
+			legacySelection as unknown as AppConfig,
+			"main",
+			{ provider: id, model: selectedModel },
+		);
+		saveConfig(provSel as unknown as Parameters<typeof saveConfig>[0]);
+		void writeNaiaConfig(provSel as unknown as Record<string, unknown>);
+	}
+
+	async function checkCliReadiness(
+		id: "codex" | "grok" | "claude",
+		setStatus: (s: CodexPreflightStatus) => void,
+	) {
+		setStatus("checking");
+		try {
+			const result = await invoke<{ status: string }>("cli_detect_one", {
+				id: id === "claude" ? "claude" : id,
+			});
+			const status = result.status;
+			setStatus(
+				status === "ready" ||
+					status === "not-installed" ||
+					status === "login-required" ||
+					status === "waiting-input"
+					? status === "waiting-input"
+						? "error"
+						: status
+					: "error",
+			);
+		} catch {
+			setStatus("error");
+		}
+	}
+
+	async function checkCodexReadiness() {
+		await checkCliReadiness("codex", setCodexPreflightStatus);
+	}
+
+	async function checkGrokReadiness() {
+		await checkCliReadiness("grok", setGrokPreflightStatus);
+	}
+
+	async function checkClaudeReadiness() {
+		await checkCliReadiness("claude", setClaudePreflightStatus);
+	}
+
+	async function handleLocaleChange(id: Locale) {
+		await setLocale(id);
+		setLocaleState(id);
+		// 활성 음성 세션(naia-omni)에 새 인식 언어를 즉시 핀(재연결 없음). ChatArea 이 수신.
+		window.dispatchEvent(new CustomEvent("naia:locale-change", { detail: id }));
+	}
+
+	function handleThemeChange(id: ThemeId) {
+		setTheme(id);
+		const resolved =
+			id === "system"
+				? window.matchMedia("(prefers-color-scheme: dark)").matches
+					? "midnight"
+					: "espresso"
+				: id;
+		document.documentElement.setAttribute("data-theme", resolved);
+		// Auto-save theme immediately — no need to hit the save button
+		const current = loadConfig();
+		if (current) saveConfig({ ...current, theme: id });
+	}
+
+	// Load VRM list from naia-settings
+	useEffect(() => {
+		listNaiaAssets("vrm-files").then((paths) => {
+			const vrms = paths.filter((p) => p.toLowerCase().endsWith(".vrm"));
+			setNaiaVrms(vrms);
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	// Load background list from naia-settings
+	useEffect(() => {
+		const savedFilename = existing?.backgroundVideo as string | undefined;
+		listNaiaAssets("background").then((paths) => {
+			setNaiaBgs(paths);
+			if (savedFilename) {
+				const match = paths.find((p) => p.endsWith(savedFilename));
+				if (match) setActiveBgPath(match);
+			}
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	// Load .nva directory list from naia-settings
+	useEffect(() => {
+		listNaiaAssets("nva-files").then((paths) => {
+			setNaiaNvas(paths);
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	function debouncedLabSync() {
+		if (labSyncTimerRef.current) clearTimeout(labSyncTimerRef.current);
+		labSyncTimerRef.current = setTimeout(() => {
+			const cfg = loadConfig();
+			if (!cfg) return;
+			if (naiaKey && naiaUserId) pushConfigToLab(naiaKey, naiaUserId, cfg);
+			// (gateway TTS sync 제거됨 2026-06-12 — 죽은 gateway.json 경로)
+		}, 2000);
+	}
+
+	// Persist TTS voice/provider changes immediately (without full handleSave)
+	function persistTtsVoice(voice: string) {
+		setTtsVoice(voice);
+		// Provider changes are persisted immediately before this callback runs.
+		// Read the current config through the same path so a static or asynchronously
+		// fetched voice cannot write the render-time `existing` snapshot back over it.
+		persistConfig({ ttsVoice: voice });
+		debouncedLabSync();
+	}
+	async function selectProfileTtsProvider(next: TtsProviderId) {
+		if (next === "naia-local-voice") {
+			await ensureLocalVoiceReady();
+			return;
+		}
+		setTtsProvider(next);
+		setDynamicTtsVoices([]);
+		const updates: Record<string, unknown> = { ttsProvider: next };
+		persistConfig(updates);
+	}
+	function getPreviewText(_voice?: string): string {
+		// 미리듣기 문장은 로케일이 정한다. 예전에는 여기서 언어를 보고 골랐는데,
+		// 그러면 새 언어를 더할 때마다 이 함수를 고쳐야 하고 대개 잊는다.
+		return t("settings.voicePreviewText");
+	}
+
+	async function handleVoicePreview() {
+		if (isPreviewing) return;
+		setError("");
+		setIsPreviewing(true);
+		try {
+			const modelMeta = (dynamicModels[provider] ?? []).find(
+				(m) => m.id === model,
+			);
+			const isOmni = modelMeta?.capabilities.includes("omni") ?? false;
+
+			// Resolve the effective TTS provider / voice / credentials, then
+			// synthesize shell-side (#363). The agent's skill_tts was never a real
+			// synthesizer, so preview routes through the same path as live voice.
+			let synthProvider: TtsProviderId;
+			let synthVoice: string | undefined;
+
+			if (isOmni && provider === "nextain") {
+				const voiceName = voice || getDefaultVoiceForAvatar(existing?.vrmModel);
+				synthProvider = "nextain";
+				synthVoice =
+					voiceName === "hyunsu"
+						? "ko-KR-Hyunsu:DragonHDLatestNeural"
+						: "ko-KR-SunHi:DragonHDLatestNeural";
+			} else {
+				synthProvider = (ttsProvider || "edge") as TtsProviderId;
+				synthVoice = ttsVoice;
+			}
+
+			if (synthProvider === "nextain" && !naiaKey) {
+				setError(t("settings.ttsPreviewLoginRequired"));
+				return;
+			}
+
+			const { audioBase64 } = await synthesizeTts({
+				text: getPreviewText(synthVoice),
+				voice: synthVoice,
+				provider: synthProvider,
+				naiaKey: naiaKey || undefined,
+				gatewayUrl: LAB_GATEWAY_URL,
+				vllmHost: existing?.vllmHost,
+			});
+			const audio = new Audio(`data:audio/mp3;base64,${audioBase64}`);
+			await audio.play();
+		} catch (err) {
+			setError(
+				`${t("settings.ttsPreviewFailed")}: ${err instanceof Error ? err.message : String(err)}`,
+			);
+		} finally {
+			setIsPreviewing(false);
+		}
+	}
+
+	function handleReset() {
+		setShowResetConfirm(true);
+	}
+
+	async function executeReset() {
+		setError("");
+		try {
+			await resetNaiaPersistedSettings();
+		} catch (resetError) {
+			setError(
+				`${t("settings.saveFailed")}: ${resetError instanceof Error ? resetError.message : String(resetError)}`,
+			);
+			setShowResetConfirm(false);
+			return;
+		}
+		clearSavedCamera();
+		await invoke("reset_window_state").catch(() => {});
+		if (resetClearHistory) {
+			useChatStore.getState().newConversation();
+			resetGatewaySession().catch(() => {}); // agent skill_sessions(실 도구) — gateway 아님, 유지
+			// (reset_gateway_data 제거됨 2026-06-12 — 죽은 gateway 데이터)
+		}
+		await setLocale("ko");
+		document.documentElement.setAttribute("data-theme", "midnight");
+		window.location.reload();
+	}
+
+	async function handleSttModelDownload(modelId: string) {
+		setSttDownloading(modelId);
+		setSttDownloadProgress(0);
+		try {
+			await invoke("download_stt_model", { modelId });
+		} catch (e) {
+			Logger.warn("Settings", "STT model download failed", {
+				error: String(e),
+			});
+			setSttDownloading(null);
+			setSttDownloadProgress(0);
+		}
+	}
+
+	async function handleSttModelDelete(modelId: string) {
+		// 내려받은 모델 디렉터리를 디스크에서 지운다. 다시 쓰려면 또 받아야
+		// 하고 그것은 시간이 걸린다(UC-QUALITY-DESTRUCTIVE-AFFORDANCE).
+		if (!globalThis.confirm(t("settings.deleteSttModelConfirm"))) return;
+		try {
+			await invoke("delete_stt_model", { modelId });
+			// Refresh catalog
+			const models = await invoke<SttModelInfo[]>("list_stt_models");
+			setSttModels(models);
+			// Clear selection if deleted model was selected
+			if (sttModel === modelId) {
+				setSttModel("");
+			}
+		} catch (e) {
+			Logger.warn("Settings", "STT model delete failed", { error: String(e) });
+		}
+	}
+
+	function handleSyncDialogApply() {
+		if (!syncDialogOnlineConfig) return;
+		const current = loadConfig();
+		if (!current) return;
+		const merged = { ...current, ...syncDialogOnlineConfig };
+		saveConfig(merged);
+		// Update local state from merged config
+		if (merged.userName) setUserName(merged.userName);
+		if (merged.agentName) setAgentName(merged.agentName);
+		if (merged.honorific !== undefined) setHonorific(merged.honorific ?? "");
+		if (merged.speechStyle) setSpeechStyle(merged.speechStyle);
+		if (merged.persona) setPersona(merged.persona ?? DEFAULT_PERSONA);
+		if (merged.locale) setLocaleState(merged.locale);
+		if (merged.theme) setTheme(merged.theme);
+		if (merged.sttProvider) setSttProvider(merged.sttProvider);
+		if (merged.sttModel) setSttModel(merged.sttModel);
+		if (merged.ttsEnabled !== undefined) setTtsEnabled(merged.ttsEnabled);
+		if (merged.ttsVoice) setTtsVoice(merged.ttsVoice);
+		if (merged.ttsProvider) setTtsProvider(merged.ttsProvider);
+		setSyncDialogOpen(false);
+		setSyncDialogOnlineConfig(null);
+	}
+
+	function savePersonaFields(overrides?: {
+		agentName?: string;
+		userName?: string;
+		honorific?: string;
+		speechStyle?: string;
+		persona?: string;
+		personaDisabled?: boolean;
+	}) {
+		const cfg = loadConfig();
+		if (!cfg) return;
+		const disabled = overrides?.personaDisabled ?? personaDisabled;
+		// 끄면 성격에 해당하는 것을 파일에서 비운다. 값을 남겨두면 코어가
+		// config.json 에서 그대로 조립해 프롬프트에 넣는다 — 셸에서만 끄는 것으로는
+		// 부족하다. 에이전트는 페르소나가 없으면 아무것도 붙이지 않는다.
+		const updated = disabled
+			? {
+					...cfg,
+					personaDisabled: true,
+					agentName: (overrides?.agentName ?? agentName).trim() || undefined,
+					userName: undefined,
+					honorific: undefined,
+					speechStyle: undefined,
+					persona: undefined,
+				}
+			: {
+					...cfg,
+					personaDisabled: undefined,
+					agentName: (overrides?.agentName ?? agentName).trim() || undefined,
+					userName: (overrides?.userName ?? userName).trim() || undefined,
+					honorific: (overrides?.honorific ?? honorific).trim() || undefined,
+					speechStyle: overrides?.speechStyle ?? speechStyle,
+					persona: (overrides?.persona ?? persona).trim() || undefined,
+				};
+		saveConfig(updated);
+		void writeNaiaConfig(updated as unknown as Record<string, unknown>);
+	}
+
+	async function handleSave() {
+		// Capture the selected ADK before the first await. Every persisted secret
+		// and live update below must belong to this Apply operation's workspace.
+		const applyAdkPath = getAdkPath();
+		if (boundPath !== applyAdkPath) {
+			setError(t("settings.saveFailed"));
+			return;
+		}
+		// Keep previous key when input is empty (password field UX).
+		const resolvedApiKey = provider === "ollama" || !isApiKeyOptional(provider)
+			? (apiKey.trim() || existing?.apiKey || "") : "";
+		const isNextainProvider = provider === "nextain";
+		if (isNextainProvider && !naiaKey) {
+			setError(t("settings.naiaLoginRequiredBeforeSave"));
+			return;
+		}
+		if (
+			!isNextainProvider &&
+			!isApiKeyOptional(provider) &&
+			!resolvedApiKey &&
+			!naiaKey
+		) {
+			setError(t("settings.apiKeyRequired"));
+			return;
+		}
+		const defaultVrm = DEFAULT_AVATAR_MODEL;
+		const savedAvatarProvider: AppConfig["avatarProvider"] = avatarProvider;
+		let newConfig: AppConfig = {
+			...existing,
+			provider,
+			model,
+			modelSortMode,
+			apiKey: isNextainProvider ? "" : resolvedApiKey,
+			naiaKey: naiaKey || undefined,
+			naiaUserId: naiaUserId || undefined,
+			locale,
+			theme,
+			vrmModel: vrmModel !== defaultVrm ? vrmModel : undefined,
+			avatarProvider: savedAvatarProvider,
+			nvaModel:
+				savedAvatarProvider === "naia-video-avatar"
+					? nvaModel || DEFAULT_NVA_MODEL // R6: 미지정이면 기본 번들
+					: undefined,
+			customVrms: customVrms.length > 0 ? customVrms : undefined,
+			customBgs: customBgs.length > 0 ? customBgs : undefined,
+			backgroundImage: backgroundImage || undefined,
+			backgroundVideo: backgroundVideoFilename || undefined,
+			sttProvider: sttProvider || undefined,
+			sttModel: sttModel || undefined,
+			// Legacy focus is not persisted; the profile configures voice services only.
+			ttsEnabled,
+			ttsVoice,
+			ttsProvider,
+			persona:
+				persona.trim() !== DEFAULT_PERSONA.trim() ? persona.trim() : undefined,
+			userName: userName.trim() || undefined,
+			agentName: agentName.trim() || undefined,
+			honorific: honorific.trim() || undefined,
+			speechStyle,
+			enableTools,
+			thinkingLevel,
+			enableThinking: thinkingLevel !== "off",
+			gatewayUrl:
+				enableTools &&
+				gatewayUrl.trim() &&
+				gatewayUrl.trim() !== DEFAULT_GATEWAY_URL
+					? gatewayUrl.trim()
+					: undefined,
+			gatewayToken: gatewayToken.trim() || undefined,
+			ollamaHost:
+				provider === "ollama"
+					? ollamaHost.trim() || undefined
+					: existing?.ollamaHost,
+			vllmHost:
+				provider === "vllm" ? vllmHost.trim() || undefined : existing?.vllmHost,
+			naiaLocalUrl: naiaLocalUrl.trim() || undefined,
+			voice: isOmniModel(provider, model) ? voice : existing?.voice,
+			sttInputDeviceId: sttInputDeviceId || undefined,
+			ttsOutputDeviceId: ttsOutputDeviceId || undefined,
+			// Memory settings
+			memoryAdapter,
+			memoryEmbeddingProvider,
+			memoryOfflineModel:
+				memoryEmbeddingProvider === "offline" ? memoryOfflineModel : undefined,
+			memoryEmbeddingDevice:
+				memoryEmbeddingProvider === "offline"
+					? memoryEmbeddingDevice
+					: undefined,
+			memoryEmbeddingBaseUrl:
+				memoryEmbeddingProvider === "vllm" ||
+				memoryEmbeddingProvider === "ollama"
+					? memoryEmbeddingBaseUrl || undefined
+					: undefined,
+			memoryEmbeddingApiKey:
+				memoryEmbeddingProvider === "vllm" ||
+				memoryEmbeddingProvider === "ollama"
+					? memoryEmbeddingApiKey || undefined
+					: undefined,
+			memoryEmbeddingModel:
+				memoryEmbeddingProvider === "vllm" ||
+				memoryEmbeddingProvider === "ollama"
+					? memoryEmbeddingModel || undefined
+					: undefined,
+			qdrantUrl:
+				memoryAdapter === "qdrant" ? qdrantUrl || undefined : undefined,
+			qdrantApiKey:
+				memoryAdapter === "qdrant" ? qdrantApiKey || undefined : undefined,
+		};
+		const persistedConfig = loadConfig() ?? existing;
+		const persistedMainRole = persistedConfig
+			? readConfiguredLlmRoles(persistedConfig).main
+			: undefined;
+		const mainProviderUnchanged = persistedMainRole?.provider === provider;
+		const mainRole: LlmRoleConfig = {
+			provider,
+			model,
+			...(mainProviderUnchanged && persistedMainRole?.credentialRef !== undefined
+				? { credentialRef: persistedMainRole.credentialRef }
+				: {}),
+			...(mainProviderUnchanged && persistedMainRole?.baseUrl !== undefined
+				? { baseUrl: persistedMainRole.baseUrl }
+				: {}),
+		};
+		// 저장은 main 역할만 정본으로 갱신한다. 보조·전문가·기억 역할 편집기는
+		// 제거됐고(에픽 #589), 옛 config 의 해당 역할 필드는 roles.ts 가 무손실로 보존한다.
+		newConfig = writeConfiguredLlmRole(newConfig, "main", mainRole);
+		try {
+			await saveConfigSecure(newConfig);
+			// Agent reload resolves credentials from its OS-backed store. Commit all
+			// selected credentials before asking it to rebuild provider or memory
+			// runtimes, otherwise a newly selected account can fail only on first save.
+			const credentialWrites: Promise<void>[] = [];
+			if (!isNextainProvider && resolvedApiKey) {
+				credentialWrites.push(
+					writeAgentKeyStrictAtPath(
+						newConfig.provider,
+						"apiKey",
+						resolvedApiKey,
+						applyAdkPath,
+					).catch(() => {}),
+				);
+			}
+			if (naiaKey) {
+				credentialWrites.push(
+					writeAgentKeyStrictAtPath(
+						newConfig.provider,
+						"naiaKey",
+						naiaKey,
+						applyAdkPath,
+					).catch(() => {}),
+				);
+			}
+			if (newConfig.memoryEmbeddingApiKey) {
+				credentialWrites.push(
+					writeAgentSecretAtPath(
+						"NAIA_MEMORY_EMBED_API_KEY",
+						newConfig.memoryEmbeddingApiKey,
+						applyAdkPath,
+					),
+				);
+			}
+			if (newConfig.qdrantApiKey) {
+				credentialWrites.push(
+					writeAgentSecretAtPath(
+						"NAIA_MEMORY_QDRANT_API_KEY",
+						newConfig.qdrantApiKey,
+						applyAdkPath,
+					),
+				);
+			}
+			if (newConfig.memoryLlmApiKey) {
+				credentialWrites.push(
+					writeAgentSecretAtPath(
+						"NAIA_MEMORY_LLM_API_KEY",
+						newConfig.memoryLlmApiKey,
+						applyAdkPath,
+					),
+				);
+			}
+			await Promise.all(credentialWrites);
+			if (getAdkPath() !== applyAdkPath) throw new Error("Workspace changed");
+			// Also persist to naia-settings/config.json so ADK reload restores the same settings.
+			// The success badge below is only reachable after the native write and
+			// agent reload request have completed.
+			await writeNaiaConfigAtPath(
+				newConfig as unknown as Record<string, unknown>,
+				applyAdkPath,
+			);
+			if (getAdkPath() !== applyAdkPath) throw new Error("Workspace changed");
+		} catch (saveError) {
+			setError(
+				`${t("settings.saveFailed")}: ${saveError instanceof Error ? saveError.message : String(saveError)}`,
+			);
+			return;
+		}
+		// Push webhook URLs + Discord defaults to the agent (#260). Replaces
+		// per-chat_request webhook field transmission with a one-shot config
+		// update so credentials don't appear in every stdio frame.
+		void sendNotifyConfig({
+			slackWebhookUrl: newConfig.slackWebhookUrl,
+			googleChatWebhookUrl: newConfig.googleChatWebhookUrl,
+		}, applyAdkPath);
+		// Push all per-session credentials (#260 follow-up). Empty strings
+		// clear the corresponding cached entry on the agent — keeps the cache
+		// in sync with what the user just saved.
+		void sendCredsUpdate({
+			keys: newConfig.provider
+				? { [newConfig.provider]: newConfig.apiKey ?? "" }
+				: {},
+			ttsKeys: {},
+			gatewayToken: newConfig.gatewayToken ?? "",
+		}, applyAdkPath);
+		await setLocale(locale);
+		setAvatarModelPath(vrmModel);
+		setAvatarBackgroundImage(backgroundImage);
+		setSavedVrmModel(vrmModel);
+		setSaved(true);
+		setTimeout(() => setSaved(false), 2000);
+
+		// (gateway sync 제거됨 2026-06-12 — gateway.json 미사용 죽은 경로. config 영속=naia-settings, memory 설정=다른 세션 재설계.)
+
+		// Auto-sync to Lab if connected
+		if (naiaKey && naiaUserId) {
+			pushConfigToLab(naiaKey, naiaUserId, newConfig);
+		}
+	}
+
+	const providerModels = dynamicModels[provider] ?? [];
+	const availableProviderModels = useMemo(
+		() =>
+			provider === "nextain"
+				? providerModels.filter((candidate) => !candidate.comingSoon)
+				: providerModels,
+		[provider, providerModels],
+	);
+	const displayedProviderModels = useMemo(
+		() =>
+			provider === "nextain"
+				? sortModels(availableProviderModels, modelSortMode)
+				: availableProviderModels,
+		[provider, availableProviderModels, modelSortMode],
+	);
+	// 선택기 숨김 규칙 (에픽 #589 할 일 2): 고를 수 있는 대화 모델이 하나뿐이면 모델
+	// 선택기를 그리지 않는다. 판정은 등록부(표시용 모델 목록)로 한다. ollama 는 동적
+	// datalist 라 별도 처리하므로 제외한다. 나이아가 게이트웨이에서 단일 모델로 줄면
+	// 이 규칙이 자동으로 선택기를 숨기고 그 하나만 정적 텍스트로 보여 준다.
+	const selectableProviderModels = displayedProviderModels.filter(
+		(candidate) => !candidate.capabilities.includes("asr"),
+	);
+	const hideModelPicker =
+		provider !== "ollama" && shouldHideModelPicker(displayedProviderModels);
+	const singleProviderModel = selectableProviderModels[0];
+	const selectedModelMeta = availableProviderModels.find((m) => m.id === model);
+	const hasSelectedModel = Boolean(selectedModelMeta);
+	const shouldReplaceUnavailableSelectedModel =
+		provider === "nextain" && Boolean(model) && !hasSelectedModel;
+	useEffect(() => {
+		if (
+			provider === "nextain" &&
+			configSecretsSettled &&
+			naiaModelsSettled &&
+			shouldReplaceUnavailableSelectedModel &&
+			displayedProviderModels[0]
+		) {
+			const replacement = displayedProviderModels[0];
+			setModel(replacement.id);
+			if (naiaKey) {
+				const legacySelection = applyModelSelectionToConfig(
+					loadConfig() as Record<string, unknown> | null,
+					provider,
+					replacement.id,
+				);
+				const nextSelection = writeConfiguredLlmRole(
+					legacySelection as unknown as AppConfig,
+					"main",
+					{ provider, model: replacement.id },
+				);
+				saveConfig(
+					nextSelection as unknown as Parameters<typeof saveConfig>[0],
+				);
+				void writeNaiaConfig(
+					nextSelection as unknown as Record<string, unknown>,
+				);
+			}
+		}
+	}, [
+		provider,
+		model,
+		naiaKey,
+		configSecretsSettled,
+		naiaModelsSettled,
+		shouldReplaceUnavailableSelectedModel,
+		displayedProviderModels,
+	]);
+	const isSelectedOmni =
+		selectedModelMeta?.capabilities.includes("omni") ?? false;
+	const modelIdLower = model?.toLowerCase() ?? "";
+	const isSelectedAsr =
+		(selectedModelMeta?.capabilities.includes("asr") ?? false) ||
+		(provider === "vllm" &&
+			(modelIdLower.includes("asr") || modelIdLower.includes("whisper")));
+	// #365 capability-driven slots: derive which external voice slots to show
+	// from the model's declared capabilities (gateway SoT) instead of scattered
+	// omni/asr booleans. Fold the vllm ASR runtime pattern into the capability
+	// set so the manifest is the single source for slot gating (omni → voice
+	// in+out covered, section hidden; ASR → STT covered, TTS external; text-only
+	// → both external). Extensible to image/video/avatar supplements.
+	const baseCapabilities: ModelCapability[] =
+		isSelectedAsr && !(selectedModelMeta?.capabilities.includes("asr") ?? false)
+			? [...(selectedModelMeta?.capabilities ?? []), "asr"]
+			: (selectedModelMeta?.capabilities ?? []);
+	// #2 / FR-VRAM.2: local GPU tier is a budget/candidate signal only. It must
+	// not hide external STT/TTS slots until a runtime manager reports actual
+	// readiness; otherwise the UI would imply local services are already running.
+	// FR-3(2026-07-02): 로그인 안 되어 있으면 로컬 프로파일은 비활성으로 취급한다.
+	// 위젯 disabled 만으로는 부족 — 로그아웃 후에도 config 의 localGpuTier 가 남아
+	// activeLocalTier 가 truthy 가 되면 요약/추천 배지가 로컬을 반영해 게이트가 샌다.
+	// 설정값(config)은 남겨 재로그인 시 복원되지만, 파생 활성상태는 로그인에 종속시킨다.
+	const configuredLocalTier = resolveActiveTier(localGpuTier, detectedVramGb);
+	const activeLocalTier = naiaKey ? configuredLocalTier : null;
+	// 배타 티어(8G)면 focus 로 실제 로컬 capability 를 해소(llm | avatar | both). 비배타면 전부.
+	const effectiveAvatarProvider = avatarProvider;
+	// FR-VRAM.4: tier 가 VRAM 예산 내에서 로컬 추천할 슬롯(숨김 아님 — 추천만).
+	const effectiveCapabilities: ModelCapability[] = baseCapabilities;
+	const capabilitySlots = deriveSettingsSlots(effectiveCapabilities);
+	const omniVoices = selectedModelMeta?.voices;
+	// S-SLOT 게이트(FR-SLOT.1) — naiaKey 존재 = naia(크레딧 접근), 부재 = byo.
+	// GPU·localGpuTier 무관(R1-3). "Naia"는 provider 아닌 접근 유형.
+	const gateMode: GateMode = deriveGate(!!naiaKey);
+	// 슬롯 오버뷰 = **적용(applied) 상태**(라이브). 피커/셀렉터는 스테이징(React state)이고
+	// "적용"(handleSave)이 스테이징→적용으로 커밋한다. 그래서 요약은 loadConfig() 을 읽는다.
+	const appliedCfg = loadConfig();
+	const appliedEffectiveAvatarProvider = effectiveAvatarProviderFromConfig(
+		appliedCfg,
+		detectedVramGb,
+	);
+	const slotSnapshot = readSlots(appliedCfg ?? ({} as AppConfig));
+
+	const SLOT_LABEL_KEYS: Record<SlotId, string> = {
+		main: "settings.slot.slotMain",
+		sub: "settings.slot.slotSub",
+		embedding: "settings.slot.slotEmbedding",
+		stt: "settings.slot.slotStt",
+		tts: "settings.slot.slotTts",
+		avatar: "settings.slot.slotAvatar",
+	};
+	// 로컬 서비스 슬롯(음성/아바타)의 실시간 상태 — facade health 로 판정.
+	// null = 로컬 서비스 아님(cloud/미해당) → 배지 없음. "running" = 백엔드 응답,
+	// "starting" = 로컬로 선택됐으나 facade 미가동/미응답(기동 중 또는 좀비로 안 붙음).
+	function slotLiveStatus(
+		id: SlotId,
+	): "running" | "starting" | "blocked" | "error" | null {
+		if (id === "tts") {
+			if (slotSnapshot.tts.provider !== "naia-local-voice") return null;
+			if (voxcpm2Installation?.canStart === false) return "blocked";
+			return cascadeHealth?.tts_enabled && cascadeHealth.tts
+				? "running"
+				: "starting";
+		}
+		if (id === "avatar") {
+			if (appliedEffectiveAvatarProvider !== "naia-video-avatar") return null;
+			if (nvaLoadError) return "error";
+			return nvaRendererActive ? "running" : "starting";
+		}
+		return null;
+	}
+
+	function slotValueDisplay(id: SlotId): string {
+		switch (id) {
+			case "main":
+				return `${slotSnapshot.main.provider || "—"} / ${slotSnapshot.main.model || model || "—"}`;
+			case "sub":
+				return slotSnapshot.sub.provider && slotSnapshot.sub.provider !== "none"
+					? `${slotSnapshot.sub.provider}${slotSnapshot.sub.model ? ` / ${slotSnapshot.sub.model}` : ""}`
+					: t("settings.slot.notSet");
+			case "embedding":
+				return slotSnapshot.embedding.provider &&
+					slotSnapshot.embedding.provider !== "none"
+					? `${slotSnapshot.embedding.provider}${slotSnapshot.embedding.model ? ` / ${slotSnapshot.embedding.model}` : ""}`
+					: t("settings.slot.notSet");
+			case "stt":
+				return slotSnapshot.stt.provider
+					? String(slotSnapshot.stt.provider)
+					: t("settings.slot.notSet");
+			case "tts":
+				return slotSnapshot.tts.provider
+					? String(slotSnapshot.tts.provider)
+					: t("settings.slot.notSet");
+			case "avatar": {
+				// 슬롯 = 적용된(라이브) 시각 아바타. readSlots 의 avatar 는 레거시 liveProvider
+				// (마이그레이션이 비움)를 읽어 항상 "미설정"으로 뜨므로, 여기선 적용된 config
+				// (appliedCfg.avatarProvider + nvaModel/vrmModel)를 직접 표시한다. 경로면 basename 만.
+				const bare = (v: string) => v.split(/[/\\]/).filter(Boolean).pop() ?? v;
+				const ap = appliedEffectiveAvatarProvider;
+				if (ap === "naia-video-avatar") {
+					return `${t("settings.avatarProviderVideo")}${appliedCfg?.nvaModel ? ` / ${bare(appliedCfg.nvaModel)}` : ""}`;
+				}
+				if (ap === "vrm") {
+					return `${t("settings.avatarProviderVrm")}${appliedCfg?.vrmModel ? ` / ${bare(appliedCfg.vrmModel)}` : ""}`;
+				}
+				return t("settings.slot.notSet");
+			}
+		}
+	}
+
+	// FR-SLOT.3 / R2-1: naia 게이트에서 "Gemini 기본값 적용" — 미설정 슬롯에 비파괴 적용.
+	function handleApplyNaiaDefaults() {
+		if (!naiaKey) {
+			setError(t("settings.naiaLoginRequiredFirst"));
+			startLabLogin();
+			return;
+		}
+		const current = loadConfig();
+		if (!current) return;
+		const next = applyNaiaSlotDefaults(current);
+		saveConfig(next);
+		void writeNaiaConfig(next as unknown as Record<string, unknown>);
+		setProvider(next.provider);
+		setModel(next.model);
+		// 보조·기억 역할 편집기는 제거됨(에픽 #589) — main 슬롯만 스테이징에 반영한다.
+		if (next.memoryEmbeddingProvider)
+			setMemoryEmbeddingProvider(next.memoryEmbeddingProvider);
+	}
+	const capabilityStatus = [
+		capabilitySlots.coversVoiceInput
+			? t("settings.engineVoiceInputCovered")
+			: t("settings.engineVoiceInputExternal"),
+		capabilitySlots.coversVoiceOutput
+			? t("settings.engineVoiceOutputCovered")
+			: t("settings.engineVoiceOutputExternal"),
+		capabilitySlots.coversVision
+			? t("settings.engineVisionCovered")
+			: t("settings.engineVisionExternal"),
+	];
+	// Ref-audio (voice clone) applies to naia-omni sessions (naia-* omni
+	// models or a local vllm-omni server) OR when naia-local-voice TTS is
+	// selected (VoxCPM2 GPU voice cloning). Gemini Live is omni too but has no
+	// voice-clone surface, so mounting RefAudioSection there just 404s on
+	// GET /v1/ref-audio. Gate the section on this.
+	const supportsRefAudio =
+		(isSelectedOmni &&
+			(modelIdLower.startsWith("naia-") || provider === "vllm")) ||
+		ttsProvider === "naia-local-voice";
+	const manualUrl = `${getNaiaWebBaseUrl()}/${locale}/manual`;
+
+	const proactiveSpeechSettings: ProactiveSpeechSettings = {
+		profile: existing?.proactiveSpeechProfile ?? "disabled",
+		timezone:
+			existing?.proactiveSpeechTimezone ??
+			Intl.DateTimeFormat().resolvedOptions().timeZone ??
+			"UTC",
+		idleMs: existing?.proactiveSpeechIdleMs,
+		intervalMs: existing?.proactiveSpeechIntervalMs,
+		bgmAutoPlay: existing?.proactiveSpeechBgmAutoPlay,
+		weatherConsented: existing?.proactiveSpeechWeatherConsented,
+		weatherLatitude: existing?.proactiveSpeechWeatherLatitude,
+		weatherLongitude: existing?.proactiveSpeechWeatherLongitude,
+		knowledgeScope: existing?.proactiveSpeechKnowledgeScope,
+	};
+	const saveProactiveSpeechSettings = async (
+		settings: ProactiveSpeechSettings,
+	): Promise<boolean> => {
+		const current = loadConfig();
+		if (!current) return false;
+		const next: AppConfig = {
+			...current,
+			proactiveSpeechProfile: settings.profile,
+			proactiveSpeechPermitted:
+				settings.profile === "disabled"
+					? false
+					: (current.proactiveSpeechPermitted ?? false),
+			proactiveSpeechTimezone: settings.timezone,
+			proactiveSpeechIdleMs: settings.idleMs,
+			proactiveSpeechIntervalMs: settings.intervalMs,
+			proactiveSpeechBgmAutoPlay: settings.bgmAutoPlay,
+			proactiveSpeechWeatherConsented: settings.weatherConsented,
+			proactiveSpeechWeatherLatitude: settings.weatherLatitude,
+			proactiveSpeechWeatherLongitude: settings.weatherLongitude,
+			proactiveSpeechKnowledgeScope: settings.knowledgeScope,
+		};
+		window.dispatchEvent(new CustomEvent("naia-proactive-profile-changing"));
+		const persisted = await writeNaiaUiConfig(
+			next as unknown as Record<string, unknown>,
+		);
+		if (!persisted) {
+			await configureSpeechProfile({
+				profile: "disabled",
+				timezone: settings.timezone,
+				weatherConsented: false,
+			});
+			return false;
+		}
+		saveConfig(next);
+		const disabled = await configureSpeechProfile({
+			profile: "disabled",
+			timezone: settings.timezone,
+			weatherConsented: false,
+		});
+		if (!disabled) return false;
+		if (!next.proactiveSpeechPermitted || settings.profile === "disabled") {
+			return true;
+		}
+		return configureSpeechProfile(toSpeechProfileCommandInput(settings));
+	};
+	const sttNeedsLocalModel =
+		sttProvider === "vosk" || sttProvider === "whisper";
+
+	return (
+		<div className="settings-tab">
+			<div className="settings-tab-bar">
+				<button
+					type="button"
+					data-settings-tab="profile"
+					className={`settings-tab-btn${activeSettingsTab === "profile" ? " settings-tab-btn--active" : ""}`}
+					onClick={() => setActiveSettingsTab("profile")}
+				>
+					{t("settings.tabProfile")}
+				</button>
+				<button
+					type="button"
+					data-settings-tab="brain"
+					className={`settings-tab-btn${activeSettingsTab === "brain" ? " settings-tab-btn--active" : ""}`}
+					onClick={() => setActiveSettingsTab("brain")}
+				>
+					{t("settings.tabBrain")}
+				</button>
+				<button
+					type="button"
+					data-settings-tab="voice"
+					className={`settings-tab-btn${activeSettingsTab === "voice" ? " settings-tab-btn--active" : ""}`}
+					onClick={() => setActiveSettingsTab("voice")}
+				>
+					{t("settings.tabVoice")}
+				</button>
+				<button
+					type="button"
+					data-settings-tab="avatar"
+					className={`settings-tab-btn${activeSettingsTab === "avatar" ? " settings-tab-btn--active" : ""}`}
+					onClick={() => setActiveSettingsTab("avatar")}
+				>
+					{t("settings.tabAvatar")}
+				</button>
+				<button
+					type="button"
+					data-settings-tab="persona"
+					className={`settings-tab-btn${activeSettingsTab === "persona" ? " settings-tab-btn--active" : ""}`}
+					onClick={() => setActiveSettingsTab("persona")}
+				>
+					{t("settings.tabPersona")}
+				</button>
+				<button
+					type="button"
+					data-settings-tab="memory"
+					className={`settings-tab-btn${activeSettingsTab === "memory" ? " settings-tab-btn--active" : ""}`}
+					onClick={() => setActiveSettingsTab("memory")}
+				>
+					{t("settings.tabMemory")}
+				</button>
+				<button
+					type="button"
+					data-settings-tab="knowledge"
+					className={`settings-tab-btn${activeSettingsTab === "knowledge" ? " settings-tab-btn--active" : ""}`}
+					onClick={() => setActiveSettingsTab("knowledge")}
+				>
+					{t("settings.tabKnowledge")}
+				</button>
+				<button
+					type="button"
+					data-settings-tab="skills"
+					className={`settings-tab-btn${activeSettingsTab === "skills" ? " settings-tab-btn--active" : ""}`}
+					onClick={() => setActiveSettingsTab("skills")}
+				>
+					{t("settings.tabSkills")}
+				</button>
+				<button
+					type="button"
+					data-settings-tab="general"
+					className={`settings-tab-btn${activeSettingsTab === "general" ? " settings-tab-btn--active" : ""}`}
+					onClick={() => setActiveSettingsTab("general")}
+				>
+					{t("settings.tabGeneral")}
+				</button>
+			</div>
+			{error && (
+				<div className="settings-error" role="alert">
+					{error}
+				</div>
+			)}
+			{activeSettingsTab === "general" && (
+				<>
+					<ProactiveSpeechSettingsSection
+						mode="exhibition"
+						value={proactiveSpeechSettings}
+						onSave={saveProactiveSpeechSettings}
+					/>
+					<div className="settings-field">
+						<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+							<label htmlFor="locale-select" style={{ margin: 0 }}>
+								{t("settings.language")}
+							</label>
+							<LocalePicker value={locale} onChange={handleLocaleChange} />
+							<button
+								type="button"
+								className="voice-preview-btn"
+								onClick={() => openUrl(manualUrl).catch(() => {})}
+							>
+								{t("settings.manual")}
+							</button>
+						</div>
+					</div>
+
+					<div className="settings-field">
+						<label>{t("settings.theme")}</label>
+						<div className="theme-picker">
+							{THEMES.map((th) => (
+								<button
+									key={th.id}
+									type="button"
+									className={`theme-swatch ${theme === th.id ? "active" : ""}`}
+									style={{ background: th.preview }}
+									onClick={() => handleThemeChange(th.id)}
+									title={th.label}
+								/>
+							))}
+						</div>
+					</div>
+
+					{/* #10: 배경 이미지 — 테마 바로 아래, 드롭다운 방식 (avatar 탭에서 이동) */}
+					<div className="settings-field">
+						<label>{t("settings.background")}</label>
+						<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+							<select
+								data-testid="settings-bg-select"
+								value={activeBgPath ?? ""}
+								onChange={(e) => {
+									const v = e.target.value;
+									if (!v) handleClearNaiaBg();
+									else handleNaiaBgSelect(v);
+								}}
+								style={{ flex: 1 }}
+							>
+								<option value="">{t("settings.bgNone")}</option>
+								{naiaBgs.map((path) => {
+									const label = (path.split(/[/\\]/).pop() ?? path).replace(
+										/\.[^.]+$/,
+										"",
+									);
+									return (
+										<option key={path} value={path}>
+											{label}
+										</option>
+									);
+								})}
+							</select>
+							<button
+								type="button"
+								className="voice-preview-btn"
+								onClick={() => handleImportAsset("background")}
+							>
+								{t("settings.assetImport")}
+							</button>
+							{activeBgPath &&
+								(() => {
+									const fn = activeBgPath.split(/[/\\]/).pop();
+									return fn ? (
+										<button
+											type="button"
+											className="voice-preview-btn"
+											style={{ color: "var(--error-color, #f44)" }}
+											onClick={() => handleDeleteAsset("background", fn)}
+										>
+											{t("settings.assetDelete")}
+										</button>
+									) : null;
+								})()}
+						</div>
+					</div>
+
+					<div className="settings-field">
+						<label>{t("settings.workspace")}</label>
+						<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+							<code style={{ flex: 1, overflowWrap: "anywhere" }}>
+								{workspaceRoot}
+							</code>
+							{adkRestartRequired ? (
+								<div
+									className="settings-error"
+									role="alertdialog"
+									data-testid="adk-restart-required"
+								>
+									<strong>{t("settings.adkRestartRequired")}</strong>
+									<div className="settings-hint">
+										{t("settings.adkRestartRequiredHint")}
+									</div>
+								</div>
+							) : (
+								<button
+									type="button"
+									className="voice-preview-btn"
+									data-testid="adk-reset-btn"
+									onClick={async () => {
+										setError("");
+										try {
+											const result = await resetAdkPathWithRelaunch({
+												dev: import.meta.env.DEV,
+												prepareAppRelaunch: () =>
+													invoke("prepare_app_relaunch"),
+												cancelAppRelaunch: () =>
+													invoke("cancel_app_relaunch"),
+												resetAdkPathBinding,
+												relaunch: async () => {
+													const { relaunch } = await import(
+														"@tauri-apps/plugin-process"
+													);
+													await relaunch();
+												},
+											});
+											if (result.outcome === "restart-required") {
+												setAdkRestartRequired(true);
+											}
+										} catch (error) {
+											Logger.error("Settings", "Workspace reset failed", {
+												error: String(error),
+											});
+											setError(
+												`${t("settings.saveFailed")}: ${error instanceof Error ? error.message : String(error)}`,
+											);
+										}
+									}}
+								>
+									{t("settings.adkResetBtn")}
+								</button>
+							)}
+						</div>
+						<div className="settings-hint">{t("settings.adkResetHint")}</div>
+					</div>
+
+					<div className="settings-field">
+						<label>카메라 위치 초기화</label>
+						<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+							<button
+								type="button"
+								className="voice-preview-btn"
+								onClick={() => {
+									clearSavedCamera();
+									window.location.reload();
+								}}
+							>
+								기본값으로 (앱 재시작)
+							</button>
+						</div>
+						<div className="settings-hint">
+							저장된 카메라 위치를 지우고 기본값으로 돌아갑니다
+						</div>
+					</div>
+				</>
+			)}
+			{activeSettingsTab === "avatar" && (
+				<>
+					<div className="settings-section-divider">
+						<span>{t("settings.avatarSection")}</span>
+					</div>
+
+					{/* #6: Pre-baked NVA selection is independent of the voice runtime and GPU. */}
+					<div className="settings-field">
+						<label>{t("settings.avatarProvider")}</label>
+						<select
+							id="avatar-provider"
+							value={effectiveAvatarProvider}
+							onChange={(e) => {
+								const next = e.target.value as "vrm" | "naia-video-avatar";
+								// cascade 기동 불가 시 비디오 아바타 선택 차단(정적 사진 폴백을 안 만들기 위함).
+								setAvatarProvider(next);
+								// R6: 비디오 아바타인데 NVA 미지정이면 기본 번들로 채운다(빈 상태 방지).
+								const nextNva =
+									next === "naia-video-avatar"
+										? nvaModel || DEFAULT_NVA_MODEL
+										: nvaModel;
+								if (next === "naia-video-avatar" && !nvaModel)
+									setNvaModel(DEFAULT_NVA_MODEL);
+								// #auto-apply: 적용 버튼 없이 즉시 반영(saveConfig → naia-config-changed → App).
+								if (next === "naia-video-avatar") {
+									persistVideoAvatarSelection(nextNva);
+								} else {
+									persistConfig({
+										avatarProvider: next,
+										nvaModel: undefined,
+									});
+								}
+							}}
+						>
+							<option value="vrm">{t("settings.avatarProviderVrm")}</option>
+							<option value="naia-video-avatar">
+								{t("settings.avatarProviderVideo")}
+							</option>
+						</select>
+					</div>
+
+					{/* VRM picker — shown when avatarProvider === "vrm" */}
+					{effectiveAvatarProvider === "vrm" && (
+						<div className="settings-field">
+							<label>{t("settings.vrmModel")}</label>
+							<div className="vrm-list" data-testid="settings-vrm-list">
+								{naiaVrms.length === 0 && (
+									<span className="vrm-list-empty">
+										{t("settings.vrmEmpty")}
+									</span>
+								)}
+								{naiaVrms.map((path) => {
+									const filename = path.split(/[/\\]/).pop() ?? path;
+									const label = filename.replace(/\.vrm$/i, "");
+									const thumb = `/avatars/${filename.replace(/\.vrm$/i, ".webp")}`;
+									return (
+										<button
+											key={path}
+											type="button"
+											className={`vrm-list-item${vrmModel === path ? " vrm-list-item--active" : ""}`}
+											onClick={() => handleVrmSelect(path)}
+										>
+											<img
+												src={thumb}
+												className="vrm-list-item__thumb"
+												alt={label}
+												onError={(e) => {
+													(e.currentTarget as HTMLImageElement).style.display =
+														"none";
+												}}
+											/>
+											{label}
+										</button>
+									);
+								})}
+								{customVrms.map((path) => {
+									const label = (path.split(/[/\\]/).pop() ?? path).replace(
+										/\.vrm$/i,
+										"",
+									);
+									return (
+										<button
+											key={path}
+											type="button"
+											className={`vrm-list-item${vrmModel === path ? " vrm-list-item--active" : ""}`}
+											onClick={() => handleVrmSelect(path)}
+										>
+											{label}
+										</button>
+									);
+								})}
+							</div>
+							{/* #12/#13: 파일 추가 + 삭제 */}
+							<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+								<button
+									type="button"
+									className="voice-preview-btn"
+									onClick={() => handleImportAsset("vrm-files")}
+								>
+									{t("settings.assetImport")}
+								</button>
+								{vrmModel &&
+									(() => {
+										const fn = vrmModel.split(/[/\\]/).pop();
+										return fn ? (
+											<button
+												type="button"
+												className="voice-preview-btn"
+												style={{ color: "var(--error-color, #f44)" }}
+												onClick={() => handleDeleteAsset("vrm-files", fn)}
+											>
+												{t("settings.assetDelete")}
+											</button>
+										) : null;
+									})()}
+							</div>
+						</div>
+					)}
+
+					{/* .nva picker — shown when avatarProvider === "naia-video-avatar" */}
+					{effectiveAvatarProvider === "naia-video-avatar" && (
+						<div className="settings-field">
+							<label>{t("settings.avatarProviderVideo")}</label>
+							<div className="vrm-list">
+								{naiaNvas.length === 0 && (
+									<span className="vrm-list-empty">
+										{t("settings.nvaEmpty")}
+									</span>
+								)}
+								{naiaNvas.map((name) => (
+									<button
+										key={name}
+										type="button"
+										className={`vrm-list-item${nvaModel === name ? " vrm-list-item--active" : ""}`}
+										onClick={() => {
+											persistVideoAvatarSelection(name);
+											// #auto-apply: 즉시 반영. bare 이름 저장(절대경로 금지 — 뷰어가 경로 결합).
+										}}
+									>
+										{name}
+									</button>
+								))}
+							</div>
+							<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+								<button
+									type="button"
+									className="voice-preview-btn"
+									onClick={() => handleImportAsset("nva-files")}
+								>
+									{t("settings.folderImport")}
+								</button>
+								{nvaModel && (
+									<button
+										type="button"
+										className="voice-preview-btn"
+										style={{ color: "var(--error-color, #f44)" }}
+										onClick={() => handleDeleteAsset("nva-files", nvaModel)}
+									>
+										{t("settings.assetDelete")}
+									</button>
+								)}
+							</div>
+						</div>
+					)}
+				</>
+			)}
+			{activeSettingsTab === "persona" && (
+				<>
+					<div className="settings-section-divider">
+						<span>{t("settings.personaSection")}</span>
+					</div>
+
+					{/* 파인튜닝된 모델은 성격이 가중치에 있다. 여기서 또 얹으면 두 정의가
+					    부딪힌다. 앞으로 파인튜닝 관련 설정이 늘어나면 이 자리에 모은다. */}
+					<div className="settings-field settings-toggle-row">
+						<label htmlFor="persona-disabled-toggle">
+							{t("settings.personaDisabled")}
+						</label>
+						<input
+							id="persona-disabled-toggle"
+							type="checkbox"
+							checked={personaDisabled}
+							onChange={(e) => {
+								setPersonaDisabled(e.target.checked);
+								savePersonaFields({ personaDisabled: e.target.checked });
+							}}
+						/>
+					</div>
+					<div className="settings-hint">
+						{t("settings.personaDisabledHint")}
+					</div>
+
+					<div className="settings-field">
+						<label>{t("settings.agentName")}</label>
+						<input
+							type="text"
+							className="settings-input"
+							value={agentName}
+							disabled={personaDisabled}
+							onChange={(e) => setAgentName(e.target.value)}
+							onBlur={(e) => savePersonaFields({ agentName: e.target.value })}
+							placeholder="Naia"
+						/>
+					</div>
+					<div className="settings-field">
+						<label>{t("settings.userName")}</label>
+						<input
+							type="text"
+							className="settings-input"
+							value={userName}
+							disabled={personaDisabled}
+							onChange={(e) => setUserName(e.target.value)}
+							onBlur={(e) => savePersonaFields({ userName: e.target.value })}
+						/>
+					</div>
+					{FORMALITY_LOCALES.has(locale) && (
+						<>
+							<div className="settings-field">
+								<label>{t("settings.honorific")}</label>
+								<input
+									type="text"
+									className="settings-input"
+									value={honorific}
+									disabled={personaDisabled}
+									onChange={(e) => setHonorific(e.target.value)}
+									onBlur={(e) =>
+										savePersonaFields({ honorific: e.target.value })
+									}
+									placeholder={t("onboard.speechStyle.honorificPlaceholder")}
+								/>
+							</div>
+							<div className="settings-field">
+								<label>{t("settings.speechStyle")}</label>
+								<select
+									className="settings-select"
+									data-testid="settings-speech-style"
+									value={speechStyle}
+									disabled={personaDisabled}
+									onChange={(e) => {
+										setSpeechStyle(e.target.value);
+										savePersonaFields({ speechStyle: e.target.value });
+									}}
+								>
+									<option value="casual">
+										{t("onboard.speechStyle.casual")} (Casual)
+									</option>
+									<option value="formal">
+										{t("onboard.speechStyle.formal")} (Formal)
+									</option>
+								</select>
+							</div>
+						</>
+					)}
+
+					<div className="settings-field">
+						<label htmlFor="persona-input">{t("settings.persona")}</label>
+						<textarea
+							id="persona-input"
+							className="settings-persona-textarea"
+							value={persona}
+							onChange={(e) => setPersona(e.target.value)}
+							onBlur={(e) => savePersonaFields({ persona: e.target.value })}
+							rows={6}
+							disabled={personaDisabled}
+						/>
+						<div className="settings-hint">{t("settings.personaHint")}</div>
+					</div>
+				</>
+			)}
+			{activeSettingsTab === "profile" && (
+				<>
+					<div className="settings-section-divider">
+						<span>{t("settings.engineSection")}</span>
+					</div>
+
+					{/* 내부 슬롯/게이트 설명 카드 — 일반 사용자에게 불필요한 개발자 정보
+					    (2026-08-18 루크). DEV 빌드에서만 노출; 로그인 진입은 프로바이더
+					    선택 경로(nextain 선택 시 startLabLogin)가 담당하므로 기능 손실 없음. */}
+					{import.meta.env.DEV && (
+						<div className="settings-field" data-testid="slot-gate">
+							<label>{t("settings.slot.gate")}</label>
+							<div className="settings-hint">{t("settings.slot.gateHint")}</div>
+							<div
+								style={{
+									display: "flex",
+									gap: 8,
+									marginTop: 8,
+									flexWrap: "wrap",
+									alignItems: "center",
+								}}
+							>
+								<span data-testid="slot-gate-mode">
+									{gateMode === "naia"
+										? t("settings.slot.gateNaia")
+										: t("settings.slot.gateByo")}
+								</span>
+								{gateMode === "naia" ? (
+									<button
+										type="button"
+										data-testid="slot-apply-defaults"
+										className="voice-preview-btn"
+										onClick={handleApplyNaiaDefaults}
+									>
+										{t("settings.slot.applyDefaults")}
+									</button>
+								) : (
+									<button
+										type="button"
+										data-testid="slot-login-naia"
+										className="voice-preview-btn"
+										onClick={startLabLogin}
+									>
+										{t("settings.slot.loginNaia")}
+									</button>
+								)}
+							</div>
+						</div>
+					)}
+
+					{/* #1 통합: NAIA 계정 관리(잔액/대시보드/연결끊기) = 게이트 바로 아래.
+					    게이트가 로그인(byo 분기)을 담당; 여기는 connected 상태 UI. */}
+					{(!naiaKey || naiaKeyUnauthorized) && (
+						<div className="settings-field" data-testid="profile-naia-login">
+							<label>{t("settings.labSection")}</label>
+							<div className="settings-hint">
+								{naiaKeyUnauthorized
+									? t("settings.labKeyExpired")
+									: t("settings.labDisconnected")}
+							</div>
+							<button
+								type="button"
+								data-testid="profile-login-naia"
+								className="voice-preview-btn"
+								onClick={startLabLogin}
+							>
+								{t("settings.labConnect")}
+							</button>
+						</div>
+					)}
+
+					{naiaKey && !naiaKeyUnauthorized && (
+						<div className="settings-field" data-testid="profile-naia-account">
+							<label>{t("settings.labConnected")}</label>
+							<div className="lab-info-block">
+								{naiaUserId && (
+									<span className="lab-user-id">{naiaUserId}</span>
+								)}
+								<div className="lab-balance-row">
+									<span className="lab-balance-label">
+										{t("settings.labBalance")}
+									</span>
+									<span className="lab-balance-value">
+										{labBalanceLoading
+											? t("settings.labBalanceLoading")
+											: labBalanceError
+												? t("cost.labError")
+												: labBalance !== null
+													? `${labBalance.toFixed(2)} ${t("cost.labCredits")}`
+													: "-"}
+									</span>
+									{!labBalanceLoading && labBalanceError && (
+										// 조회 실패는 알림이고, 알림에는 다음 행동이 있어야 한다.
+										<button
+											type="button"
+											className="voice-preview-btn"
+											data-testid="lab-balance-retry"
+											onClick={() => {
+												if (naiaKey) void fetchLabBalance(naiaKey);
+											}}
+										>
+											{t("common.retry")}
+										</button>
+									)}
+								</div>
+								<div className="lab-actions-row">
+									<button
+										type="button"
+										className="voice-preview-btn"
+										onClick={() =>
+											openUrl(
+												`${getNaiaWebBaseUrl()}/${locale}/dashboard`,
+											).catch(() => {})
+										}
+									>
+										{t("settings.labDashboard")}
+									</button>
+									<button
+										type="button"
+										className="voice-preview-btn"
+										onClick={() =>
+											openUrl(`${getNaiaWebBaseUrl()}/${locale}/billing`).catch(
+												() => {},
+											)
+										}
+									>
+										{t("cost.labCharge")}
+									</button>
+									{showLabDisconnect ? (
+										<div className="reset-confirm-app" style={{ marginTop: 8 }}>
+											<p className="reset-confirm-msg">
+												{t("settings.labDisconnectConfirm")}
+											</p>
+											<div className="reset-confirm-actions">
+													<button
+														type="button"
+													className="settings-reset-btn"
+													onClick={async () => {
+														const sourceAdkPath = getAdkPath();
+														const sourceSecureStorePath = getSecureStorePath();
+														if (!sourceAdkPath) return;
+														try {
+															clearLocalVoiceAccessToken();
+															await invoke("stop_voxcpm2");
+														} catch {
+															/* already stopped */
+														}
+														if (getAdkPath() !== sourceAdkPath) return;
+														setCascadeRunning(false);
+														useCascadeAvatarStore
+															.getState()
+															.setLocalFacadeUrl(null);
+														naiaCredentialEpochRef.current += 1;
+														setNaiaKeyState("");
+														setSecureNaiaCredentialReady(false);
+														setNaiaUserIdState("");
+														setLabBalance(null);
+														setNaiaKeyUnauthorized(false);
+														// FR-LLM-LOGOUT.1: 로그인하지 않은 상태의 LLM 은 로컬이거나
+														// "LLM 없음"이다. 이미 고른 CLI·로컬 제공자는 그대로 둔다.
+														const priorConfig = loadConfig();
+														const priorMain = priorConfig
+															? effectiveMainRole(priorConfig)
+															: {};
+														const loggedOutLlm = keepsProviderWhenLoggedOut(
+															priorMain.provider,
+														)
+															? {
+																	provider: priorMain.provider ?? "",
+																	model: priorMain.model ?? "",
+																}
+															: await resolveLoggedOutLlm(priorConfig?.ollamaHost);
+														if (getAdkPath() !== sourceAdkPath) return;
+														setProvider(loggedOutLlm.provider);
+														setModel(loggedOutLlm.model);
+														setShowLabDisconnect(false);
+														if (sourceSecureStorePath)
+															await deleteSecretKeyAtPath(
+																"naiaKey",
+																sourceSecureStorePath,
+															);
+														if (getAdkPath() !== sourceAdkPath) return;
+														const current = loadConfig();
+														if (current) {
+															const loggedOutBase = {
+																...current,
+																provider: loggedOutLlm.provider,
+																model: loggedOutLlm.model,
+																ttsProvider:
+																	current.ttsProvider === "nextain"
+																		? "edge"
+																		: current.ttsProvider,
+																sttProvider:
+																	current.sttProvider === "nextain"
+																		? ""
+																		: current.sttProvider,
+																naiaKey: undefined,
+																naiaUserId: undefined,
+																																																						};
+															const loggedOutConfig = writeConfiguredLlmRole(
+																loggedOutBase,
+																"main",
+																{
+																	provider: loggedOutBase.provider,
+																	model: loggedOutBase.model,
+																},
+															);
+															saveConfig(loggedOutConfig);
+															await writeNaiaConfigAtPath(
+																loggedOutConfig as unknown as Record<
+																	string,
+																	unknown
+																>,
+																sourceAdkPath,
+															);
+															if (getAdkPath() !== sourceAdkPath) return;
+															await writeSlotsManifest(
+																loggedOutConfig,
+																undefined,
+																sourceAdkPath,
+															);
+															if (getAdkPath() !== sourceAdkPath) return;
+															await sendAuthUpdateStrict("", sourceAdkPath);
+															await reloadAgentSettings();
+														}
+													}}
+												>
+													{t("settings.labDisconnect")}
+												</button>
+												<button
+													type="button"
+													className="settings-cancel-btn"
+													onClick={() => setShowLabDisconnect(false)}
+												>
+													{t("settings.cancel")}
+												</button>
+											</div>
+										</div>
+									) : (
+										<button
+											type="button"
+											className="voice-preview-btn lab-disconnect-btn"
+											onClick={() => setShowLabDisconnect(true)}
+										>
+											{t("settings.labDisconnect")}
+										</button>
+									)}
+								</div>
+							</div>
+						</div>
+					)}
+
+					<div className="settings-field" data-testid="slot-groups">
+						<label>{t("settings.slot.groups")}</label>
+						<div className="settings-hint">{t("settings.slot.groupsHint")}</div>
+						<div
+							style={{
+								display: "grid",
+								gap: 12,
+								marginTop: 8,
+							}}
+						>
+							{SLOT_GROUPS.filter((group) => group.id !== "avatar").map(
+								(group) => (
+									<div
+										key={group.id}
+										data-testid={`slot-group-${group.id}`}
+										className="settings-card"
+									>
+										<span className="settings-card-title">
+											{t(group.labelKey as TranslationKey)}
+										</span>
+										<div className="settings-summary-grid">
+											{group.slots.map((sid) => (
+												<div
+													key={sid}
+													data-testid={`slot-${sid}`}
+													className="settings-summary-row"
+												>
+													<span className="settings-summary-key">
+														{t(SLOT_LABEL_KEYS[sid] as TranslationKey)}
+													</span>
+													{/* 슬롯 값 = 현재 상태만. 티어 추천은 아래 전용 '추천' 블록에서만
+												    표시(사용자 요구: "슬롯은 현재 상태를 보여줘야해" — 상태/추천 분리). */}
+													<span className="settings-summary-value">
+														{slotValueDisplay(sid)}
+														{(() => {
+															const st = slotLiveStatus(sid);
+															if (!st) return null;
+															return (
+																<span
+																	data-testid={`slot-status-${sid}`}
+																	style={{
+																		marginLeft: 6,
+																		fontSize: "0.85em",
+																		color:
+																			st === "running"
+																				? "var(--success-color, #3fb950)"
+																				: st === "error" || st === "blocked"
+																					? "var(--error-color, #f85149)"
+																					: "var(--warning-color, #d29922)",
+																	}}
+																>
+																	{st === "running"
+																		? `● ${t("settings.slotStatusRunning")}`
+																		: st === "error"
+																			? `✕ ${t("settings.slotStatusError")}`
+																			: st === "blocked"
+																				? `! ${t("settings.slotStatusInstallRequired")}`
+																				: `◌ ${t("settings.slotStatusStarting")}`}
+																</span>
+															);
+														})()}
+													</span>
+												</div>
+											))}
+										</div>
+										<div
+											style={{
+												display: "flex",
+												gap: 8,
+												marginTop: 8,
+												flexWrap: "wrap",
+											}}
+										>
+											{group.id === "brain" && (
+												<>
+													<button
+														type="button"
+														className="voice-preview-btn"
+														data-testid={`slot-edit-main`}
+														onClick={() => setActiveSettingsTab("brain")}
+													>
+														{t("settings.slot.editMain")}
+													</button>
+													<button
+														type="button"
+														className="voice-preview-btn"
+														data-testid={`slot-edit-models`}
+														onClick={() => setActiveSettingsTab("memory")}
+													>
+														{t("settings.slot.editModels")}
+													</button>
+												</>
+											)}
+											{group.id === "voice" && (
+												<>
+													<select
+														data-testid="profile-tts-provider"
+														aria-label={t("settings.ttsProvider")}
+														value={ttsProvider}
+														onChange={(event) =>
+															void selectProfileTtsProvider(
+																event.target.value as TtsProviderId,
+															)
+														}
+													>
+														{listTtsProviderMetas().map((providerMeta) => (
+															<option
+																key={providerMeta.id}
+																value={providerMeta.id}
+																disabled={
+																	(providerMeta.requiresNaiaKey && !naiaKey) ||
+																	(providerMeta.id === "naia-local-voice" &&
+																		(detectedVramGb == null ||
+																			detectedVramGb < 6))
+																}
+															>
+																{providerMeta.name}
+															</option>
+														))}
+													</select>
+													{ttsProvider === "naia-local-voice" && (
+														<button
+															type="button"
+															className="voice-preview-btn"
+															data-testid="profile-local-voice-toggle"
+															onClick={handleToggleCascade}
+															disabled={
+																cascadeBusy ||
+																!naiaKey ||
+																detectedVramGb == null ||
+																detectedVramGb < 6
+															}
+															aria-pressed={cascadeRunning}
+														>
+															{cascadeBusy
+																? t("settings.cascadeBusy")
+																: cascadeRunning
+																	? t("settings.cascadeStop")
+																	: t("settings.cascadeStart")}
+														</button>
+													)}
+													<button
+														type="button"
+														className="voice-preview-btn"
+														data-testid={`slot-edit-voice`}
+														onClick={() => setActiveSettingsTab("voice")}
+													>
+														{t("settings.slot.editVoice")}
+													</button>
+													{/* #507: 프로필 탭엔 실패/진행 표면이 없어 revert 가 무언이었다.
+													    선택 트랜잭션의 진행·실패·되돌림 사유를 셀렉터 옆에서 보여준다. */}
+													{(cascadeBusy ||
+														voxcpm2InstallError ||
+														cascadeMsg) && (
+														<div
+															className="settings-hint"
+															data-testid="profile-voice-status"
+															style={{
+																flexBasis: "100%",
+																overflowWrap: "anywhere",
+															}}
+														>
+															{cascadeBusy
+																? t("settings.cascadeBusy")
+																: voxcpm2InstallError || cascadeMsg}
+														</div>
+													)}
+												</>
+											)}
+											{group.id === "avatar" && (
+												<button
+													type="button"
+													className="voice-preview-btn"
+													data-testid={`slot-edit-avatar`}
+													onClick={() => setActiveSettingsTab("avatar")}
+												>
+													{t("settings.slot.editAvatar")}
+												</button>
+											)}
+										</div>
+									</div>
+								),
+							)}
+						</div>
+					</div>
+
+					{/* engine-core-summary 제거(2026-06-30): slot-groups 두뇌 그룹과 100% 중복
+					    (동일 Main/Sub/Embedding + 동일 brain/memory 편집 네비). 중복 카드 정리. */}
+
+					{/* FR-1(2026-07-01): GPU 프로파일 편집을 두뇌 → 프로파일 탭으로 이관.
+					    "이 기기가 어떻게 서빙하나(로컬 GPU / 원격 cascade)"는 프로파일 개념. */}
+					{false && (
+						<div className="settings-field">
+							<label htmlFor="local-gpu-tier">
+								{t("settings.localGpuProfile")}
+							</label>
+							<select
+								id="local-gpu-tier"
+								value={localGpuTier}
+								disabled={!naiaKey}
+								onChange={(e) => {
+									// R3/R4/R5: 선택 = 스테이징(즉시 persist 안 함) + 로컬 슬롯 스테이징 +
+									// 백엔드 warm(대기). "적용"(저장)에서 실제 앱에 커밋.
+									handleSelectLocalTier(e.target.value as typeof localGpuTier);
+								}}
+							>
+								<option value="off">{t("settings.engineLocalOff")}</option>
+								{/* "자동" 옵션 제거(2026-07-15 루크 "자동 없애던지"): auto 가 숨긴 미검증
+							    티어(NVA 아바타 포함)를 골라 프로파일 의도를 배반했다. 명시 선택만 제공.
+							    저장된 구 "auto" 값은 하위호환 해석(resolveActiveTier)만 유지. */}
+								{VRAM_TIERS.filter((tier) => !tier.hidden).map((tier) => (
+									// hidden = 실기 미검증 티어 비노출 (2026-07-15 루크 — 잘못 골라 무음/포화 방지).
+									// 저장된 hidden 티어 id 는 로직·하위호환 유지(선택지만 안 보임).
+									<option
+										key={tier.id}
+										value={tier.id}
+										disabled={
+											detectedVramGb == null || detectedVramGb < tier.minVramGb
+										}
+									>
+										{t(vramTierLabelKey(tier.id))}
+									</option>
+								))}
+							</select>
+							<div className="settings-hint" data-testid="local-profile-hint">
+								{!naiaKey
+									? t("settings.localProfileLoginRequired")
+									: activeLocalTier
+										? t("settings.localGpuActiveHint").replace(
+												"{capabilities}",
+												tierProvidedCapabilities(activeLocalTier!).join(", "),
+											)
+										: t("settings.localGpuHint")}
+							</div>
+							{/* R4: 로컬 프로파일 선택 시 백엔드 warm(대기) 상태. */}
+							{naiaKey &&
+								localGpuTier !== "off" &&
+								(cascadeBusy || cascadeMsg) && (
+									<div
+										className="settings-hint"
+										data-testid="local-warm-status"
+									>
+										{cascadeBusy
+											? `⏳ ${t("settings.cascadeBusy")}`
+											: cascadeRunning
+												? `✓ ${t("settings.cascadeStarted")}`
+												: cascadeMsg}
+										{voxcpm2Progress &&
+											!cascadeRunning &&
+											((progress: NonNullable<typeof voxcpm2Progress>) => {
+												const total = progress.total ?? 0;
+												const isDownload =
+													progress.phase === "download" && total > 0;
+												const pct = isDownload
+													? Math.min(
+															100,
+															Math.round(
+																((progress.downloaded ?? 0) / total) * 100,
+															),
+														)
+													: Math.max(
+															0,
+															Math.min(100, Math.round(progress.percent ?? 0)),
+														);												// 진행 문구는 로케일이 정한다. 예전에는 여기서 한국어인지만 보고
+												// 골랐고, 나머지 열두 언어 사용자는 영어를 봤다.
+												const label = isDownload
+													? `${t("voice.install.downloading")} ${Math.round(
+															(progress.downloaded ?? 0) / 1048576,
+														)} / ${Math.round(total / 1048576)} MiB`
+													: (progress.label ?? progress.step ?? t("voice.install.installing"));
+												return (
+													<div
+														className="voxcpm2-install-progress"
+														data-testid="voxcpm2-install-progress"
+														data-percent={pct}
+													>
+														<div className="voxcpm2-install-progress-label">
+															{label} — {pct}%
+														</div>
+														<progress value={pct} max={100} />
+													</div>
+												);
+											})(voxcpm2Progress!)}
+									</div>
+								)}
+						</div>
+					)}
+
+					{/* 배타 티어(8G: 로컬 LLM · 아바타 · 둘다) 로컬 집중 택1. 음성=클라우드. FR-3: 로그인 필요. */}
+					{/* 슬롯 커버리지 요약 — 개발자용 내부 정보 (2026-08-18 루크). DEV 전용. */}
+					{import.meta.env.DEV && (
+						<div
+							className="settings-field"
+							data-testid="engine-capability-summary"
+						>
+							<label>{t("settings.engineCapabilities")}</label>
+							<div className="settings-hint">
+								{t("settings.engineCapabilitiesHint")}
+							</div>
+							<ul className="settings-summary-list">
+								{capabilityStatus.map((item) => (
+									<li key={item}>{item}</li>
+								))}
+								<li>
+									{t("settings.engineSupplements")}:{" "}
+									{capabilitySlots.supplements.length > 0
+										? capabilitySlots.supplements.join(", ")
+										: t("settings.engineNone")}
+								</li>
+							</ul>
+						</div>
+					)}
+				</>
+			)}
+			{activeSettingsTab === "brain" && (
+				<>
+					<div className="settings-section-divider">
+						<span>{t("settings.aiSection")}</span>
+					</div>
+
+					<div className="settings-field">
+						<label htmlFor="provider-select">{t("settings.provider")}</label>
+						<select
+							id="provider-select"
+							value={provider}
+							onChange={(e) =>
+								handleProviderChange(e.target.value as ProviderId)
+							}
+						>
+							{LLM_PROVIDERS.map((p) => (
+								<option key={p.id} value={p.id} disabled={p.disabled}>
+									{p.name}
+									{isRecommendedLocalValue(activeLocalTier, "main", p.id)
+										? ` · ${t("settings.tierRecommendBadge")}`
+										: ""}
+								</option>
+							))}
+						</select>
+						{slotRecommendation(activeLocalTier, "main") && (
+							<div className="settings-hint" data-testid="main-tier-hint">
+								{t("settings.tierRecommendSummary")}: ollama (
+								{t("settings.tierRecommendLocalTag")})
+							</div>
+						)}
+					</div>
+
+					{/* API key — shown before model selector so user can enter key first */}
+					{provider === "codex" && (
+						<div className="settings-field" data-testid="codex-readiness">
+							<span>{t("settings.codexReadiness")}</span>
+							<div className="settings-hint">
+								{t("settings.codexReadinessHint")}
+							</div>
+							<div className="settings-row codex-readiness-actions">
+								<span aria-live="polite" data-testid="codex-readiness-status">
+									{t(CODEX_PREFLIGHT_LABELS[codexPreflightStatus])}
+								</span>
+								<button
+									type="button"
+									className="btn-secondary"
+									data-testid="codex-readiness-check"
+									disabled={codexPreflightStatus === "checking"}
+									onClick={() => void checkCodexReadiness()}
+								>
+									{t("settings.codexReadinessCheck")}
+								</button>
+							</div>
+						</div>
+					)}
+
+					{provider === "grok" && (
+						<div className="settings-field" data-testid="grok-readiness">
+							<span>{t("settings.grokReadiness")}</span>
+							<div className="settings-hint">
+								{t("settings.grokReadinessHint")}
+							</div>
+							<div className="settings-row grok-readiness-actions">
+								<span aria-live="polite" data-testid="grok-readiness-status">
+									{t(GROK_PREFLIGHT_LABELS[grokPreflightStatus])}
+								</span>
+								<button
+									type="button"
+									className="btn-secondary"
+									data-testid="grok-readiness-check"
+									disabled={grokPreflightStatus === "checking"}
+									onClick={() => void checkGrokReadiness()}
+								>
+									{t("settings.grokReadinessCheck")}
+								</button>
+							</div>
+						</div>
+					)}
+
+					{provider === "claude-code-cli" && (
+						<div className="settings-field" data-testid="claude-readiness">
+							<span>{t("settings.claudeReadiness")}</span>
+							<div className="settings-hint">
+								{t("settings.claudeReadinessHint")}
+							</div>
+							<div className="settings-row claude-readiness-actions">
+								<span aria-live="polite" data-testid="claude-readiness-status">
+									{t(CLAUDE_PREFLIGHT_LABELS[claudePreflightStatus])}
+								</span>
+								<button
+									type="button"
+									className="btn-secondary"
+									data-testid="claude-readiness-check"
+									disabled={claudePreflightStatus === "checking"}
+									onClick={() => void checkClaudeReadiness()}
+								>
+									{t("settings.claudeReadinessCheck")}
+								</button>
+							</div>
+						</div>
+					)}
+
+					{provider !== "nextain" &&
+						(!isApiKeyOptional(provider) || provider === "ollama") && (
+							<div className="settings-field">
+								<label htmlFor="apikey-input">{t("settings.apiKey")}</label>
+								<input
+									id="apikey-input"
+									type="password"
+									value={apiKey}
+									onChange={(e) => {
+										setApiKey(e.target.value);
+										setError("");
+									}}
+									placeholder={
+										hasStoredApiKey
+											? "•••••••• (저장됨 — 변경하려면 입력)"
+											: "sk-..."
+									}
+								/>
+							</div>
+						)}
+
+					{provider === "ollama" && (
+						<div className="settings-field">
+							<label>Ollama Host</label>
+							<input
+								type="text"
+								value={ollamaHost}
+								onChange={(e) => setOllamaHost(e.target.value)}
+								onBlur={(e) => persistConfig({ ollamaHost: e.target.value })}
+								placeholder={DEFAULT_OLLAMA_HOST}
+							/>
+							<div className="settings-hint">
+								{ollamaConnected
+									? `연결됨 — ${(dynamicModels.ollama ?? []).length}개 모델`
+									: "연결 안 됨 — Ollama 서버가 실행 중인지 확인하세요"}
+							</div>
+						</div>
+					)}
+					{provider === "vllm" && (
+						<div className="settings-field">
+							<label>vLLM Host</label>
+							<input
+								type="text"
+								value={vllmHost}
+								onChange={(e) => setVllmHost(e.target.value)}
+								onBlur={(e) => persistConfig({ vllmHost: e.target.value })}
+								placeholder={DEFAULT_VLLM_HOST}
+							/>
+							<div className="settings-hint">
+								{vllmConnected
+									? `연결됨 — ${(dynamicModels.vllm ?? []).length}개 모델`
+									: "연결 안 됨 — vLLM 서버가 실행 중인지 확인하세요"}
+							</div>
+						</div>
+					)}
+					<div className="settings-field">
+						<label htmlFor="model-select">{t("settings.model")}</label>
+						{provider === "nextain" && !hideModelPicker ? (
+							<>
+								<label htmlFor="model-sort-mode">
+									{t("settings.modelSort")}
+								</label>
+								<select
+									id="model-sort-mode"
+									data-testid="model-sort-mode"
+									value={modelSortMode}
+									onChange={(event) => {
+										const nextMode = event.target.value as ModelSortMode;
+										setModelSortMode(nextMode);
+										persistConfig({ modelSortMode: nextMode });
+									}}
+								>
+									<option value="price">{t("settings.modelSortPrice")}</option>
+									<option value="performance">
+										{t("settings.modelSortPerformance")}
+									</option>
+								</select>
+								{modelSortMode === "price" ? (
+									<div
+										className="settings-hint"
+										data-testid="model-price-sort-basis"
+									>
+										{t("settings.modelSortPriceBasis")}
+									</div>
+								) : (
+									<div
+										className="settings-hint"
+										data-testid="model-performance-sort-basis"
+									>
+										{t("settings.modelSortPerformanceBasis")}
+									</div>
+								)}
+							</>
+						) : null}
+						{provider === "ollama" ? (
+							<>
+								<input
+									id="model-select"
+									list="ollama-model-options"
+									value={model}
+									onChange={(event) => setModel(event.target.value)}
+								/>
+								<datalist id="ollama-model-options">
+									{displayedProviderModels
+										.filter(
+											(candidate) => !candidate.capabilities.includes("asr"),
+										)
+										.map((candidate) => (
+											<option key={candidate.id} value={candidate.id} />
+										))}
+								</datalist>
+							</>
+						) : hideModelPicker ? (
+							// 모델이 하나뿐 → 선택기 대신 그 모델을 정적 텍스트로만 보여 준다.
+							<div id="model-select" data-testid="model-single">
+								{singleProviderModel
+									? formatModelLabel(singleProviderModel)
+									: (selectedModelMeta?.label ?? model)}
+							</div>
+						) : (
+							<select
+								key={`model-select-${modelSortMode}-${displayedProviderModels.map((candidate) => candidate.id).join(":")}`}
+								id="model-select"
+								value={hasSelectedModel ? model : "__custom__"}
+								onChange={(e) => {
+									if (e.target.value === "__custom__") return;
+									setModel(e.target.value);
+									// UC-MODEL-SELECT contract: persist the selection immediately so the gRPC
+									// agent loads THIS model. Previously only Save persisted → a stale model
+									// (e.g. an omni gemini-2.5-flash-live from a prior voice session) survived.
+									// Skip while a nextain login is pending (naia_auth_complete persists then).
+									if (!(provider === "nextain" && !naiaKey)) {
+										const persistedConfig = loadConfig();
+										const legacySelection = applyModelSelectionToConfig(
+											persistedConfig as Record<string, unknown> | null,
+											provider,
+											e.target.value,
+										);
+										const persistedMainRole = persistedConfig
+											? readConfiguredLlmRoles(persistedConfig).main
+											: undefined;
+										const mainRole: LlmRoleConfig = {
+											provider,
+											model: e.target.value,
+											...(persistedMainRole?.provider === provider &&
+											persistedMainRole.credentialRef !== undefined
+												? { credentialRef: persistedMainRole.credentialRef }
+												: {}),
+											...(persistedMainRole?.provider === provider &&
+											persistedMainRole.baseUrl !== undefined
+												? { baseUrl: persistedMainRole.baseUrl }
+												: {}),
+										};
+										const nextSel = writeConfiguredLlmRole(
+											legacySelection as unknown as AppConfig,
+											"main",
+											mainRole,
+										);
+										saveConfig(
+											nextSel as unknown as Parameters<typeof saveConfig>[0],
+										);
+										void writeNaiaConfig(
+											nextSel as unknown as Record<string, unknown>,
+										);
+									}
+									// When switching to an omni model, set default voice if not already set
+									const newMeta = providerModels.find(
+										(m) => m.id === e.target.value,
+									);
+									if (
+										newMeta?.capabilities.includes("omni") &&
+										newMeta.voices?.length
+									) {
+										const currentVoiceValid = newMeta.voices.some(
+											(v) => v.id === voice,
+										);
+										if (!currentVoiceValid) {
+											setVoice(newMeta.voices[0].id);
+										}
+									}
+								}}
+							>
+								{!hasSelectedModel && model ? (
+									<option value="__custom__">{`${model}${isSelectedAsr ? " 🎤" : ""} (현재값)`}</option>
+								) : null}
+								{displayedProviderModels
+									.filter((m) => !m.capabilities.includes("asr"))
+									.map((m) => (
+										<option key={m.id} value={m.id}>
+											{formatModelLabel(m)}
+										</option>
+									))}
+							</select>
+						)}
+						<div className="settings-hint">
+							{provider === "nextain" && selectedModelMeta?.pricing ? (
+								<span style={{ color: "var(--accent-color, #64a0ff)" }}>
+									{t("settings.pricingPerMillionTokens")}:{" "}
+									{t("settings.priceInput")} $
+									{selectedModelMeta.pricing[0].toFixed(3)} ·{" "}
+									{t("settings.priceOutput")} $
+									{selectedModelMeta.pricing[1].toFixed(3)}
+									{selectedModelMeta.cachePricing ? (
+										<>
+											{" · "}
+											{t("settings.priceCacheRead")}{" "}
+											{selectedModelMeta.cachePricing.read === null
+												? "—"
+												: `$${selectedModelMeta.cachePricing.read.toFixed(3)}`}
+											{" · "}
+											{t("settings.priceCacheWrite")}{" "}
+											{selectedModelMeta.cachePricing.write === null
+												? "—"
+												: `$${selectedModelMeta.cachePricing.write.toFixed(3)}`}
+										</>
+									) : null}
+								</span>
+							) : provider === "nextain" ? (
+								t("settings.pricingUnavailable")
+							) : (
+								(selectedModelMeta?.label ?? model)
+							)}
+						</div>
+					</div>
+
+					{/* Omni model voice selection */}
+					{isSelectedOmni && omniVoices && omniVoices.length > 0 && (
+						<div className="settings-field">
+							<label htmlFor="omni-voice-select">
+								{t("settings.naiaVoice")}
+							</label>
+							<div className="voice-picker">
+								<select
+									id="omni-voice-select"
+									value={voice}
+									onChange={(e) => {
+										setVoice(e.target.value);
+										if (existing)
+											saveConfig({ ...existing, voice: e.target.value });
+									}}
+								>
+									{omniVoices.map((v) => (
+										<option key={v.id} value={v.id}>
+											{v.label}
+										</option>
+									))}
+								</select>
+								<button
+									type="button"
+									className="voice-preview-btn"
+									onClick={handleVoicePreview}
+									disabled={isPreviewing}
+								>
+									{isPreviewing
+										? t("settings.voicePreviewing")
+										: t("settings.voicePreview")}
+								</button>
+							</div>
+						</div>
+					)}
+
+					{/* Naia Local: address of the user's own omni-24g container.
+			    Reuses the logged-in key (no key input); voice starts on the voice
+			    button (lazy connect). Loopback may be ws://; remote must be wss://. */}
+					{provider === "nextain" && model === "naia-local" && (
+						<div className="settings-field">
+							<label>{t("settings.naiaLocalUrl")}</label>
+							<input
+								type="text"
+								value={naiaLocalUrl}
+								placeholder={DEFAULT_NAIA_LOCAL_URL}
+								onChange={(e) => {
+									setNaiaLocalUrl(e.target.value);
+									if (existing)
+										saveConfig({
+											...existing,
+											naiaLocalUrl: e.target.value.trim() || undefined,
+										});
+								}}
+							/>
+							<span className="settings-hint">
+								{t("settings.naiaLocalUrlHint")}
+							</span>
+						</div>
+					)}
+
+					{/* vLLM provider: voice mode uses /ws endpoint on the same host */}
+					{provider === "vllm" && (
+						<div className="settings-field">
+							<span className="settings-hint">
+								음성 버튼 → <code>ws://[vLLM Host]/ws</code> 자동 연결
+								(MiniCPM-o audio output)
+							</span>
+						</div>
+					)}
+
+					{/* LLM options: tools + thinking (moved from general tab) */}
+					<div className="settings-field settings-toggle-row">
+						<label htmlFor="tools-toggle">{t("settings.enableTools")}</label>
+						<input
+							id="tools-toggle"
+							type="checkbox"
+							checked={enableTools}
+							onChange={(e) => {
+								setEnableTools(e.target.checked);
+								persistConfig({ enableTools: e.target.checked });
+							}}
+						/>
+					</div>
+					{enableTools && <DevicePairingSection />}
+					<div className="settings-field" data-testid="thinking-level-section">
+						<label id="thinking-level-label">
+							{t("settings.thinkingLevel")}
+						</label>
+						<div
+							role="radiogroup"
+							aria-labelledby="thinking-level-label"
+							style={{
+								display: "flex",
+								gap: "4px",
+								width: "100%",
+								marginTop: "4px",
+							}}
+						>
+							{THINKING_LEVELS.map((level) => {
+								const active = thinkingLevel === level;
+								const label =
+									level === "off"
+										? t("settings.thinkingLevelOff")
+										: level === "low"
+											? t("settings.thinkingLevelLow")
+											: t("settings.thinkingLevelHigh");
+								return (
+									<button
+										key={level}
+										type="button"
+										role="radio"
+										aria-checked={active}
+										tabIndex={active ? 0 : -1}
+										data-testid={`thinking-level-${level}`}
+										onClick={() => handleThinkingChange(level)}
+										onKeyDown={(e) => handleThinkingKeyDown(e, level)}
+										style={{
+											flex: "1 1 0",
+											minWidth: 0,
+											padding: "6px 8px",
+											borderRadius: "4px",
+											border: active
+												? "1px solid var(--accent, #2563eb)"
+												: "1px solid var(--border-color, #e2e8f0)",
+											backgroundColor: active
+												? "var(--accent-bg, rgba(37, 99, 235, 0.12))"
+												: "var(--bg-surface, var(--espresso, #ffffff))",
+											color: active
+												? "var(--accent, #2563eb)"
+												: "var(--text-primary, var(--cream, #0f172a))",
+											fontWeight: active ? 600 : 400,
+											fontSize: "13px",
+											cursor: "pointer",
+											textAlign: "center",
+											whiteSpace: "nowrap",
+											overflow: "hidden",
+											textOverflow: "ellipsis",
+											transition: "all 0.15s ease",
+										}}
+									>
+										{label}
+									</button>
+								);
+							})}
+						</div>
+						<div className="settings-hint" style={{ marginTop: "4px" }}>
+							{t("settings.thinkingLevelHint")}
+						</div>
+					</div>
+
+					{/* #502 (FR-ENV-ATTENTION.4): 표면 목록에는 사용자의 터미널 이름이 들어간다.
+					    무엇이 나이아에게 가는지 사용자가 보고 고를 수 있어야 한다. */}
+					<div className="settings-field">
+						<label htmlFor="environment-awareness">
+							{t("settings.environmentAwareness")}
+						</label>
+						<select
+							id="environment-awareness"
+							value={environmentAwareness}
+							onChange={(e) => {
+								const next = e.target.value as EnvironmentAwareness;
+								setEnvironmentAwareness(next);
+								persistConfig({ environmentAwareness: next });
+								// 즉시 반영한다 — 다시 켤 때까지 기다리게 하지 않는다.
+								// 전달 여부를 확인한다. 버리면 사용자가 껐는데 도구 선언이 뇌에
+								// 남거나, 켰는데 나이아에게 도구가 없는 상태를 아무도 모른다
+								// (2026-08-28 16차 적대리뷰 지적). 켜는 쪽은 대화 턴마다 다시
+								// 등록하므로 실패해도 다음 턴에 복구된다.
+								if (next === "off") {
+									environmentSession.unwatch();
+									sendAppSkillsClear(ENVIRONMENT_APP_ID, { awaitAck: true })
+										.then((ok) => {
+											// 확인값을 상태에 반영한다. 로그로만 쓰면 셸이 낡은 참을
+											// 들고 있게 된다 (2026-08-28 18차 적대리뷰 지적).
+											noteEnvironmentClear(ok);
+											if (!ok)
+												Logger.warn(
+													"SettingsTab",
+													"environment skill clear not delivered",
+													{},
+												);
+										})
+										.catch(() => noteEnvironmentClear(false));
+								} else {
+									// #611: keep observation for always/auto, but never advertise
+									// skill_environment to the model.
+									sendAppSkillsClear(ENVIRONMENT_APP_ID, { awaitAck: true })
+										.then((ok) => {
+											noteEnvironmentClear(ok);
+											if (!ok)
+												Logger.warn(
+													"SettingsTab",
+													"environment skill clear not delivered",
+													{},
+												);
+										})
+										.catch(() => noteEnvironmentClear(false));
+								}
+							}}
+						>
+							<option value="off">
+								{t("settings.environmentAwarenessOff")}
+							</option>
+							<option value="auto">
+								{t("settings.environmentAwarenessAuto")}
+							</option>
+							<option value="always">
+								{t("settings.environmentAwarenessAlways")}
+							</option>
+						</select>
+						<span className="settings-hint">
+							{t("settings.environmentAwarenessHint")}
+						</span>
+					</div>
+					<div className="settings-field settings-toggle-row">
+						<label htmlFor="environment-terminal-input">
+							{t("settings.environmentTerminalInput")}
+						</label>
+						<input
+							id="environment-terminal-input"
+							type="checkbox"
+							checked={environmentTerminalInput}
+							disabled={environmentAwareness === "off"}
+							onChange={(e) => {
+								setEnvironmentTerminalInput(e.target.checked);
+								persistConfig({ environmentTerminalInput: e.target.checked });
+							}}
+						/>
+					</div>
+
+					<div className="settings-actions">
+						<button
+							type="button"
+							className="settings-save-btn"
+							onClick={handleSave}
+						>
+							{saved ? t("settings.saved") : t("settings.save")}
+						</button>
+					</div>
+				</>
+			)}
+
+			{activeSettingsTab === "voice" && (
+				<>
+					<div className="settings-section-divider">
+						<span>{t("settings.voiceSection")}</span>
+					</div>
+
+					{/* TTS enable — top of voice section for visibility */}
+					<div className="settings-field settings-toggle-row">
+						<label htmlFor="tts-toggle">{t("settings.ttsEnabled")}</label>
+						<input
+							id="tts-toggle"
+							type="checkbox"
+							checked={ttsEnabled}
+							onChange={(e) => {
+								setTtsEnabled(e.target.checked);
+								persistConfig({ ttsEnabled: e.target.checked });
+							}}
+						/>
+					</div>
+
+					{/* STT — 항상 노출(사용자 결정 2026-07-02): omni 내장 모델이어도 외부/로컬
+							    STT를 옵션으로 열어둔다. 로컬 Whisper 등이 무료 STT 대비 정확도·프라이버시
+							    이점(free 대비 우위). capability(needsExternalStt)는 이제 '숨김'이 아니라
+							    omni일 때 '선택' 안내로만 반영. */}
+					{
+						<>
+							{/* omni 등 음성 내장 모델일 때: STT는 '선택'임을 안내(숨기지 않음). */}
+							{!capabilitySlots.needsExternalStt && (
+								<div
+									className="settings-field"
+									data-testid="stt-omni-optional-hint"
+								>
+									<span className="settings-hint">
+										{t("settings.sttOmniOptionalHint")}
+									</span>
+								</div>
+							)}
+							{/* Voice status summary — 외부 STT가 실제 필요한(텍스트 모델) 경우에만 설정
+									    진행 사다리를 표시. omni는 STT가 '선택'이라(위 안내로 충분) sttProvider
+									    기본값("nextain")과 무관하게 숨김 — "STT 설정 필요"가 '선택' 안내와 모순 방지. */}
+							{capabilitySlots.needsExternalStt && (
+								<div
+									className="settings-field"
+									data-testid="voice-status-summary"
+									style={{
+										fontSize: "0.85em",
+										opacity: 0.8,
+										lineHeight: 1.6,
+									}}
+								>
+									{!sttProvider && (
+										<div>{t("settings.voiceStatusSttNeeded")}</div>
+									)}
+									{sttProvider && sttNeedsLocalModel && !sttModel && (
+										<div>{t("settings.voiceStatusModelNeeded")}</div>
+									)}
+									{sttProvider &&
+										(!sttNeedsLocalModel || sttModel) &&
+										!ttsEnabled && (
+										<div>{t("settings.voiceStatusTtsOff")}</div>
+									)}
+									{sttProvider &&
+										(!sttNeedsLocalModel || sttModel) &&
+										ttsEnabled && (
+										<div style={{ color: "var(--success-color, #4caf50)" }}>
+											{t("settings.voiceStatusReady")}
+										</div>
+									)}
+								</div>
+							)}
+
+							{/* STT Provider */}
+							<div
+								className="settings-field"
+								data-testid="stt-provider-section"
+							>
+								<label>{t("settings.sttProvider")}</label>
+								<select
+									value={sttProvider}
+									onChange={(e) => {
+										const next = e.target.value as SttProviderId;
+										setSttProvider(next);
+										setSttModel("");
+										persistConfig({ sttProvider: next, sttModel: "" });
+									}}
+								>
+									<option value="">{t("settings.sttNone")}</option>
+									{listSttProviders().map((p) => (
+										<option
+											key={p.id}
+											value={p.id}
+											disabled={p.requiresNaiaKey && !naiaKey}
+										>
+											{p.name}
+											{p.pricing ? ` - ${p.pricing}` : ""}
+											{p.requiresNaiaKey && !naiaKey
+												? ` (${t("settings.ttsNaiaRequired")})`
+												: ""}
+										</option>
+									))}
+								</select>
+							</div>
+							{/* STT Model — current selection + manage button (offline engines only) */}
+							{/* vLLM ASR: endpoint URL + ASR model picker */}
+							{sttProvider === "vllm" && (
+								<>
+									<div className="settings-field">
+										<label>vLLM STT Host</label>
+										<input
+											type="text"
+											value={vllmSttHost}
+											onChange={(e) => {
+												setVllmSttHost(e.target.value);
+												if (existing)
+													saveConfig({
+														...existing,
+														vllmSttHost: e.target.value,
+													});
+											}}
+											placeholder={DEFAULT_VLLM_HOST}
+										/>
+									</div>
+									{(() => {
+										const asrModels = vllmSttModels;
+										if (asrModels.length === 0)
+											return (
+												<div className="settings-field">
+													<span className="settings-hint">
+														ASR 모델 불러오는 중... (Host URL 확인)
+													</span>
+												</div>
+											);
+										return (
+											<div className="settings-field">
+												<label>ASR 모델</label>
+												<select
+													value={existing?.vllmSttModel ?? ""}
+													onChange={(e) => {
+														if (existing)
+															saveConfig({
+																...existing,
+																vllmSttModel: e.target.value,
+															});
+													}}
+												>
+													{asrModels.map((m) => (
+														<option key={m.id} value={m.id}>
+															{m.label} 🎤
+														</option>
+													))}
+												</select>
+											</div>
+										);
+									})()}
+								</>
+							)}
+
+							{(sttProvider === "vosk" || sttProvider === "whisper") && (
+								<div className="settings-field">
+									<label>{t("settings.sttCurrentModel")}</label>
+									<div
+										style={{
+											display: "flex",
+											alignItems: "center",
+											gap: "8px",
+										}}
+									>
+										<span style={{ fontSize: "0.9em" }}>
+											{sttModel
+												? (sttModels.find((m) => m.modelId === sttModel)
+														?.modelName ?? sttModel)
+												: "—"}
+										</span>
+										<button
+											type="button"
+											className="onboarding-next-btn"
+											style={{ fontSize: "0.8em", padding: "4px 12px" }}
+											onClick={() => setSttModelModalOpen(true)}
+										>
+											{t("settings.sttManageModels")}
+										</button>
+									</div>
+								</div>
+							)}
+						</>
+					}
+
+					{/* TTS Provider selector */}
+					<div className="settings-field">
+						<label htmlFor="tts-provider-select">
+							{t("settings.ttsProvider")}
+						</label>
+						<select
+							id="tts-provider-select"
+							data-testid="gateway-tts-provider"
+							value={ttsProvider}
+							onChange={async (e) => {
+								const next = e.target.value as TtsProviderId;
+								if (next === "naia-local-voice") {
+									await selectProfileTtsProvider(next);
+									return;
+								}
+								setTtsProvider(next);
+								setDynamicTtsVoices([]);
+								persistConfig({ ttsProvider: next });
+								setGatewayTtsApiKey("");
+								// naia-local-voice: 로컬 cascade façade(:8910, OpenAI 표면)로 기본값
+								// 채움 → host 비어있으면 합성이 자동으로 로컬 façade 를 가리킴.
+								// Reset voice to provider default
+								const meta = listTtsProviderMetas().find((p) => p.id === next);
+								if (meta?.voices?.[0]) {
+									persistTtsVoice(meta.voices[0].id);
+								} else if (next === "edge") {
+									// Edge voice will be selected from gateway/hardcoded list
+									persistTtsVoice("");
+								} else if (next === "vllm") {
+									// 로컬 음성: 고정 voice 목록 없음(클로닝). stale 클라우드 voice id 방지로
+									// "default" 고정 — 음색은 RefAudioSection(ref audio)이 담당.
+									persistTtsVoice("default");
+								}
+							}}
+						>
+							{listTtsProviderMetas().map((p) => (
+								<option
+									key={p.id}
+									value={p.id}
+									disabled={
+										(p.requiresNaiaKey && !naiaKey) ||
+										(p.id === "naia-local-voice" &&
+											(detectedVramGb == null || detectedVramGb < 6))
+									}
+								>
+									{p.name}
+									{p.pricing ? ` - ${p.pricing}` : ""}
+									{p.requiresNaiaKey && !naiaKey
+										? ` (${t("settings.ttsNaiaRequired")})`
+										: ""}
+									{isRecommendedLocalValue(activeLocalTier, "tts", p.id)
+										? ` · ${t("settings.tierRecommendBadge")}`
+										: ""}
+								</option>
+							))}
+						</select>
+						{slotRecommendation(activeLocalTier, "tts") && (
+							<div className="settings-hint" data-testid="tts-tier-hint">
+								{t("settings.tierRecommendSummary")}: naia-local-voice (
+								{t("settings.tierRecommendLocalTag")})
+							</div>
+						)}
+					</div>
+					{voxcpm2InstallError && (
+						<div
+							className="settings-field voxcpm2-install-error"
+							data-testid="voxcpm2-install-error"
+							role="alert"
+						>
+							<span className="settings-hint">⚠️ {voxcpm2InstallError}</span>
+						</div>
+					)}
+					{ttsProvider === "naia-local-voice" && (
+						<div className="settings-field" data-testid="local-voice-toggle">
+							<label>{t("settings.localVoiceControl")}</label>
+							<button
+								type="button"
+								className="voice-preview-btn"
+								onClick={handleToggleCascade}
+								disabled={
+									cascadeBusy ||
+									!naiaKey ||
+									detectedVramGb == null ||
+									detectedVramGb < 6
+								}
+								aria-pressed={cascadeRunning}
+							>
+								{cascadeBusy
+									? t("settings.cascadeBusy")
+									: cascadeRunning
+										? t("settings.cascadeStop")
+										: t("settings.cascadeStart")}
+							</button>
+							{cascadeMsg && (
+								<div className="settings-hint" data-testid="cascade-msg">
+									{cascadeMsg}
+								</div>
+							)}
+							{voxcpm2Progress &&
+								!cascadeRunning &&
+								((progress: NonNullable<typeof voxcpm2Progress>) => {
+									const total = progress.total ?? 0;
+									const isDownload = progress.phase === "download" && total > 0;
+									const pct = isDownload
+										? Math.min(
+												100,
+												Math.round(((progress.downloaded ?? 0) / total) * 100),
+											)
+										: Math.max(
+												0,
+												Math.min(100, Math.round(progress.percent ?? 0)),
+											);									// 진행 문구는 로케일이 정한다. 예전에는 여기서 한국어인지만 보고
+									// 골랐고, 나머지 열두 언어 사용자는 영어를 봤다.
+									const label = isDownload
+										? `${t("voice.install.downloading")} ${Math.round(
+												(progress.downloaded ?? 0) / 1048576,
+											)} / ${Math.round(total / 1048576)} MiB`
+										: (progress.label ?? progress.step ?? t("voice.install.installing"));
+									return (
+										<div
+											className="voxcpm2-install-progress"
+											data-testid="voxcpm2-install-progress"
+											data-percent={pct}
+										>
+											<div className="voxcpm2-install-progress-label">
+												{label} — {pct}%
+											</div>
+											<progress value={pct} max={100} />
+										</div>
+									);
+								})(voxcpm2Progress!)}
+							{voxcpm2Installation && !voxcpm2Installation.canStart && (
+								<div
+									className="settings-hint"
+									data-testid="local-voice-installation-status"
+								>
+									{t("settings.localVoiceInstallRequired")}
+								</div>
+							)}
+							{voiceMigrationNotice && (
+								<div
+									className="settings-hint"
+									data-testid="local-voice-migration-notice"
+								>
+									{t("settings.localVoiceMigrationNotice")}
+									<button
+										type="button"
+										className="voice-preview-btn"
+										data-testid="local-voice-migration-restore"
+										onClick={async () => {
+											if (await ensureLocalVoiceReady()) {
+												setVoiceMigrationNotice(false);
+											}
+										}}
+										disabled={
+											cascadeBusy ||
+											detectedVramGb == null ||
+											detectedVramGb < 6
+										}
+									>
+										{t("settings.localVoiceMigrationRestore")}
+									</button>
+								</div>
+							)}
+							<div className="settings-hint">
+								{detectedVramGb != null && detectedVramGb >= 6
+									? t("settings.localVoiceEngineHint")
+									: t("settings.localVoiceVramRequired")}
+							</div>
+							{voiceGpuChoiceMeaningful && (
+								<div className="settings-field">
+									<label htmlFor="local-voice-gpu">
+										{t("settings.localVoiceGpu")}
+									</label>
+									<select
+										id="local-voice-gpu"
+										value={
+											existing?.localVoiceGpuIndex == null
+												? ""
+												: String(existing.localVoiceGpuIndex)
+										}
+										onChange={(event) => {
+											if (!existing) return;
+											const raw = event.target.value;
+											const next = { ...existing };
+											if (raw === "") delete next.localVoiceGpuIndex;
+											else next.localVoiceGpuIndex = Number(raw);
+											saveConfig(next);
+										}}
+									>
+										<option value="">{t("settings.localVoiceGpuAuto")}</option>
+										{voiceGpus.map((gpu) => (
+											<option key={gpu.index} value={String(gpu.index)}>
+												{`GPU ${gpu.index} — ${Math.round(gpu.freeMib / 1024)}GB / ${Math.round(gpu.totalMib / 1024)}GB`}
+											</option>
+										))}
+									</select>
+									<div className="settings-hint">
+										{t("settings.localVoiceGpuHint")}
+									</div>
+								</div>
+							)}
+						</div>
+					)}
+
+					{/* vLLM TTS: host URL input */}
+					{(ttsProvider === "vllm" || ttsProvider === "naia-local-voice") && (
+						<div className="settings-field">
+							<label>
+								{ttsProvider === "naia-local-voice"
+									? "Voice Host"
+									: "vLLM TTS Host"}
+							</label>
+							<input
+								type="text"
+								value={vllmTtsHost}
+								onChange={(e) => {
+									setVllmTtsHost(e.target.value);
+									if (existing)
+										saveConfig({
+											...existing,
+											vllmTtsHost: e.target.value,
+										});
+								}}
+								placeholder={
+									ttsProvider === "naia-local-voice"
+										? DEFAULT_LOCAL_VOICE_HOST
+										: DEFAULT_VLLM_HOST
+								}
+							/>
+							<div className="settings-hint">
+								{ttsProvider === "naia-local-voice"
+									? t("settings.localVoiceEngineHint")
+									: "Free (local) — e.g. Kokoro"}
+							</div>
+						</div>
+					)}
+
+					{/* TTS Voice picker — dynamic based on provider */}
+					{(() => {
+						const providerMeta = listTtsProviderMetas().find(
+							(p) => p.id === ttsProvider,
+						);
+						// Edge: use locale-based hardcoded voice list
+						if (ttsProvider === "edge") {
+							const voices = getEdgeVoicesForLocale(locale);
+							return voices.length > 0 ? (
+								<div className="settings-field">
+									<label htmlFor="tts-voice-select">
+										{t("settings.ttsVoice")}
+									</label>
+									<div className="voice-picker">
+										<select
+											id="tts-voice-select"
+											data-testid="gateway-tts-voice"
+											value={ttsVoice}
+											onChange={(e) => persistTtsVoice(e.target.value)}
+										>
+											{voices.map((v) => (
+												<option key={v} value={v}>
+													{v}
+												</option>
+											))}
+										</select>
+										<button
+											type="button"
+											className="voice-preview-btn"
+											onClick={handleVoicePreview}
+											disabled={isPreviewing}
+										>
+											{isPreviewing
+												? t("settings.voicePreviewing")
+												: t("settings.voicePreview")}
+										</button>
+									</div>
+								</div>
+							) : null;
+						}
+						// Other providers: use dynamic voices (if fetched) or static registry voices
+						const voiceList =
+							dynamicTtsVoices.length > 0
+								? dynamicTtsVoices
+								: (providerMeta?.voices ?? []);
+						if (voiceList.length > 0) {
+							return (
+								<div className="settings-field">
+									<label htmlFor="tts-voice-select">
+										{t("settings.ttsVoice")}
+									</label>
+									<div className="voice-picker">
+										<select
+											id="tts-voice-select"
+											value={ttsVoice}
+											onChange={(e) => persistTtsVoice(e.target.value)}
+										>
+											{voiceList.map((v) => (
+												<option key={v.id} value={v.id}>
+													{v.label}
+												</option>
+											))}
+										</select>
+										<button
+											type="button"
+											className="voice-preview-btn"
+											onClick={handleVoicePreview}
+											disabled={isPreviewing}
+										>
+											{isPreviewing
+												? t("settings.voicePreviewing")
+												: t("settings.voicePreview")}
+										</button>
+									</div>
+								</div>
+							);
+						}
+						return null;
+					})()}
+
+					{/* Voice Reference (naia-anyllm #31, plan §7) — naia-omni only */}
+					{supportsRefAudio && (
+						<RefAudioSection
+							ensureLocalVoiceReady={ensureLocalVoiceReady}
+							hideEngineStartControl
+						/>
+					)}
+
+					{/* 오디오 장치 */}
+					<div className="settings-section-divider">
+						<span>오디오 장치</span>
+					</div>
+
+					{/* 마이크 + 스피커 2-column layout */}
+					<div className="audio-device-col">
+						<label>마이크 (입력 장치)</label>
+						<DeviceSelect
+							value={sttInputDeviceId}
+							options={audioInputDevices.map((d) => ({
+								value: d.deviceId,
+								label:
+									sanitizeDeviceLabel(d.label) ||
+									`마이크 ${d.deviceId.slice(0, 8)}`,
+							}))}
+							onChange={(v) => {
+								setSttInputDeviceId(v);
+								if (existing)
+									saveConfig({ ...existing, sttInputDeviceId: v || undefined });
+							}}
+						/>
+						<div className="audio-device-test-row">
+							<button
+								type="button"
+								className="onboarding-next-btn"
+								style={{ fontSize: "0.8em", padding: "4px 12px" }}
+								onClick={micTestActive ? stopMicTest : startMicTest}
+							>
+								{micTestActive ? "중지" : "마이크 테스트"}
+							</button>
+							{micTestActive && (
+								<div className="mic-level-bar-outer">
+									<div
+										className="mic-level-bar-inner"
+										style={{ width: `${Math.min(100, micTestLevel)}%` }}
+									/>
+								</div>
+							)}
+						</div>
+					</div>
+
+					<div className="audio-device-col">
+						<label>스피커 (출력 장치)</label>
+						<DeviceSelect
+							value={ttsOutputDeviceId}
+							options={audioOutputDevices.map((d) => ({
+								value: d.deviceId,
+								label:
+									sanitizeDeviceLabel(d.label) ||
+									`스피커 ${d.deviceId.slice(0, 8)}`,
+							}))}
+							onChange={(v) => {
+								setTtsOutputDeviceId(v);
+								if (existing)
+									saveConfig({
+										...existing,
+										ttsOutputDeviceId: v || undefined,
+									});
+							}}
+							placeholder="기본 장치"
+						/>
+						<button
+							type="button"
+							className="onboarding-next-btn"
+							style={{
+								fontSize: "0.8em",
+								padding: "4px 12px",
+								marginTop: "6px",
+							}}
+							onClick={playTestBeep}
+						>
+							스피커 테스트
+						</button>
+					</div>
+					<div className="settings-actions">
+						<button
+							type="button"
+							className="settings-save-btn"
+							onClick={handleSave}
+							disabled={selectedModelMeta?.comingSoon ?? false}
+							title={
+								selectedModelMeta?.comingSoon
+									? t("settings.comingSoon")
+									: undefined
+							}
+						>
+							{saved ? t("settings.saved") : t("settings.save")}
+						</button>
+					</div>
+				</>
+			)}
+			{activeSettingsTab === "memory" && (
+				<>
+					<div className="settings-section-divider">
+						<span>{t("settings.modelsEmbedding")}</span>
+					</div>
+
+					{/* ── Embedding (의미검색) ── */}
+					<div className="settings-field">
+						<label>{t("settings.modelsEmbedding")}</label>
+						<div className="settings-hint">
+							{t("settings.modelsEmbeddingHint")}
+						</div>
+						<div
+							style={{
+								display: "flex",
+								flexDirection: "column",
+								gap: "8px",
+								marginTop: "4px",
+							}}
+						>
+							{(
+								[
+									["none", t("settings.memoryEmbeddingNone")],
+									["offline", t("settings.memoryEmbeddingOffline")],
+									["vllm", t("settings.memoryEmbeddingVllm")],
+									["ollama", t("settings.memoryEmbeddingOllama")],
+									["naia", t("settings.memoryEmbeddingNaia")],
+								] as const
+							).map(([val, label]) => (
+								<label
+									key={val}
+									style={{ display: "flex", alignItems: "center", gap: "6px" }}
+								>
+									<input
+										type="radio"
+										name="memory-embedding"
+										value={val}
+										checked={memoryEmbeddingProvider === val}
+										onChange={() => {
+											setMemoryEmbeddingProvider(val);
+											persistConfig({ memoryEmbeddingProvider: val });
+										}}
+									/>
+									{label}
+								</label>
+							))}
+						</div>
+						{memoryEmbeddingProvider === "offline" && (
+							<div style={{ marginTop: "8px" }}>
+								<label>{t("settings.memoryOfflineModelSelect")}</label>
+								<div
+									style={{
+										display: "flex",
+										flexDirection: "column",
+										gap: "8px",
+										marginTop: "4px",
+										marginBottom: "8px",
+									}}
+								>
+									{(
+										[
+											[
+												"all-MiniLM-L6-v2",
+												t("settings.memoryOfflineModelLight"),
+											],
+											[
+												"all-mpnet-base-v2",
+												t("settings.memoryOfflineModelAccurate"),
+											],
+											[
+												"multilingual-e5-large",
+												t("settings.memoryOfflineModelMultilingual"),
+											],
+											[
+												"paraphrase-multilingual-MiniLM-L12-v2",
+												t("settings.memoryOfflineModelMultilingualLite"),
+											],
+										] as const
+									).map(([val, label]) => (
+										<label
+											key={val}
+											style={{
+												display: "flex",
+												alignItems: "center",
+												gap: "6px",
+											}}
+										>
+											<input
+												type="radio"
+												name="memory-offline-model"
+												value={val}
+												checked={memoryOfflineModel === val}
+												onChange={() => {
+													setMemoryOfflineModel(val);
+													persistConfig({ memoryOfflineModel: val });
+												}}
+											/>
+											{label}
+										</label>
+									))}
+								</div>
+								<label>{t("settings.memoryEmbeddingDevice")}</label>
+								<div style={{ display: "flex", gap: "12px", marginTop: "4px" }}>
+									{(
+										[
+											["cpu", t("settings.memoryEmbeddingDeviceCpu")],
+											["gpu", t("settings.memoryEmbeddingDeviceGpu")],
+											["auto", t("settings.memoryEmbeddingDeviceAuto")],
+										] as const
+									).map(([val, label]) => (
+										<label
+											key={val}
+											style={{
+												display: "flex",
+												alignItems: "center",
+												gap: "6px",
+											}}
+										>
+											<input
+												type="radio"
+												name="memory-embedding-device"
+												value={val}
+												checked={memoryEmbeddingDevice === val}
+												onChange={() => {
+													setMemoryEmbeddingDevice(val);
+													persistConfig({ memoryEmbeddingDevice: val });
+												}}
+											/>
+											{label}
+										</label>
+									))}
+								</div>
+								<div className="settings-hint">
+									{t("settings.memoryEmbeddingDeviceHint")}
+								</div>
+							</div>
+						)}
+						{(memoryEmbeddingProvider === "vllm" ||
+							memoryEmbeddingProvider === "ollama") && (
+							<div
+								style={{
+									marginTop: "8px",
+									display: "flex",
+									flexDirection: "column",
+									gap: "6px",
+								}}
+							>
+								<input
+									type="text"
+									value={memoryEmbeddingBaseUrl}
+									onChange={(e) => setMemoryEmbeddingBaseUrl(e.target.value)}
+									onBlur={(e) =>
+										persistConfig({ memoryEmbeddingBaseUrl: e.target.value })
+									}
+									placeholder="http://localhost:11434"
+								/>
+								<input
+									type="password"
+									value={memoryEmbeddingApiKey}
+									onChange={(e) => setMemoryEmbeddingApiKey(e.target.value)}
+									placeholder="sk-..."
+								/>
+								<input
+									type="text"
+									value={memoryEmbeddingModel}
+									onChange={(e) => setMemoryEmbeddingModel(e.target.value)}
+									onBlur={(e) =>
+										persistConfig({ memoryEmbeddingModel: e.target.value })
+									}
+									placeholder="text-embedding-ada-002"
+								/>
+							</div>
+						)}
+						{/* naia 임베딩: 계정 미연결 시 안내(parity) */}
+						{memoryEmbeddingProvider === "naia" && !naiaKey && (
+							<div className="settings-field">
+								<span className="settings-hint">
+									⚠ {t("settings.memoryNaiaRequired")}
+								</span>
+							</div>
+						)}
+					</div>
+
+					<SmallLlmSection
+						key={smallLlmRev}
+						config={loadConfig()}
+						naiaKeyPresent={!!naiaKey}
+						gatewayHttpUrl={LAB_GATEWAY_URL}
+						onPersist={(next) => {
+							persistConfig({
+								llmRoles: next.llmRoles,
+								memoryLlmProvider: next.memoryLlmProvider,
+								memoryLlmModel: next.memoryLlmModel,
+								memoryLlmBaseUrl: next.memoryLlmBaseUrl,
+								memoryLlmCredentialRef: next.memoryLlmCredentialRef,
+								memorySurfacing: next.memorySurfacing,
+								memorySurfacingLevel: next.memorySurfacingLevel,
+								memorySurfacingJudge: next.memorySurfacingJudge,
+							});
+							setSmallLlmRev((n) => n + 1);
+						}}
+					/>
+
+					<div className="settings-actions">
+						<button
+							type="button"
+							className="settings-save-btn"
+							onClick={handleSave}
+						>
+							{saved ? t("settings.saved") : t("settings.save")}
+						</button>
+					</div>
+				</>
+			)}
+			{activeSettingsTab === "knowledge" && <KnowledgeSettingsTab />}
+						{activeSettingsTab === "skills" && (
+				<Suspense fallback={null}>
+					<SkillsTab>
+						<RadioDjSettingsCard
+							value={proactiveSpeechSettings}
+							onSave={saveProactiveSpeechSettings}
+						/>
+					</SkillsTab>
+				</Suspense>
+			)}
+			{activeSettingsTab === "memory" && (
+				<>
+					<div>
+						<div className="settings-section-divider">
+							<span>{t("settings.memorySection")}</span>
+						</div>
+
+						{/* Memory adapter */}
+						<div className="settings-field">
+							<label>{t("settings.memoryAdapter")}</label>
+							<div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
+								{(
+									[
+										["local", t("settings.memoryAdapterLocal")],
+										["qdrant", t("settings.memoryAdapterQdrant")],
+									] as const
+								).map(([val, label]) => (
+									<label
+										key={val}
+										style={{
+											display: "flex",
+											alignItems: "center",
+											gap: "6px",
+										}}
+									>
+										<input
+											type="radio"
+											name="memory-adapter"
+											value={val}
+											checked={memoryAdapter === val}
+											onChange={() => {
+												setMemoryAdapter(val);
+												persistConfig({ memoryAdapter: val });
+											}}
+										/>
+										{label}
+									</label>
+								))}
+							</div>
+						</div>
+
+						{/* Qdrant fields */}
+						{memoryAdapter === "qdrant" && (
+							<>
+								<div className="settings-field">
+									<label>{t("settings.qdrantUrl")}</label>
+									<input
+										type="text"
+										value={qdrantUrl}
+										onChange={(e) => setQdrantUrl(e.target.value)}
+										onBlur={(e) => persistConfig({ qdrantUrl: e.target.value })}
+										placeholder="http://localhost:6333"
+									/>
+								</div>
+								<div className="settings-field">
+									<label>{t("settings.qdrantApiKey")}</label>
+									<input
+										type="password"
+										value={qdrantApiKey}
+										onChange={(e) => setQdrantApiKey(e.target.value)}
+										placeholder="..."
+									/>
+								</div>
+							</>
+						)}
+
+						{/* Backup section — 구현 검증 전까지 비활성. */}
+						<div className="settings-field">
+							<label>{t("settings.memoryBackup")}</label>
+							<span className="settings-hint">
+								{t("settings.memoryBackupComingSoon")}
+							</span>
+							<input
+								type="password"
+								disabled
+								data-testid="memory-backup-password"
+								value={backupPassword}
+								onChange={(e) => setBackupPassword(e.target.value)}
+								placeholder={t("settings.memoryBackupPassword")}
+							/>
+							<div style={{ display: "flex", gap: "8px", marginTop: "8px" }}>
+								<button
+									type="button"
+									disabled
+									data-testid="memory-backup-export"
+									onClick={async () => {
+										setBackupStatus("exporting");
+										setBackupError("");
+										try {
+											const blob = await exportMemoryBackup(backupPassword);
+											const url = URL.createObjectURL(
+												new Blob([blob as BlobPart], {
+													type: "application/octet-stream",
+												}),
+											);
+											const a = document.createElement("a");
+											a.href = url;
+											a.download = "naia-memory-backup.bin";
+											a.click();
+											URL.revokeObjectURL(url);
+											setBackupStatus("done");
+											setTimeout(() => setBackupStatus("idle"), 2000);
+										} catch (err) {
+											setBackupStatus("error");
+											setBackupError(String(err));
+										}
+									}}
+								>
+									{backupStatus === "exporting"
+										? "..."
+										: t("settings.memoryBackupExport")}
+								</button>
+								<button
+									type="button"
+									disabled
+									onClick={async () => {
+										const pw = backupPassword;
+										const fileInput = document.createElement("input");
+										fileInput.type = "file";
+										fileInput.accept = ".bin,.bak";
+										fileInput.onchange = async () => {
+											const file = fileInput.files?.[0];
+											if (!file) return;
+											setBackupStatus("importing");
+											setBackupError("");
+											try {
+												const arrayBuffer = await file.arrayBuffer();
+												await importMemoryBackup(
+													new Uint8Array(arrayBuffer),
+													pw,
+												);
+												setBackupStatus("done");
+												setTimeout(() => setBackupStatus("idle"), 2000);
+											} catch (err) {
+												setBackupStatus("error");
+												setBackupError(String(err));
+											}
+										};
+										fileInput.click();
+									}}
+								>
+									{backupStatus === "importing"
+										? "..."
+										: t("settings.memoryBackupImport")}
+								</button>
+							</div>
+							{backupStatus === "done" && (
+								<span
+									className="settings-hint"
+									style={{ color: "var(--success-color, #4caf50)" }}
+								>
+									✓
+								</span>
+							)}
+							{backupStatus === "error" && (
+								<span
+									className="settings-hint"
+									style={{ color: "var(--error-color, #f44336)" }}
+								>
+									{backupError}
+								</span>
+							)}
+						</div>
+
+						{/* Memory stats */}
+						{backupNote && <div className="settings-field"><span role="status" className="settings-hint">{backupNote}</span></div>}
+						{facts.length > 0 && (
+							<div className="settings-field">
+								<span className="settings-hint">
+									{t("settings.memoryStats")}:{" "}
+									{t("settings.memoryFactCount").replace(
+										"{{count}}",
+										String(facts.length),
+									)}
+								</span>
+							</div>
+						)}
+
+						{facts.length === 0 ? (
+							<div className="settings-field">
+								<span className="settings-hint">
+									{t("settings.factsEmpty")}
+								</span>
+							</div>
+						) : (
+							<div className="facts-list">
+								{facts.map((f) => (
+									<div key={f.id} className="fact-item">
+										<div className="fact-content">
+											<span className="fact-key">{f.content}</span>
+											{f.entities.length > 0 && (
+												<span className="fact-value">
+													{f.entities.join(", ")}
+												</span>
+											)}
+										</div>
+										<button
+											type="button"
+											className="fact-delete-btn"
+											onClick={async () => {
+												// 기억은 지우면 되돌릴 수 없다
+												// (UC-QUALITY-DESTRUCTIVE-AFFORDANCE).
+												if (!globalThis.confirm(t("memory.deleteFactConfirm")))
+													return;
+												try {
+													const path = factList.path;
+													if (!path || path !== getAdkPath() || !(await deleteAgentFact(f.id, path)))
+														throw new Error("unconfirmed");
+													setFactList((prev) => prev === factList
+														? { path, rows: prev.rows.filter((x) => x.id !== f.id) }
+														: prev);
+												} catch (err) {
+													setError("기억 삭제를 확인하지 못했습니다. 기억 목록을 다시 열어 확인해 주세요.");
+													Logger.warn(
+														"SettingsTab",
+														"Failed to delete memory",
+														{
+															error: String(err),
+														},
+													);
+												}
+											}}
+										>
+											{t("settings.factDelete")}
+										</button>
+									</div>
+								))}
+							</div>
+						)}
+					</div>
+					{/* qdrantApiKey needs Save (keychain write) */}
+					<div className="settings-actions">
+						<button
+							type="button"
+							className="settings-save-btn"
+							onClick={handleSave}
+						>
+							{saved ? t("settings.saved") : t("settings.save")}
+						</button>
+					</div>
+				</>
+			)}
+			{activeSettingsTab === "general" && (
+				<>
+					{/* Agent health check (#296) */}
+					<div className="settings-field" data-testid="agent-health-section">
+						<label>{t("settings.agentHealth")}</label>
+						<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+							<span
+								className={`agent-health-status agent-health-status--${agentHealthStatus}`}
+								data-testid="agent-health-status"
+							>
+								{agentHealthStatus === "idle" && t("settings.agentHealthIdle")}
+								{agentHealthStatus === "checking" &&
+									t("settings.agentHealthChecking")}
+								{agentHealthStatus === "healthy" &&
+									t("settings.agentHealthHealthy")}
+								{agentHealthStatus === "unhealthy" &&
+									t("settings.agentHealthUnhealthy")}
+							</span>
+							{agentHealthCheckedAt && (
+								<span
+									className="agent-health-time"
+									style={{
+										fontSize: "0.75em",
+										color: "var(--text-muted, #888)",
+									}}
+								>
+									{agentHealthCheckedAt.toLocaleTimeString()}
+								</span>
+							)}
+							<button
+								type="button"
+								className="voice-preview-btn"
+								title="agent-health-check-btn"
+								data-testid="agent-health-check-btn"
+								onClick={async () => {
+									setAgentHealthStatus("checking");
+									try {
+										const healthy = await invoke<boolean>("gateway_health");
+										setAgentHealthStatus(healthy ? "healthy" : "unhealthy");
+									} catch {
+										setAgentHealthStatus("unhealthy");
+									}
+									setAgentHealthCheckedAt(new Date());
+								}}
+							>
+								{t("settings.agentHealthCheck")}
+							</button>
+						</div>
+					</div>
+
+					{allowedTools.length > 0 && (
+						<div
+							className="settings-field"
+							data-testid="allowed-tools-section"
+						>
+							<label>
+								{t("settings.allowedTools")} ({allowedTools.length})
+							</label>
+							<ul
+								data-testid="allowed-tools-list"
+								style={{
+									listStyle: "none",
+									margin: "6px 0",
+									padding: 0,
+									display: "flex",
+									flexDirection: "column",
+									gap: 6,
+								}}
+							>
+								{allowedTools.map((name) => (
+									<li
+										key={name}
+										data-testid={`allowed-tool-${name}`}
+										style={{
+											display: "flex",
+											gap: 8,
+											alignItems: "center",
+											justifyContent: "space-between",
+										}}
+									>
+										<code style={{ overflowWrap: "anywhere" }}>{name}</code>
+										<button
+											type="button"
+											className="voice-preview-btn"
+											data-testid={`revoke-allowed-tool-${name}`}
+											onClick={() => {
+												removeAllowedTool(name);
+												setAllowedTools((prev) =>
+													prev.filter((tool) => tool !== name),
+												);
+											}}
+										>
+											{t("settings.revokeAllowedTool")}
+										</button>
+									</li>
+								))}
+							</ul>
+							<button
+								type="button"
+								className="voice-preview-btn"
+								data-testid="clear-allowed-tools-btn"
+								onClick={() => {
+									clearAllowedTools();
+									setAllowedTools([]);
+								}}
+							>
+								{t("settings.clearAllowedTools")}
+							</button>
+						</div>
+					)}
+				</>
+			)}
+			{activeSettingsTab === "general" && (
+				<>
+					{/* Log viewer (#297) — NAIA 계정은 profile 탭으로 이동 (#1 통합) */}
+					<div className="settings-field" data-testid="log-viewer-section">
+						<label>{t("settings.logViewer")}</label>
+						<div
+							className="lab-actions-row"
+							style={{ flexWrap: "wrap", gap: "6px" }}
+						>
+							{(["naia.log", "agent-stderr.log"] as const).map((file) => (
+								<button
+									key={file}
+									type="button"
+									className="voice-preview-btn"
+									onClick={async () => {
+										try {
+											const logDir = await invoke<string>("get_log_dir");
+											await invoke("open_log_in_editor", {
+												path: `${logDir}/${file}`,
+											});
+										} catch (e) {
+											Logger.warn("SettingsTab", "[log-viewer] open failed", {
+												error: String(e),
+											});
+										}
+									}}
+								>
+									{file}
+								</button>
+							))}
+							<button
+								type="button"
+								className="voice-preview-btn"
+								data-testid="log-viewer-btn"
+								onClick={async () => {
+									try {
+										const logDir = await invoke<string>("get_log_dir");
+										await openPath(logDir);
+									} catch (e) {
+										Logger.warn("SettingsTab", "[log-viewer] open failed", {
+											error: String(e),
+										});
+										setError(t("settings.logViewerOpenFailed"));
+									}
+								}}
+							>
+								{t("settings.logViewerOpen")}
+							</button>
+						</div>
+					</div>
+
+					<div className="settings-danger-zone">
+						{showResetConfirm ? (
+							<div className="reset-confirm-app">
+								<p className="reset-confirm-msg">
+									{t("settings.resetConfirm")}
+								</p>
+								<label className="reset-confirm-checkbox">
+									<input
+										type="checkbox"
+										checked={resetClearHistory}
+										onChange={(e) => setResetClearHistory(e.target.checked)}
+									/>
+									{t("settings.resetClearHistory")}
+								</label>
+								<div className="reset-confirm-actions">
+									<button
+										type="button"
+										className="settings-reset-btn"
+										onClick={executeReset}
+									>
+										{t("settings.resetExecute")}
+									</button>
+									<button
+										type="button"
+										className="settings-cancel-btn"
+										onClick={() => {
+											setShowResetConfirm(false);
+										}}
+									>
+										{t("settings.cancel")}
+									</button>
+								</div>
+							</div>
+						) : (
+							<button
+								type="button"
+								className="settings-reset-btn"
+								onClick={handleReset}
+							>
+								{t("settings.reset")}
+							</button>
+						)}
+					</div>
+
+					<VersionFooter />
+
+					<AboutSection />
+				</>
+			)}
+
+			{/* STT Model Manager Modal — root-level (triggered from brain tab) */}
+			{sttModelModalOpen && (
+				<div
+					className="app-modal-overlay"
+					onClick={() => setSttModelModalOpen(false)}
+				>
+					<div
+						className="sync-dialog-card"
+						style={{
+							maxWidth: "520px",
+							maxHeight: "85vh",
+							overflow: "auto",
+						}}
+						onClick={(e) => e.stopPropagation()}
+					>
+						<h3>{t("settings.sttModelManagerTitle")}</h3>
+						{sttModels
+							.filter((m) => m.engine === sttProvider)
+							.map((m) => (
+								<div
+									key={m.modelId}
+									className="stt-model-row"
+									style={{
+										display: "flex",
+										alignItems: "center",
+										justifyContent: "space-between",
+										gap: "8px",
+										padding: "5px 0",
+										borderBottom: "1px solid var(--border-color, #333)",
+									}}
+								>
+									<div style={{ flex: 1, minWidth: 0 }}>
+										<div
+											style={{
+												display: "flex",
+												alignItems: "center",
+												gap: "6px",
+											}}
+										>
+											<input
+												type="radio"
+												name="stt-model-modal"
+												value={m.modelId}
+												checked={sttModel === m.modelId}
+												disabled={!m.downloaded || !m.ready}
+												onChange={() => setSttModel(m.modelId)}
+											/>
+											<strong style={{ fontSize: "0.9em" }}>
+												{m.modelName}
+											</strong>
+											{m.downloaded && (
+												<span
+													style={{
+														color: "var(--success-color, #4caf50)",
+														fontSize: "0.75em",
+													}}
+												>
+													✓
+												</span>
+											)}
+										</div>
+										<div
+											style={{
+												fontSize: "0.75em",
+												opacity: 0.7,
+												marginLeft: "22px",
+											}}
+										>
+											{m.language === "multilingual"
+												? t("settings.sttLangMultilingual")
+												: m.language}{" "}
+											· {m.sizeMb}MB
+											{m.wer && m.wer !== "—" ? ` · WER ${m.wer}` : ""}
+											{m.description &&
+												` · ${
+													(
+														{
+															"Fast, low quality. Not recommended for Korean.":
+																t("settings.sttDescWhisperTiny"),
+															"Similar quality to Vosk small.": t(
+																"settings.sttDescWhisperBase",
+															),
+															"Noticeable improvement over Vosk.": t(
+																"settings.sttDescWhisperSmall",
+															),
+															"Recommended. Good accuracy for Korean.": t(
+																"settings.sttDescWhisperMedium",
+															),
+															"Best quality. Large download.": t(
+																"settings.sttDescWhisperLarge",
+															),
+														} as Record<string, string>
+													)[m.description] || m.description
+												}`}
+										</div>
+									</div>
+									<div style={{ flexShrink: 0, display: "flex", gap: "4px" }}>
+										{!m.downloaded &&
+											m.ready &&
+											sttDownloading !== m.modelId && (
+												<button
+													type="button"
+													style={{
+														fontSize: "0.8em",
+														padding: "2px 8px",
+														cursor: "pointer",
+													}}
+													onClick={() => handleSttModelDownload(m.modelId)}
+												>
+													{t("settings.sttModelDownload")}
+												</button>
+											)}
+										{!m.downloaded && !m.ready && (
+											<span style={{ fontSize: "0.75em", opacity: 0.5 }}>
+												{t("settings.sttModelNotReady")}
+											</span>
+										)}
+										{sttDownloading === m.modelId && (
+											<span style={{ fontSize: "0.8em" }}>
+												{sttDownloadProgress}%
+											</span>
+										)}
+										{m.downloaded && (
+											<button
+												type="button"
+												style={{
+													fontSize: "0.8em",
+													padding: "2px 8px",
+													cursor: "pointer",
+													color: "var(--error-color, #f44)",
+												}}
+												onClick={() => handleSttModelDelete(m.modelId)}
+											>
+												{t("settings.sttModelDelete")}
+											</button>
+										)}
+									</div>
+								</div>
+							))}
+						<div className="sync-dialog-actions" style={{ marginTop: "12px" }}>
+							<button
+								type="button"
+								className="onboarding-next-btn"
+								onClick={() => setSttModelModalOpen(false)}
+							>
+								OK
+							</button>
+						</div>
+					</div>
+				</div>
+			)}
+
+			{syncDialogOpen && (
+				<div className="sync-dialog-overlay">
+					<div className="sync-dialog-card">
+						<h3>{t("settings.labSyncDialog.title")}</h3>
+						<p>{t("settings.labSyncDialog.message")}</p>
+						<div className="sync-dialog-actions">
+							<button
+								type="button"
+								className="onboarding-next-btn"
+								onClick={handleSyncDialogApply}
+							>
+								{t("settings.labSyncDialog.useOnline")}
+							</button>
+							<button
+								type="button"
+								className="onboarding-back-btn"
+								onClick={() => {
+									setSyncDialogOpen(false);
+									setSyncDialogOnlineConfig(null);
+								}}
+							>
+								{t("settings.labSyncDialog.keepLocal")}
+							</button>
+						</div>
+					</div>
+				</div>
+			)}
+		</div>
+	);
+}
+
+function AboutSection() {
+	return (
+		<div className="settings-about">
+			<div className="settings-section-divider">
+				<span>About</span>
+			</div>
+			<div className="settings-about__body">
+				<p className="settings-about__desc">{t("about.desc1")}</p>
+				<div className="settings-about__alpha-badge">⚠ Alpha</div>
+				<p className="settings-about__desc">{t("about.desc2")}</p>
+				<div className="settings-about__links">
+					<a
+						href="https://github.com/nextain/naia-shell"
+						target="_blank"
+						rel="noopener noreferrer"
+						className="settings-about__link"
+						onClick={(e) => {
+							e.preventDefault();
+							import("@tauri-apps/plugin-opener").then(({ openUrl }) =>
+								openUrl("https://github.com/nextain/naia-shell"),
+							);
+						}}
+					>
+						{t("about.linkGithub")}
+					</a>
+					<a
+						href="https://discord.com/invite/FGYJN7auty"
+						target="_blank"
+						rel="noopener noreferrer"
+						className="settings-about__link"
+						onClick={(e) => {
+							e.preventDefault();
+							import("@tauri-apps/plugin-opener").then(({ openUrl }) =>
+								openUrl("https://discord.com/invite/FGYJN7auty"),
+							);
+						}}
+					>
+						{t("about.linkDiscord")}
+					</a>
+					<a
+						href="https://github.com/sponsors/nextain"
+						target="_blank"
+						rel="noopener noreferrer"
+						className="settings-about__link settings-about__link--sponsor"
+						onClick={(e) => {
+							e.preventDefault();
+							import("@tauri-apps/plugin-opener").then(({ openUrl }) =>
+								openUrl("https://github.com/sponsors/nextain"),
+							);
+						}}
+					>
+						{t("about.linkSponsor")}
+					</a>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function VersionFooter() {
+	const [appVersion, setAppVersion] = useState("");
+	const [updateStatus, setUpdateStatus] = useState<
+		"idle" | "checking" | "upToDate" | "available" | "failed"
+	>("idle");
+	const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+
+	useEffect(() => {
+		import("@tauri-apps/api/app")
+			.then(({ getVersion }) => getVersion())
+			.then(setAppVersion)
+			.catch(() => {});
+	}, []);
+
+	const handleCheckUpdate = async () => {
+		setUpdateStatus("checking");
+		try {
+			const info = await checkForUpdate();
+			if (info) {
+				setUpdateInfo(info);
+				setUpdateStatus("available");
+			} else {
+				setUpdateStatus("upToDate");
+			}
+		} catch {
+			setUpdateStatus("failed");
+		}
+	};
+
+	const handleInstall = async () => {
+		if (!updateInfo) return;
+		try {
+			await updateInfo.installFn();
+		} catch {
+			setUpdateStatus("failed");
+		}
+	};
+
+	return (
+		<div className="version-footer">
+			<span className="version-footer-text">
+				{t("update.version")} {appVersion || "—"}
+			</span>
+			{updateStatus === "idle" && (
+				<button
+					type="button"
+					className="version-footer-btn"
+					onClick={handleCheckUpdate}
+				>
+					{t("update.checkNow")}
+				</button>
+			)}
+			{updateStatus === "checking" && (
+				<span className="version-footer-status">{t("update.checking")}</span>
+			)}
+			{updateStatus === "upToDate" && (
+				<span className="version-footer-status">{t("update.upToDate")}</span>
+			)}
+			{updateStatus === "available" && updateInfo && (
+				<button
+					type="button"
+					className="version-footer-btn"
+					onClick={handleInstall}
+				>
+					{t("update.now")} ({updateInfo.version})
+				</button>
+			)}
+			{updateStatus === "failed" && (
+				<span className="version-footer-status">{t("update.failed")}</span>
+			)}
+		</div>
+	);
+}

@@ -185,6 +185,17 @@ func TestReviewPresencePoll(t *testing.T) {
 	if follow["session"] != id2 || follow["rows"] == nil {
 		t.Fatal("follow failed")
 	}
+	// A busy phone may have already received the updated catalog. Once idle,
+	// the follow still needs the correct selection in that same catalog.
+	w := httptest.NewRecorder()
+	showHistory(w, httptest.NewRequest("POST", "/poll", nil), request{
+		Session: id, Rev: first["rev"].(string), Catalog: first["catalog"].(string),
+		Sync: &syncPresence{Client: strings.Repeat("d", 36), Follow: true},
+	})
+	var out obj
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || out["session"] != id2 || out["sessions"] == nil || out["rows"] == nil {
+		t.Fatal("follow with stable catalog dropped the selected destination")
+	}
 }
 
 func TestReviewGreeting(t *testing.T) {

@@ -259,9 +259,6 @@ func showHistory(w http.ResponseWriter, r *http.Request, q request) {
 	}
 	catalog := version([]byte(key.String()))
 	out := obj{"catalog": catalog, "session": id, "portrait": activePortrait()}
-	if r.URL.Path != "/poll" || catalog != q.Catalog || q.Session != id {
-		out["sessions"] = list
-	}
 	pc := desktopStatus()
 	if q.Sync != nil && q.Sync.Follow && !q.Sync.Busy && pc != nil && pc.Session != id {
 		for _, item := range list {
@@ -306,9 +303,13 @@ func showHistory(w http.ResponseWriter, r *http.Request, q request) {
 			}
 		}
 	}
+	// Follow and deletion can change the destination even with an unchanged catalog.
+	if r.URL.Path != "/poll" || catalog != q.Catalog || q.Session != out["session"] {
+		out["sessions"] = list
+	}
 	if r.Context().Err() == nil {
 		if q.Sync != nil {
-			phonePresence(*q.Sync, id)
+			phonePresence(*q.Sync, out["session"].(string))
 		}
 		answer(w, 200, out)
 	}

@@ -8,6 +8,7 @@ import {
 	loadConfig,
 	mergeBootConfig,
 	saveConfig,
+	writePublicConfigCache,
 } from "./config";
 import { Logger } from "./logger";
 import { SECRET_KEYS, deleteSecretKey, getSecretKey } from "./secure-store";
@@ -105,7 +106,9 @@ export async function resetNaiaPersistedSettings(): Promise<void> {
 	if (adkPath) {
 		await invoke("reset_naia_config_files", { adkPath });
 	}
+	if (getAdkPath() !== adkPath) throw new Error("Workspace changed during reset");
 	await Promise.all(SECRET_KEYS.map((key) => deleteSecretKey(key)));
+	if (getAdkPath() !== adkPath) throw new Error("Workspace changed during reset");
 	localStorage.removeItem("naia-config");
 	clearAdkPath();
 }
@@ -199,6 +202,10 @@ export async function copyBundledAssets(adkPath: string): Promise<void> {
 
 // G-03: Secret keys — stripped from config.json (flow via OS keychain / IPC creds_update).
 const SECRET_CONFIG_KEYS = new Set([
+	...SECRET_KEYS,
+	"labKey",
+	"slackWebhookUrl",
+	"googleChatWebhookUrl",
 	"apiKey",
 	"naiaKey",
 	"gatewayToken",
@@ -706,7 +713,7 @@ export async function applyWorkspaceConfigToLocal(): Promise<void> {
 		onboardingComplete: true,
 		workspaceRoot: adkPath,
 	};
-	localStorage.setItem("naia-config", JSON.stringify(merged));
+	if (getAdkPath() === adkPath) writePublicConfigCache(merged);
 }
 
 /**
