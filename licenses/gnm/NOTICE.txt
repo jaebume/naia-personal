@@ -1,0 +1,6 @@
+Includes modified facial motion and skin geometry derived from Google GNM Head v4.
+GNM, Copyright Google LLC and The GNM Authors. Licensed under Apache-2.0, see LICENSE.
+Code https://github.com/google/GNM/tree/69a73d4e70c0daacdb2af9e71cc8e52260868781
+Model https://huggingface.co/google/gnm-v4/tree/8d61589a34a9d2edbaf29a36bf280421f3aab632
+Modifications include resampling, landmark and expression extraction, stylized meshes, outfit and animation controls.
+This source tree includes derived landmark measurements and personal motion code. No model weights, textures, or recordings are included.

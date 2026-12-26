@@ -27,6 +27,31 @@ import { composeWorkspaceContext } from "../domain/workspace-context.js";
 import { renderEnvironmentSegments } from "../domain/environment-segments.js";
 import { formatRecalledMemory, isEmbeddingSpaceMismatchError, isMemoryPreparingError, MEMORY_INDEX_UNAVAILABLE_NOTICE, stripAssistantMemoryTags, MEMORY_SAVE_TOOL_SPEC } from "../domain/memory.js";
 
+// Only a complete, standalone social utterance. Acknowledgements such as
+// "응", "네", "좋아" and any extra text can depend on earlier work.
+const SOCIAL = /^(?:나이아(?:야)?(?:[,，] *| +))?(?:안녕(?:하세요|하십니까)?|반가워(?:요)?|반갑습니다|좋은 아침(?:이에요)?|고마워(?:요)?|감사(?:해요|합니다)|잘 지내(?:요|세요)?|잘 지냈(?:어|어요|나요)?|hello|hi|thanks|thank you|good morning|how are you)[.!?~…。！？]{0,3}$/i;
+function standaloneSocial(message?: ChatMessage): boolean {
+  return !!message && message.content.length <= 40 && SOCIAL.test(message.content.trim());
+}
+function socialTurn(req: ChatRequest, provider: string): boolean {
+  if (provider !== "codex" || req.systemPrompt !== undefined || req.channel || req.activityResume ||
+      req.providerSession || req.processing || req.grounding) return false;
+  const last = req.messages.at(-1);
+  return last?.role === "user" && standaloneSocial(last) && req.messages.every(m =>
+    (m.role === "user" || m.role === "assistant") && !m.attachments?.length &&
+    !m.inlineImages?.length && m.attachedDocument === undefined && !m.toolCalls?.length &&
+    !m.toolCallId && !m.reasoningContent);
+}
+function socialContext(req: ChatRequest): ChatRequest {
+  const previous = req.messages.at(-3), reply = req.messages.at(-2);
+  const keepPair = previous?.role === "user" && reply?.role === "assistant" &&
+    standaloneSocial(previous) && standaloneSocial(reply);
+  return {
+    ...req, enableTools: false, messages: req.messages.slice(keepPair ? -3 : -1),
+    environmentSegments: req.environmentSegments?.filter(s => s.kind === "avatarEmotion" || s.kind === "responseStyle"),
+  };
+}
+
 export const ACTION_EXECUTION_POLICY = [
   "Operational behavior:",
   "- When the user asks you to inspect, list, open, search, check weather, or control an available app, call the relevant tool in this turn before claiming that you did it.",
@@ -268,10 +293,10 @@ export class ChatTurnHandler {
       const tail = req.messages.slice(tailStart);
       // recap+anchors 영속(cross-session) — fire-and-forget + no-throw(저장이 턴을 차단/실패시키지 않음).
       compaction.attachHandoff({ sessionId: req.sessionId ?? "default", recap: r.recap, anchors: [], trigger: "budget", turnCount: req.messages.length, totalTokens: est })
-        .catch((e) => this.safeDiag("compaction attachHandoff 실패(턴 유지)", e));
+        .catch(() => this.safeDiag("compaction attachHandoff 실패(턴 유지)"));
       return { messages: tail, recap: r.recap, droppedCount: r.droppedCount };
-    } catch (e) {
-      this.safeDiag("compaction 실패(드롭 폴백)", e);
+    } catch {
+      this.safeDiag("compaction 실패(드롭 폴백)");
       return { messages: req.messages, recap: "", droppedCount: 0 };
     }
   }
@@ -393,6 +418,8 @@ export class ChatTurnHandler {
       ) => authorizeOperations([{ workload, provider }]);
       // UC-compaction(FR-COMPACT): assemble 전 예산 압박이면 head 를 memory 가 요약(recap)해 교체(정보보존).
       // 미주입/임계이하/실패 = 원본(budgeted-conversation 이 최종 드롭 가드). recap 은 아래 systemPrompt 에 주입.
+      const social = socialTurn(req, providerConfig.provider);
+      if (social) req = socialContext(req);
       const compacted = await this.maybeCompact(req, signal, this.d.compaction
         ? () => authorizeOperation("memory_llm", { provider: "naia-memory", model: "compaction" })
         : undefined);
@@ -406,10 +433,16 @@ export class ChatTurnHandler {
       // 없으면 코어 조립값. S4 종착: naia-os 텍스트 채팅은 더는 systemPrompt 를 안 싣고 environmentSegments 만 보냄
       // (persona-baking 두벌 제거). 둘 다 없으면 undefined(generic). personaSource 미주입 = 기존 동작(무회귀).
       const personaProfile = this.d.personaSource ? (this.d.personaSource.load() ?? {}) : undefined;
-      const corePersona = personaProfile ? composePersonaPrompt(personaProfile) : "";
+      const personaBase = personaProfile?.systemPromptPrefix ?? personaProfile?.personaText ?? "";
+      const corePersona = social
+        ? composePersonaPrompt({
+            ...personaProfile,
+            systemPromptPrefix: personaBase.trim() && personaBase.length <= 480 ? personaBase : "You are Naia (낸).",
+          }) + "\nReply briefly to this greeting or thanks. Do not use tools, take actions or disclose private reasoning."
+        : personaProfile ? composePersonaPrompt(personaProfile) : "";
       // FR-WORKSPACE: persona 바로 뒤에 워크스페이스 컨텍스트(cwd+프로젝트 이름, 경량 shallow)를 append —
       // 에이전트가 자기 워크스페이스를 인식. snapshot()=undefined(소스 부재)면 빈 입력으로 정규화 → "".
-      const coreWs = this.d.workspaceContext ? composeWorkspaceContext(this.d.workspaceContext.snapshot() ?? { cwd: "", projects: [], projectTotal: 0 }) : "";
+      const coreWs = !social && this.d.workspaceContext ? composeWorkspaceContext(this.d.workspaceContext.snapshot() ?? { cwd: "", projects: [], projectTotal: 0 }) : "";
       // S4(계약 C2): 클라(naia-os) 환경고유 세그먼트(아바타 감정·앱)를 workspace 뒤에 결정론 머지. emotion-tag
       // 예시의 locale 은 코어가 소유한 persona 프로필(config.json locale)에서 취함(클라가 안 보냄 — 권한 모델).
       // CLI 는 빈 배열 → ""(무영향). 화이트리스트 외 kind 는 renderEnvironmentSegments 가 드롭.
@@ -418,11 +451,11 @@ export class ChatTurnHandler {
       const currentUserMsg = lastMsg?.role === "user" ? lastMsg : undefined;
       const lastUserText = currentUserMsg?.content ?? "";
       const privatePersistenceAllowed = req.channel?.kind !== "discord";
-      const saveWillRun = isTurnMemorySaveEligible(req, this.d);
+      const saveWillRun = !social && isTurnMemorySaveEligible(req, this.d);
       const surfacingSession = req.sessionId ?? "default";
-      const surfacingEligible = !!this.d.surfacer && privatePersistenceAllowed && !req.processing;
+      const surfacingEligible = !social && !!this.d.surfacer && privatePersistenceAllowed && !req.processing;
       let surfacerMode: "off" | "on-llm" | "on-threshold" | undefined;
-      if (this.d.surfacer) {
+      if (!social && this.d.surfacer) {
         if (typeof this.d.surfacer.mode === "function") {
           try {
             const m = this.d.surfacer.mode();
@@ -438,7 +471,7 @@ export class ChatTurnHandler {
         threshold: DEFAULT_SURFACING_THRESHOLD,
         maxItems: SURFACING_THRESHOLD_MAX_ITEMS,
       };
-      if (this.d.surfacer && typeof this.d.surfacer.policy === "function") {
+      if (!social && this.d.surfacer && typeof this.d.surfacer.policy === "function") {
         try {
           surfacerPolicy = this.d.surfacer.policy();
         } catch {
@@ -450,7 +483,7 @@ export class ChatTurnHandler {
       }
 
       const exec = this.d.toolExecutor;
-      const allSpecs = exec?.specs() ?? [];
+      const allSpecs = social ? [] : exec?.specs() ?? [];
       const externalTools = req.enableTools === false
         ? []
         : allSpecs.filter((s) => {
@@ -512,7 +545,7 @@ export class ChatTurnHandler {
       // FR-MEM-1a: 빈/공백 query 는 app 계층에서 단락(recall 미호출) — 빈 query 가 전체/임의 top-K 를
       // 끌어와 무관 정보를 주입하는 것을 *어댑터 구현과 무관하게* 막는다(정책은 app 소유). 어댑터에도
       // 동일 가드(방어 심층).
-      if (privatePersistenceAllowed && this.d.memory && currentUserMsg && lastUserText.trim() && surfacerMode !== "off") {
+      if (!social && privatePersistenceAllowed && this.d.memory && currentUserMsg && lastUserText.trim() && surfacerMode !== "off") {
         if (!await authorizeOperation("embedding", {
           provider: "naia-memory",
           model: "recall",
@@ -520,7 +553,7 @@ export class ChatTurnHandler {
         let surfaced: SurfacingSnapshot | undefined;
         if (surfacingEligible && surfacerMode === "on-llm") {
           try { surfaced = this.d.surfacer!.consume(surfacingSession); }
-          catch (e) { this.safeDiag("memory surfacing consume 실패(recall 유지)", e); }
+          catch { this.safeDiag("memory surfacing consume 실패(recall 유지)"); }
         }
         let recallBlock = "";
         let recallNotice = "";
@@ -553,7 +586,7 @@ export class ChatTurnHandler {
             }
           }
         } catch (e) {
-          this.safeDiag("memory recall 실패(턴 유지)", e);
+          this.safeDiag("memory recall 실패(턴 유지)");
           if (isEmbeddingSpaceMismatchError(e) || isMemoryPreparingError(e)) {
             recallNotice = MEMORY_INDEX_UNAVAILABLE_NOTICE;
           }
@@ -616,7 +649,7 @@ export class ChatTurnHandler {
             const assistantMemoryText = stripAssistantMemoryTags(rawAssistantMemoryText);
             const ok = await raceTimeout(this.d.memory.save(lastUserText, assistantMemoryText), saveTimeoutMs);
             if (!ok) {
-              this.safeDiag("memory save 시간초과(턴 유지)", new Error(`>${saveTimeoutMs}ms`));
+              this.safeDiag("memory save 시간초과(턴 유지)");
               emit({ kind: "logEntry", level: "warn", message: "자동 기억 저장 시간초과" });
             }
           } catch (e) {
@@ -625,14 +658,15 @@ export class ChatTurnHandler {
               isMismatch
                 ? "memory save 실패(임베딩 색인 불일치, 턴 유지)"
                 : "memory save 실패(턴 유지)",
-              e,
             );
             emit({
               kind: "logEntry",
               level: "warn",
               message: isMismatch
                 ? "자동 기억 저장 실패(임베딩 색인 불일치)"
-                : `자동 기억 저장 실패: ${e instanceof Error ? e.message : String(e)}`,
+                : e instanceof Error && /\b(?:SQLITE_BUSY|database is locked)\b/i.test(e.message)
+                  ? "자동 기억 저장 실패: sqlite database is locked"
+                  : "자동 기억 저장 실패",
             });
           }
         }
@@ -641,12 +675,12 @@ export class ChatTurnHandler {
           try {
             const reply = providerConfig.provider === "echo-system" ? "" : assistantTurnParts.join("\n");
             this.d.surfacer!.schedule({ sessionId: surfacingSession, turns: surfacingTurns(req.messages, reply) });
-          } catch (e) { this.safeDiag("memory surfacing schedule 실패(턴 유지)", e); }
+          } catch { this.safeDiag("memory surfacing schedule 실패(턴 유지)"); }
         }
         if (privatePersistenceAllowed && this.d.conversationLog && currentUserMsg) {
           try {
             await this.d.conversationLog.append({ sessionId: req.sessionId ?? "default", userText: lastUserText, assistantText: assistantTurnParts.join("\n") });
-          } catch (e) { this.safeDiag("transcript append 실패(턴 유지)", e); }
+          } catch { this.safeDiag("transcript append 실패(턴 유지)"); }
         }
         turnCommitted = true;
         terminalFinish();
@@ -778,7 +812,7 @@ export class ChatTurnHandler {
             utterances: 0,
           };
           controlResults.set(call, CONTINUE_TOOL_RESULT_ACTIVATED);
-          this.d.diag.debug?.("연속 발화 활성화", { requestId: req.requestId, durationMinutes: normalized.durationMinutes, pauseSeconds: normalized.pauseSeconds, topic: normalized.topic || undefined });
+          this.d.diag.debug?.("연속 발화 활성화", { requestId: req.requestId, durationMinutes: normalized.durationMinutes, pauseSeconds: normalized.pauseSeconds, hasTopic: Boolean(normalized.topic) });
         }
 
         const externalCalls = round.calls.filter((call) => call.name !== CONTINUE_SPEAKING_TOOL_NAME);
@@ -901,8 +935,9 @@ export class ChatTurnHandler {
   }
 
   /** 메모리 실패 진단 로그 — 로거 자체가 throw 해도 흡수(FR-MEM-3: 메모리 실패가 턴을 깨지 않음). */
-  private safeDiag(message: string, e: unknown): void {
-    try { this.d.diag.log(message, errMessage(e)); } catch { /* 로거 throw 흡수 — 턴 유지 */ }
+  private safeDiag(message: string): void {
+    // Exceptions may contain conversation text, document contents or local paths.
+    try { this.d.diag.log(message); } catch { /* 로거 throw 흡수 — 턴 유지 */ }
   }
 
   /**
@@ -1018,6 +1053,13 @@ export class ChatTurnHandler {
           nativeEmit(mapProviderChunk(chunk));
         } else if (chunk.kind === "usage") {
           usage = { inputTokens: chunk.inputTokens, outputTokens: chunk.outputTokens }; // 마지막 스냅샷 채택(델타 아님)
+          if (cfg.provider === "codex" && ("cachedInputTokens" in chunk || "reasoningOutputTokens" in chunk)) {
+            this.d.diag.debug?.("Codex usage breakdown", {
+              requestId, ...usage,
+              ...("cachedInputTokens" in chunk ? { cachedInputTokens: chunk.cachedInputTokens } : {}),
+              ...("reasoningOutputTokens" in chunk ? { reasoningOutputTokens: chunk.reasoningOutputTokens } : {}),
+            });
+          }
         } else if (chunk.kind === "finish") {
           flushTextPending();
           finished = true;

@@ -29,6 +29,36 @@ const req = (o: Partial<ChatRequest> = {}): ChatRequest => ({
 });
 
 describe("domain (agent UC1)", () => {
+  it("keeps speaking topics and exception details out of diagnostics and warnings", async () => {
+    const { deps, emits } = capture();
+    const logs: unknown[] = [];
+    const log = (message: string, context?: unknown) => { logs.push([message, context]); };
+    const secret = "SYNTHETIC_PRIVATE_DETAIL";
+    const question = "잠시 계속 말해 주세요.";
+    let round = 0;
+    await new ChatTurnHandler({
+      ...deps, diag: { log, debug: log },
+      continuationClock: { now: () => round < 2 ? 0 : 100000, wait: async () => true },
+      provider: { async *chat() {
+        if (++round === 1) yield { kind: "toolUse", name: "continue_speaking", id: "s1",
+          args: { userRequestQuote: question, topic: secret, durationMinutes: 1 } };
+        else yield { kind: "text", text: "첫 이야기입니다." };
+        yield { kind: "finish" };
+      } },
+      memory: {
+        async recall() { throw new Error(secret); },
+        async save() { throw new Error("SQLITE_BUSY: database is locked " + secret); },
+      },
+      conversationLog: { async append() { throw new Error(secret); } },
+    }).onChatRequest(req({ messages: [{ role: "user", content: question }] }));
+    const warnings = emits.filter(({ e }) => e.kind === "logEntry");
+    expect(JSON.stringify(logs)).toContain('"hasTopic":true');
+    expect(JSON.stringify(logs)).toContain("transcript append 실패");
+    expect(JSON.stringify(warnings)).toContain("자동 기억 저장 실패");
+    expect(JSON.stringify([logs, warnings])).not.toContain(secret);
+    expect(emits.at(-1)?.e.kind).toBe("finish");
+  });
+
   it("FR-CHAT-FILE: only the provider sees extracted document text, not memory, logs or recall", async () => {
     const { deps, emits, logs } = capture();
     const question = "첨부된 PDF를 요약해 주세요.";

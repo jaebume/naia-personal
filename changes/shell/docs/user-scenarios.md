@@ -2242,3 +2242,11 @@ Test Coverage Map (P02)
 ### UC-PORTRAIT · 로컬 초상화
 사용자는 기존 5종 NVA 초상화에서 깜빡임, 발화 중 입 모양, 감정 전환을 보고 중단 시 입이 닫히길 기대한다.
 Test Coverage Map — Vitest (portrait + audio queue), Playwright (naia-avatar/face-check.cjs). 기본 대기, 음성 시작/무음/종료와 중단, 6가지 감정, 일반 NVA 및 인식 불가 메타데이터, 좁은 화면에서 합성 확인. 신규 조작 UI 없음.
+
+### UC-CHECKIN · 개인용 능동 발화와 대화 이어가기
+사용자가 허용하면 조용한 시간에 나이아가 먼저 한국어로 말을 건다. PC와 등록된 모바일에서는 같은 기록을 읽고 답할 수 있다. 사용자가 입력하거나 통화 중이면 기다린다.
+Test Coverage Map — checkin.test.ts, Go history/재생 테스트, 두 클라이언트 연결 시험. 시간대, 중복 방지, 음성 꺼짐, 재연결, 새 대화와 작성 중인 내용 보존을 확인한다.
+
+### UC-GNM · 월필 3D와 초상화 표정
+기존 일러스트 다섯 종에서 표정, 시선, 음성에 따른 입 모양을 볼 수 있다. 월필 3D를 별도로 선택하면 같은 대화 상태를 입체 캐릭터에 적용한다. 모바일에서도 같은 선택을 따른다.
+Test Coverage Map — portrait-face.test.ts, GNM 모델 검사, Chrome 회전·표정·발화·대체 화면 시험, Go 비인증 접근 차단.

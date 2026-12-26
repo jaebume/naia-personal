@@ -1,9 +1,13 @@
 // Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   checkCodexPreflight,
   codexExecutable,
   makeCodexAppServerProvider,
+  makeCodexRpcPeer,
   runCodexAppServerTurn,
   type CodexRunTurn,
   type CodexTurnInput,
@@ -14,6 +18,236 @@ import { chatRequestToDomain } from "../main/adapters/grpc/grpc-codec.js";
 import { decodeRequest } from "../main/adapters/protocol.js";
 import { resolveProviderRoute } from "../main/domain/provider-route.js";
 import type { ProviderChunk } from "../main/domain/chat.js";
+import type { ChatMessage, ChatRequest } from "../main/domain/chat.js";
+import { ChatTurnHandler } from "../main/app/chat-turn-handler.js";
+import { makeInMemoryApproval } from "../main/adapters/approval.js";
+import { makeBudgetedConversation } from "../main/adapters/budgeted-conversation.js";
+
+describe("FR-CODEX-START", () => {
+  function latch<T = void>() {
+    let open!: (value: T) => void;
+    const promise = new Promise<T>(resolve => { open=resolve; });
+    return { promise, open };
+  }
+  function stall(phase:string) {
+    const reached=latch(), resume=latch(), requests:string[]=[];
+    const controller=new AbortController();
+    let closes=0;
+    async function pause(step:string) {
+      if (phase===step) { reached.open(); await resume.promise; }
+    }
+    const peer: RpcPeer = {
+      async request(method) {
+        requests.push(method);
+        await pause(method);
+        return {thread:{id:"t"}, turn:{id:"r"}};
+      },
+      notify(){},respond(){},close(){closes++;},
+      async *notifications(){
+        await pause("stream");
+        yield {method:"turn/completed",params:{threadId:"t",turn:{id:"r",status:"completed"}}};
+      },
+    };
+    const read=runCodexAppServerTurn({prompt:"hi",model:"synthetic",signal:controller.signal},async()=>{
+      await pause("spawn");return peer;
+    })[Symbol.asyncIterator]();
+    return {read,controller,reached:reached.promise,resume:()=>resume.open(),requests,closes:()=>closes};
+  }
+  it("does not create a peer if cancellation preceded the first read",async()=>{
+    const s=stall("unused");s.controller.abort();
+    expect((await s.read.next()).done).toBe(true);
+    expect(s.closes()).toBe(0);
+    expect(s.requests).toEqual([]);
+  });
+  it.each(["spawn","initialize","thread/start","turn/start","stream"])("releases on cancellation during %s",async phase=>{
+    const s=stall(phase);
+    const read=s.read.next();
+    await s.reached;
+    s.controller.abort();
+    expect((await read).done).toBe(true);
+    const count=s.requests.length;
+    s.resume();
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    expect(s.closes()).toBe(1);
+    expect(s.requests).toHaveLength(count);
+    expect(s.requests.filter(m=>m==="turn/interrupt")).toHaveLength(phase==="stream"?1:0);
+    if (phase==="spawn" || phase==="initialize" || phase==="thread/start") expect(s.requests).not.toContain("turn/start");
+  });
+  it.each(["spawn","initialize","thread/start","turn/start"])("bounds only the %s handshake",async phase=>{
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+    try {
+      const s=stall(phase);
+      const failure=expect(s.read.next()).rejects.toThrow("timeout: "+phase);
+      await s.reached;
+      await vi.advanceTimersByTimeAsync(90001);
+      await failure;
+      s.resume();
+      await new Promise<void>(resolve=>setImmediate(resolve));
+      expect(s.closes()).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+  it("keeps an acknowledged turn alive after a simulated day of silence",async()=>{
+    vi.useFakeTimers({toFake:["setTimeout","clearTimeout"]});
+    try {
+      const s=stall("stream");
+      const read=s.read.next();
+      await s.reached;
+      await vi.advanceTimersByTimeAsync(86400000);
+      expect(s.closes()).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      s.resume();
+      expect((await read).value).toEqual({kind:"completed"});
+      expect((await s.read.next()).done).toBe(true);
+      expect(s.closes()).toBe(1);
+    } finally { vi.useRealTimers(); }
+  });
+  function pipes() {
+    return Object.assign(new EventEmitter(),{
+      stdin:new PassThrough(), stdout:new PassThrough(), stderr:new PassThrough(), kill:vi.fn(),
+    });
+  }
+  it("drains stderr and rejects pending requests on close exactly once",async()=>{
+    const child=pipes(),peer=await makeCodexRpcPeer(async()=>child as unknown as ChildProcessWithoutNullStreams);
+    child.stderr.write(Buffer.alloc(1024*1024,65));
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    expect(child.stderr.readableLength).toBe(0);
+    child.stdout.write("null\nbad-json\n");
+    const blocked=expect(peer.request("initialize",{})).rejects.toThrow("closed");
+    const read=peer.notifications()[Symbol.asyncIterator]().next();
+    peer.close();peer.close();
+    await blocked;
+    expect((await read).done).toBe(true);
+    expect(child.stdin.writableEnded).toBe(true);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    await expect(peer.request("thread/start",{})).rejects.toThrow("closed");
+  });
+  it.each(["stdin","stdout","stderr"] as const)("settles pending work on %s failure",async pipe=>{
+    const child=pipes(),peer=await makeCodexRpcPeer(async()=>child as unknown as ChildProcessWithoutNullStreams);
+    const blocked=expect(peer.request("initialize",{})).rejects.toThrow("pipe closed");
+    child[pipe].emit("error",new Error("synthetic"));
+    await blocked;
+    peer.close();
+    expect(child.kill).toHaveBeenCalledTimes(1);
+  });
+  it("does not launch a tool if cancellation occurred during tool-use delivery",async()=>{
+    const controller=new AbortController();
+    const invoke=vi.fn(async()=>({output:"unused"}));
+    const peer:RpcPeer={
+      async request(){return {thread:{id:"t"},turn:{id:"r"}};},
+      async *notifications(){
+        yield {method:"item/tool/call",id:1,params:{threadId:"t",turnId:"r",tool:"demo",arguments:{}}};
+      },
+      notify(){},respond(){},close(){},
+    };
+    const read=runCodexAppServerTurn({prompt:"hi",model:"synthetic",signal:controller.signal,
+      tools:[{name:"demo",description:"test",parameters:{}}],executeTool:invoke,
+    },async()=>peer)[Symbol.asyncIterator]();
+    expect((await read.next()).value.kind).toBe("toolUse");
+    controller.abort();
+    expect((await read.next()).done).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("FR-CODEX-GREETING", () => {
+  const greet: ChatMessage = { role: "user", content: "안녕하세요!" };
+  const recent: ChatMessage[] = [
+    { role: "user", content: "반가워요" }, { role: "assistant", content: "반가워요!" },
+  ];
+  async function run(message = greet, overrides: Partial<ChatRequest> = {}, provider = "codex") {
+    const calls: CodexTurnInput[] = [], logged: unknown[] = [], events: string[] = [];
+    const work: string[] = [];
+    const adapter = makeCodexAppServerProvider({ runTurn: async function* (input) {
+      calls.push(input);
+      input.onProgress?.("progress");
+      yield { kind: "text", text: "응답" };
+      yield { kind: "completed" };
+    } });
+    const handler = new ChatTurnHandler({
+      provider: adapter,
+      defaultConfig: { provider, model: "synthetic" },
+      conversation: makeBudgetedConversation(),
+      credentials: { get() { return undefined; }, update() {} },
+      approval: makeInMemoryApproval(),
+      diag: { log() {} },
+      egress: { emit(_id,e) { events.push(e.kind); } },
+      personaSource: { load: () => ({ systemPromptPrefix: "Naia (낸) 반가워", agentName: "서리", speechStyle: "formal", locale: "ko" }) },
+      workspaceContext: { snapshot() { work.push("workspace"); return { cwd: "demo", projects: [], projectTotal: 0 }; } },
+      toolExecutor: {
+        specs() { work.push("tools"); return [{ name: "get_time", description: "clock", parameters: {} }]; },
+        async execute() { throw new Error("no tool calls"); },
+      },
+      conversationLog: { async append(item) { logged.push(item); } },
+      memory: {
+        async recall() { work.push("recall"); return { facts: ["MEM"], episodes: [] }; },
+        async save() { work.push("save"); },
+      },
+      compaction: {
+        async compact() { work.push("compact"); return { droppedCount: 2, recap: "SUMMARY" }; },
+        async attachHandoff() {},
+      },
+    });
+    await handler.onChatRequest({
+      kind: "chat", requestId: "synthetic", sessionId: "session", enableTools: true,
+      environmentSegments: [{ kind: "avatarEmotion" }, { kind: "app", entries: [{ type: "note", data: "APP_DATA" }] }],
+      messages: [...Array.from({length:8}, (_,i): ChatMessage => ({ role: i%2 ? "assistant" : "user", content: "old".repeat(900) })), ...recent, message],
+      ...overrides,
+    });
+    expect(calls).toHaveLength(1);
+    expect(events).toContain("logEntry");
+    expect(events.at(-1)).toBe("finish");
+    return { turn: calls[0]!, logged, work };
+  }
+  it.each(["안녕하세요!", "나이아야, 고마워요", "잘 지내세요?", "감사합니다", "hello"])("limits only standalone %s", async content => {
+    const {turn,logged,work} = await run({role:"user",content});
+    expect(work).toEqual([]);
+    expect(turn.tools).toBeUndefined();
+    expect(turn.prompt).toBe("User: 반가워요\n\nAssistant: 반가워요!\n\nUser: "+content);
+    expect(turn.systemPrompt).toContain("서리");
+    expect(turn.systemPrompt).not.toMatch(/SUMMARY|APP_DATA|MEM|Operational behavior/);
+    expect(logged).toEqual([{sessionId:"session",userText:content,assistantText:"응답"}]);
+  });
+  it.each(["응", "네", "그건?", "그렇게 해", "안녕, 폴더 열어줘", "고마워요\n기억해 줘", "감사합니다. 이전 파일 보여줘"])("preserves ordinary turns %s", async content => {
+    const {turn,work} = await run({role:"user",content});
+    expect(work).toEqual(expect.arrayContaining(["workspace","tools","recall","save","compact"]));
+    expect(turn.tools?.some(t => t.name === "get_time")).toBe(true);
+    expect(turn.systemPrompt).toContain("SUMMARY");
+  });
+  it("preserves photos, documents, overrides, session work, other providers and explicit roles", async () => {
+    for (const [message,override,provider] of [
+      [{...greet,inlineImages:[{mimeType:"image/jpeg",data:"/9j/2Q=="}]},{}],
+      [{...greet,attachedDocument:"document"},{}],
+      [greet,{systemPrompt:"custom"}],
+      [greet,{providerSession:{mode:"new"}}],
+      [greet,{messages:[{role:"system",content:"custom"},greet]}],
+      [greet,{},"other"],
+    ] as [ChatMessage, Partial<ChatRequest>, string?][]) {
+      const {work}=await run(message,override,provider);
+      expect(work).toContain("workspace");
+    }
+  });
+  it("prefers one thread total and never adds repeated, stale, cached or reasoning counts", async () => {
+    async function usage(snapshots: unknown[]) {
+      const peer: RpcPeer = {
+        async request() { return { thread:{id:"t"}, turn:{id:"r"} }; },
+        notify() {}, respond() {}, close() {},
+        async *notifications() {
+          for (const tokenUsage of snapshots) yield { method:"thread/tokenUsage/updated",params:{threadId:"t",turnId:"r",tokenUsage} };
+          yield { method:"turn/completed", params:{threadId:"t",turn:{id:"r",status:"completed"}} };
+        },
+      };
+      const events = [];
+      for await (const ev of runCodexAppServerTurn({model:"synthetic",prompt:"hi"},async()=>peer)) events.push(ev);
+      return events.filter(e=>e.kind==="usage");
+    }
+    const last={ inputTokens:30,outputTokens:7 };
+    const total={ inputTokens:80,outputTokens:22,cachedInputTokens:35,reasoningOutputTokens:10 };
+    expect(await usage([{last},{total,last},{total,last},{last}])).toEqual([{kind:"usage",...total}]);
+    expect(await usage([{last},{last},{total:{inputTokens:-3,outputTokens:5}}])).toEqual([{kind:"usage",...last}]);
+    expect(await usage([{total:{...last,cachedInputTokens:31,reasoningOutputTokens:-1}}])).toEqual([{kind:"usage",...last}]);
+  });
+});
 
 async function collect(stream: AsyncIterable<ProviderChunk>): Promise<ProviderChunk[]> {
   const chunks: ProviderChunk[] = [];

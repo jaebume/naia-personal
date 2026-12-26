@@ -591,6 +591,17 @@ detector나 cron 같은 외부 정책이 자유 발화를 시작하면 사용자
 
 ## UC-CODEX-DELEGATION — Codex로 답하고 별도 터미널 Codex에 위임한다
 
+### UC-CODEX-START — 시작 직후에도 작업을 취소할 수 있다
+
+- 사용자는 Codex 연결이 완료되기 전이나 응답을 기다리는 동안 취소할 수 있다. 취소 후 뒤늦게 시작된 프로세스도 정리된다.
+- 시작 응답이 없는 요청은 실패를 알린다. 이미 시작한 장시간 작업은 대기 시간만으로 중단되지 않는다.
+
+### UC-CODEX-GREETING — 독립된 인사에는 현재 대화에 필요한 정보만 보낸다
+
+- 사용자가 긴 대화 뒤에 "안녕하세요", "고마워요", "잘 지내세요?" 같은 독립된 인사를 하면 나이아의 이름, 말투와 표정, 음성 응답 길이 설정을 유지해 짧게 답한다. 대화 기록에는 원래 문답을 남긴다.
+- "응", "그건?", "안녕, 파일 열어 줘", 첨부가 있는 인사와 별도 지시가 있는 요청은 기존 대화 및 도구 처리 경로를 따른다.
+- 같은 Codex 턴에서 도구를 여러 번 써도 마지막 누적 사용량을 한 번만 집계한다.
+
 - 사용자는 Shell에서 Codex를 main provider로 선택하고 로컬 로그인으로 답을 받는다.
 - Codex가 시간 같은 자동승인 로컬 도구를 선택하면 app-server가 같은 turn 안에서 실행 결과를 받아 답을 이어간다.
 - 셸이 workspace root를 정하면 Codex 채팅의 cwd와 fs-tools allow-root는 그 루트다. OS temp가 아니다.
@@ -727,6 +738,8 @@ Pi는 Naia gateway만 호출하며 Azure·xAI·DeepSeek 직접 키나 OpenCode f
 | UC-HLMEM / S-HLMEM-F1·F2 / FR-HLMEM-1~6 (결정론 코어·지표) | `benchmark/src/humanlike/*.test.ts`(fixture-replay: 파싱·trace 분류·predictionAccuracy·selfSpecificity·위치편향 중화) [P3] |
 | UC-HLMEM / FR-HLMEM-7 (라이브 e2e, opt-in) | `benchmark/src/humanlike/live-sut` 실 MemoryPort+ProviderPort 1회 e2e(matched>blind) [P5, NAIA_PROD_KEY 게이트] |
 | UC1 | `src/test/uc1-agent.contract.test.ts`, `uc1-*-provider.contract.test.ts` |
+| UC-CODEX-GREETING | `src/test/codex-app-server-provider.contract.test.ts` — 인사·후속 작업·첨부·페르소나·기록 보존 및 중복 사용량 알림 |
+| UC-CODEX-START | `src/test/codex-app-server-provider.contract.test.ts` — 기동 단계별 취소·기한, 장시간 응답, 오류 출력 소비, 포트 종료 |
 | UC5 | `src/test/uc5-*.contract.test.ts`, `uc5-tool-loop-stdio.integration.test.ts` |
 | UC5 §H / FR-PROV-6 (ollama native tools) | `src/test/uc1-ollama-provider.contract.test.ts` — describe "UC5 §H tools" (tools body 매핑·tool-bearing 메시지 형상·tool_calls→toolUse·id 합성/중복 throw·args 검증·원자성·abort commit-point·degrade 재시도·text-only 회귀 없음) |
 | UC-provider-provenance | `src/test/uc-provider-provenance.contract.test.ts`, `uc-keychain-credentials.contract.test.ts` |

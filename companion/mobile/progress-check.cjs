@@ -2,10 +2,9 @@
 const {chromium}=require(process.env.NAIA_PLAYWRIGHT||'playwright');
 const fs=require('node:fs'),assert=require('node:assert/strict');
 const origin='https://mobile-test.invalid';
-const testToken=require('node:crypto').randomUUID();
 const csp=fs.readFileSync('auth.go','utf8').match(/"Content-Security-Policy", "([^"]+)"/)[1];
 (async()=>{
- const browser=await chromium.launch({executablePath:require('node:path').join(process.env.ProgramFiles,'Google','Chrome','Application','chrome.exe'),headless:true,chromiumSandbox:true,args:['--mute-audio','--host-resolver-rules=MAP * ~NOTFOUND','--disable-background-networking','--no-proxy-server','--disable-extensions']});
+ const browser=await chromium.launch({executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true,chromiumSandbox:true,args:['--mute-audio','--host-resolver-rules=MAP * ~NOTFOUND','--disable-background-networking','--no-proxy-server','--disable-extensions']});
  try{
  const ctx=await browser.newContext({viewport:{width:360,height:760},isMobile:true,serviceWorkers:'block'});
  const page=await ctx.newPage(),errors=[],ids=[];
@@ -21,8 +20,8 @@ const csp=fs.readFileSync('auth.go','utf8').match(/"Content-Security-Policy", "(
   const reply=json=>route.fulfill({json});
   if(path==='/challenge')return reply(paired?{challenge:'example'}:{pair:true});
   if(path==='/pair'){paired=true;return reply({})}
-  if(path==='/login')return reply({token:testToken});
-  assert.equal(req.headers().authorization,'Bearer '+testToken);
+  if(path==='/login')return reply({token:'fake-test-token'});
+  assert.equal(req.headers().authorization,'Bearer fake-test-token');
   if(path==='/status')return reply({model:'모의',voice:'시험'});
   if(path==='/history'||path==='/poll')return reply({sessions:rows.length?[{id:'x',label:'시험',updated:Date.now()}]:[],rows,session:rows.length?'x':'',rev:rows.length?'1':''});
   if(path==='/chat'){
@@ -67,6 +66,18 @@ const csp=fs.readFileSync('auth.go','utf8').match(/"Content-Security-Policy", "(
  Object.assign(job,{state:'done',step:'완료',session:'x',text:'재연결 답변'});
  rows.push({role:'user',content:'시험'},{role:'assistant',content:job.text});
  await tick();await page.waitForFunction(()=>document.querySelector('#history').innerText.includes('재연결 답변'));
+ lost=false;
+ await page.evaluate(()=>showFile({name:'draft.txt',body:'draft-only',image:''},'첨부 확인'));
+ await send();await page.waitForSelector('#jobCancel');
+ await page.fill('#msg','새로운 내용');
+ Object.assign(job,{state:'failed',step:'실패'});
+ await tick();await page.waitForSelector('#jobRestore');
+ await page.click('#jobRestore');assert.equal(await page.inputValue('#msg'),'새로운 내용');
+ await page.fill('#msg','');await page.click('#jobRestore');
+ assert.equal(await page.inputValue('#msg'),'시험');
+ assert.equal(await page.textContent('#fileName'),'draft.txt');
+ assert.equal(await page.evaluate(()=>jobDraft),null);
+ assert.equal(ids.length,4);
  await page.click('#lock');assert(!await page.isVisible('#job'));assert.equal(await page.textContent('#jobAnswer'),'');
  assert.deepEqual(errors,[]);
  console.log('PASS mobile progress, duplicate guard, 30s heartbeat, escaped log, collapse, interrupted network, reload, cancel, shared answer, lost response, lock');

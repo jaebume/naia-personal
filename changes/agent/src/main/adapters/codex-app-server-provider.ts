@@ -10,10 +10,29 @@ import type { ProviderChatOpts, ProviderPort } from "../ports/uc1.js";
 import type { ChatMessage, ProviderChunk, ProviderConfig, ToolCall, ToolSpec } from "../domain/chat.js";
 import { codexThreadWorkspace, type WorkspaceBind } from "../domain/workspace-bind.js";
 
+interface CodexUsage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly cachedInputTokens?: number;
+  readonly reasoningOutputTokens?: number;
+}
+
+function usageSnapshot(value: unknown): CodexUsage | undefined {
+  if (!value || typeof value !== "object") return;
+  const { inputTokens, outputTokens, cachedInputTokens, reasoningOutputTokens } = value as Record<string, unknown>;
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  if (!count(inputTokens) || !count(outputTokens)) return;
+  return {
+    inputTokens, outputTokens,
+    ...(count(cachedInputTokens) && cachedInputTokens <= inputTokens ? { cachedInputTokens } : {}),
+    ...(count(reasoningOutputTokens) && reasoningOutputTokens <= outputTokens ? { reasoningOutputTokens } : {}),
+  };
+}
+
 export type CodexTurnEvent =
   | { readonly kind: "text"; readonly text: string }
   | { readonly kind: "thinking"; readonly text: string }
-  | { readonly kind: "usage"; readonly inputTokens: number; readonly outputTokens: number }
+  | ({ readonly kind: "usage" } & CodexUsage)
   | { readonly kind: "toolUse"; readonly id: string; readonly name: string; readonly args: unknown }
   | { readonly kind: "toolResult"; readonly id: string; readonly name: string; readonly output: string; readonly success: boolean }
   | { readonly kind: "completed" };
@@ -142,7 +161,7 @@ export function makeCodexAppServerProvider(deps?: {
         if (event.kind === "text") yield { kind: "text", text: event.text };
         else if (event.kind === "thinking") yield { kind: "thinking", text: event.text };
         else if (event.kind === "usage") {
-          yield { kind: "usage", inputTokens: event.inputTokens, outputTokens: event.outputTokens };
+          yield event;
         } else if (event.kind === "toolUse") {
           yield { kind: "toolUse", id: event.id, name: event.name, args: event.args, handled: true };
         } else if (event.kind === "toolResult") {
@@ -208,10 +227,11 @@ async function defaultSpawnCodex(): Promise<ChildProcessWithoutNullStreams> {
 export async function makeCodexRpcPeer(
   spawnCodex: SpawnCodex = defaultSpawnCodex,
 ): Promise<RpcPeer> {
-  const child = await spawnCodex();
   const { createInterface } = await import("node:readline");
+  const child = await spawnCodex();
   let nextId = 1;
   let closed = false;
+  let disposed = false;
   const pending = new Map<number | string, {
     resolve(value: unknown): void;
     reject(error: Error): void;
@@ -233,13 +253,22 @@ export async function makeCodexRpcPeer(
   };
 
   const lines = createInterface({ input: child.stdout });
+  const pipeFailed = () => fail(new Error("Codex app-server pipe closed"));
+  child.stdin.on("error", pipeFailed);
+  child.stderr.on("error", pipeFailed);
+  lines.on("error", pipeFailed);
+  lines.once("close", pipeFailed);
+  // Ignore diagnostic contents, but keep the underlying pipe draining.
+  child.stderr.resume();
   lines.on("line", (line) => {
+    if (closed) return;
     let message: RpcMessage;
     try {
       message = JSON.parse(line) as RpcMessage;
     } catch {
       return;
     }
+    if (!message || typeof message !== "object") return;
     if (message.id !== undefined && (message.result !== undefined || message.error)) {
       const p = pending.get(message.id);
       if (!p) return;
@@ -263,7 +292,8 @@ export async function makeCodexRpcPeer(
       const id = nextId++;
       return new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject });
-        write({ method, id, params });
+        try { write({ method, id, params }); }
+        catch (error) { pending.delete(id); reject(error); }
       });
     },
     notify(method, params) {
@@ -287,13 +317,53 @@ export async function makeCodexRpcPeer(
       };
     },
     close() {
-      if (closed) return;
-      closed = true;
+      if (disposed) return;
+      disposed = true;
+      fail(new Error("Codex app-server is closed"));
+      queued.length = 0;
       lines.close();
-      child.kill();
-      while (waiters.length) waiters.shift()!({ done: true, value: undefined });
+      // EOF also reaches the CLI when Windows launched it through cmd.exe.
+      if (!child.stdin.destroyed) child.stdin.end();
+      if (child.exitCode == null && child.signalCode == null) child.kill();
     },
   };
+}
+
+// Only process creation and initial RPC acknowledgments have a deadline.
+// Notifications and long-running work wait indefinitely until explicitly cancelled.
+const CODEX_START_MS = 90_000;
+function waitForCodex<T>(pending: Promise<T>, signal?: AbortSignal, phase?: string): Promise<T> {
+  if (!phase && !signal) return pending;
+  return new Promise<T>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+    };
+    const cancel = () => { cleanup(); reject(new Error("Codex cancelled")); };
+    pending.then(value => { cleanup(); resolve(value); }, error => { cleanup(); reject(error); });
+    if (signal?.aborted) { cancel(); return; }
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (phase) timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("Codex app-server timeout: " + phase));
+    }, CODEX_START_MS);
+  });
+}
+
+async function* untilCancelled(source: AsyncIterable<RpcMessage>, signal?: AbortSignal) {
+  if (!signal) { yield* source; return; }
+  const it = source[Symbol.asyncIterator]();
+  try {
+    while (!signal.aborted) {
+      const item = await waitForCodex(it.next(), signal);
+      if (item.done || signal.aborted) return;
+      yield item.value;
+    }
+  } finally {
+    // A broken transport may never settle next(). Don't join it on cancellation.
+    void it.return?.().catch(() => {});
+  }
 }
 
 /**
@@ -305,28 +375,47 @@ export async function* runCodexAppServerTurn(
   input: CodexTurnInput,
   peerFactory: () => Promise<RpcPeer> = makeCodexRpcPeer,
 ): AsyncIterable<CodexTurnEvent> {
-  const peer = await peerFactory();
-  if (input.signal?.aborted) {
-    peer.close();
-    return;
+  const signal = input.signal;
+  if (signal?.aborted) return;
+  const opening = peerFactory();
+  let peer: RpcPeer;
+  try {
+    peer = await waitForCodex(opening, signal, "spawn");
+  } catch (error) {
+    void opening.then(late => late.close()).catch(() => {});
+    if (signal?.aborted) return;
+    throw error;
   }
+  const startupRPC = (method: string, params: unknown) => {
+    signal?.throwIfAborted();
+    return waitForCodex(peer.request(method, params), signal, method);
+  };
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    peer.close();
+  };
   let threadId = "";
   let turnId = "";
   let completed = false;
-  let lastUsage: { inputTokens: number; outputTokens: number } | undefined;
+  let lastUsage: CodexUsage | undefined, totalUsage: CodexUsage | undefined;
   const completedDynamicCalls = new Map<string, {
     readonly signature: string;
     readonly result: { output: string; isError?: boolean };
   }>();
   const abort = () => {
-    if (threadId && turnId) void peer.request("turn/interrupt", { threadId, turnId }).catch(() => {});
+    try {
+      if (threadId && turnId && !completed) void peer.request("turn/interrupt", { threadId, turnId }).catch(() => {});
+    } finally { release(); }
   };
-  input.signal?.addEventListener("abort", abort, { once: true });
+  signal?.addEventListener("abort", abort, { once: true });
   try {
-    await peer.request("initialize", {
+    await startupRPC("initialize", {
       clientInfo: { name: "naia-agent", title: "Naia Agent", version: "0.1.0" },
       capabilities: { experimentalApi: true },
     });
+    signal?.throwIfAborted();
     peer.notify("initialized");
     const { tmpdir } = await import("node:os");
     // Host workspace bind is the Codex sandbox root. Temp isolation remains only
@@ -345,7 +434,7 @@ export async function* runCodexAppServerTurn(
         inputSchema: tool.parameters,
       }));
     const advertised = new Set(dynamicTools.map((tool) => tool.name));
-    const started = await peer.request("thread/start", {
+    const started = await startupRPC("thread/start", {
       model: input.model,
       cwd: threadWorkspace.cwd,
       approvalPolicy: "never",
@@ -356,7 +445,7 @@ export async function* runCodexAppServerTurn(
     }) as { thread?: { id?: string } };
     threadId = started.thread?.id ?? "";
     if (!threadId) throw new Error("Codex app-server returned no thread id");
-    const turn = await peer.request("turn/start", {
+    const turn = await startupRPC("turn/start", {
       threadId,
       input: [
         { type: "text", text: input.prompt, text_elements: [] },
@@ -366,9 +455,11 @@ export async function* runCodexAppServerTurn(
     }) as { turn?: { id?: string } };
     turnId = turn.turn?.id ?? "";
     if (!turnId) throw new Error("Codex app-server returned no turn id");
+    signal?.throwIfAborted();
 
     const trackProgress = codexProgress(threadId,turnId,input.onProgress);
-    for await (const message of peer.notifications()) {
+    for await (const message of untilCancelled(peer.notifications(), signal)) {
+      if (signal?.aborted) return;
       const params = (message.params ?? {}) as Record<string, unknown>;
       trackProgress(message.method,params);
       if (params["threadId"] !== threadId) continue;
@@ -389,16 +480,18 @@ export async function* runCodexAppServerTurn(
           continue;
         }
         yield { kind: "toolUse", id, name, args };
+        if (signal?.aborted) return;
         let result: { output: string; isError?: boolean };
         if (!name || !advertised.has(name) || !input.executeTool) {
           result = { output: `dynamic tool '${name || "unknown"}' is unavailable`, isError: true };
         } else {
           try {
-            result = await input.executeTool({ id, name, args });
+            result = await waitForCodex(input.executeTool({ id, name, args }), signal);
           } catch (error) {
             result = { output: error instanceof Error ? error.message : String(error), isError: true };
           }
         }
+        if (signal?.aborted) return;
         completedDynamicCalls.set(id, { signature, result });
         peer.respond(message.id, {
           contentItems: [{ type: "inputText", text: result.output }],
@@ -412,14 +505,12 @@ export async function* runCodexAppServerTurn(
         const delta = params["delta"];
         if (typeof delta === "string" && delta) yield { kind: "thinking", text: delta };
       } else if (message.method === "thread/tokenUsage/updated" && params["turnId"] === turnId) {
-        const usage = (params["tokenUsage"] as { last?: { inputTokens?: number; outputTokens?: number } } | undefined)?.last;
-        if (usage) {
-          // notification은 한 turn에서 여러 번 올 수 있다. 최신 snapshot만 보관해 완료 시 1회 방출한다.
-          lastUsage = {
-            inputTokens: usage.inputTokens ?? 0,
-            outputTokens: usage.outputTokens ?? 0,
-          };
-        }
+        // Each RPC creates an empty ephemeral thread for ONE turn. Its total
+        // includes all model calls in that turn. Never sum snapshots, cache or
+        // reasoning subtotals. A reused thread would require a baseline delta.
+        const usage = params["tokenUsage"] as { total?: unknown; last?: unknown } | undefined;
+        totalUsage = usageSnapshot(usage?.total) ?? totalUsage;
+        lastUsage = usageSnapshot(usage?.last) ?? lastUsage;
       } else if (message.method === "turn/completed") {
         const turnResult = params["turn"] as { id?: string; status?: string; error?: { message?: string } } | undefined;
         if (turnResult?.id !== turnId) continue;
@@ -428,7 +519,8 @@ export async function* runCodexAppServerTurn(
         }
         completed = true;
         if (turnResult.status === "interrupted" || input.signal?.aborted) break;
-        if (lastUsage) yield { kind: "usage", ...lastUsage };
+        const snapshot = totalUsage ?? lastUsage;
+        if (snapshot) yield { kind: "usage", ...snapshot };
         yield { kind: "completed" };
         break;
       } else if (message.method === "error") {
@@ -438,8 +530,10 @@ export async function* runCodexAppServerTurn(
       }
     }
     if (!completed && !input.signal?.aborted) throw new Error("Codex app-server closed before turn completion");
+  } catch (error) {
+    if (!signal?.aborted) throw error;
   } finally {
-    input.signal?.removeEventListener("abort", abort);
-    peer.close();
+    signal?.removeEventListener("abort", abort);
+    release();
   }
 }

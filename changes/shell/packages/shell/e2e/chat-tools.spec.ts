@@ -132,6 +132,14 @@ const TAURI_MOCK_SCRIPT = `
 
 	// Main invoke handler
 	window.__TAURI_INTERNALS__.invoke = async function(cmd, args) {
+		if(cmd==="checkin_bridge"){
+			const mirror=window.__SPEECH_MIRROR__ ||= {calls:0,posts:[],rows:[],last:0};
+			mirror.calls++;
+			if(args.post){ mirror.posts.push(args.post);mirror.last=Date.now(); }
+			mirror.report=args;
+			return {at:Date.now(),target:"",size:mirror.rows.length,last:mirror.last,mobile:"",mobileBusy:false};
+		}
+		if(cmd==="read_conversation"&&window.__SPEECH_MIRROR__?.rows.length)return window.__SPEECH_MIRROR__.rows.map(x=>JSON.stringify(x)).join("\\n")+"\\n";
 		// Model the current ADK-native credential store, including migration writes.
 		if (cmd === "secure_store_get") return secrets.get(args.expectedStorePath + ":" + args.name) || null;
 		if (cmd === "secure_store_set") { secrets.set(args.expectedStorePath + ":" + args.name, args.value); return null; }
@@ -273,8 +281,151 @@ function watchPermissions(page: Page): void {
 	page.on("close", () => clearInterval(interval));
 }
 
+
+// Real installed artwork and renderer. No real profile or model provider.
+for(const id of ["Moonbrush3D","Moonwhite","PlumBlossom","Starfall","LunarCards3D","RoseArc3D","ScarletReaper3D","SnowDrum3D","corrupt"]){
+ const corrupt=id==="corrupt", model=corrupt?"Moonbrush3D":id;
+ test("UC-GNM "+(corrupt?"reject tampered model and keep portrait":"load "+model+" in PC canvas"),async({page},info)=>{
+  const fs=await import("node:fs"), path=await import("node:path");
+  const dir=path.resolve(process.cwd(),"../naia-avatar",model);
+  const assets:Record<string,string>={};
+  for(const name of ["manifest.json","clips/face.glb","clips/portrait.webm"]){
+   const bytes=fs.readFileSync(path.join(dir,name));
+   if(corrupt&&name.endsWith(".glb"))bytes[bytes.length-1]^=1;
+   assets[name]=bytes.toString("base64");
+  }
+  await page.route("**/*",route=>{
+   const url=new URL(route.request().url());
+   if(url.hostname!=="127.0.0.1")return route.abort();
+   return route.continue();
+  });
+  await page.addInitScript({content:TAURI_MOCK_SCRIPT+"\n"+TAURI_BASE_MOCK_FALLBACK+"\n"+SEED_ADK_PATH});
+  await page.addInitScript(({assets,model})=>{
+   const ipc=(window as any).__TAURI_INTERNALS__, call=ipc.invoke;
+   ipc.invoke=(cmd:string,args:any)=>{
+    if(cmd==="read_local_binary"){
+     const key=Object.keys(assets).find(k=>args.path.endsWith("/"+k));
+     if(key)return Promise.resolve(assets[key]);
+    }
+    return call(cmd,args);
+   };
+   localStorage.setItem("naia.shell.floatingChat.v1", JSON.stringify({x:660,y:180,w:480,h:504}));
+   localStorage.setItem("naia-config",JSON.stringify({provider:"gemini",model:"gemini-2.5-flash",apiKey:"e2e",enableTools:true,locale:"ko",avatarProvider:"naia-video-avatar",nvaModel:model,onboardingComplete:true}));
+  },{assets,model});
+  await page.goto("/");
+  await expect(page.locator(".chat-app")).toBeVisible({timeout:15000});
+  const el=page.locator("canvas[data-video-avatar-prebaked]");
+  await expect(el).toHaveAttribute("data-gnm",corrupt?"fallback":"ready",{timeout:20000});
+  await page.waitForFunction(()=>{const c=document.querySelector<HTMLCanvasElement>("canvas[data-video-avatar-prebaked]");return c&&c.getContext("2d")!.getImageData(0,0,c.width,c.height).data.some((n,i)=>i%4===3&&n>0)});
+  await expect(page.locator(".splash-screen")).toHaveCount(0,{timeout:18000});
+  await expect(el).toBeVisible();
+  await page.waitForTimeout(500);
+  await page.screenshot({path:info.outputPath("avatar.png")});
+ });
+}
+
+test("UC-AVATAR-SYNC applies Moonwhite to this PC and acknowledges only a persisted choice", async ({ page, baseURL }, info) => {
+	const fs = await import("node:fs");
+	const path = await import("node:path");
+	const dir = path.resolve(path.dirname(info.file), "../../../../../naia-avatar/Moonwhite");
+	const assets: Record<string, string> = {};
+	for (const name of ["manifest.json", "clips/face.glb", "clips/portrait.webm"]) {
+		assets[name] = fs.readFileSync(path.join(dir, name)).toString("base64");
+	}
+	const origin = new URL(baseURL!).origin;
+	await page.route("**/*", route =>
+		new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+	await page.addInitScript({ content: TAURI_MOCK_SCRIPT + "\n" + TAURI_BASE_MOCK_FALLBACK + "\n" + SEED_ADK_PATH });
+	await page.addInitScript((assets) => {
+		const ipc = (window as any).__TAURI_INTERNALS__, call = ipc.invoke;
+		const home = localStorage.getItem("naia-adk-path")!;
+		const initial = JSON.stringify({ provider:"gemini", model:"gemini-2.5-flash", apiKey:"e2e",
+			enableTools:true, locale:"ko", onboardingComplete:true });
+		localStorage.setItem("naia-config", initial);
+		localStorage.setItem("naia.shell.floatingChat.v1", JSON.stringify({x:660,y:180,w:480,h:504}));
+		// A fresh cache on reload must recover the selection from the mock files.
+		const state = ipc.sync = {
+			home, pending: false, wrongHome: true, fail: true, polls: 0,
+			rejected: 0, acks: [] as string[], persisted: "",
+		};
+		ipc.invoke = async (cmd: string, args: any) => {
+			if (cmd === "read_naia_config") return sessionStorage.getItem("agent") ?? initial;
+			if (cmd === "read_naia_ui_config") return sessionStorage.getItem("ui") ?? "{}";
+			if (cmd === "write_naia_config") return sessionStorage.setItem("agent", args.json);
+			if (cmd === "write_naia_ui_config") {
+				if (JSON.parse(args.json).nvaModel === "Moonwhite") {
+					if (state.fail) {
+						state.rejected++;
+						throw new Error("simulated UI save failure");
+					}
+					state.persisted = args.adkPath;
+				}
+				return sessionStorage.setItem("ui", args.json);
+			}
+			if (cmd === "mobile_avatar_request") {
+				if (args.ack !== null) {
+					state.acks.push(state.persisted ? args.ack : "premature");
+					state.pending = false;
+					return null;
+				}
+				state.polls++;
+				return state.pending ? { model:"Moonwhite", nonce:"mock-moonwhite",
+					home:state.wrongHome ? home + "-other" : home + "/" } : null;
+			}
+			if (cmd === "read_local_binary") {
+				const name = Object.keys(assets).find(key =>
+					args.path === home + "/naia-settings/nva-files/Moonwhite/" + key);
+				return name ? assets[name] : null;
+			}
+			return call(cmd, args);
+		};
+	}, assets);
+	await page.goto("/");
+	await expect(page.locator(".chat-app")).toBeVisible({ timeout: 15000 });
+	const state = () => page.evaluate(() => (window as any).__TAURI_INTERNALS__.sync);
+	const cache = () => page.evaluate(() => JSON.parse(localStorage.getItem("naia-config")!));
+	const refresh = (patch: Record<string, boolean>) => page.evaluate((patch) => {
+		const state = (window as any).__TAURI_INTERNALS__.sync;
+		Object.assign(state, patch, { polls: 0 });
+		window.dispatchEvent(new Event("focus"));
+	}, patch);
+	await refresh({ pending:true });
+	await expect.poll(async () => (await state()).polls).toBeGreaterThan(0);
+	expect((await cache()).nvaModel).not.toBe("Moonwhite");
+	expect(await state()).toMatchObject({ rejected:0, acks:[] });
+	await refresh({ wrongHome:false });
+	await expect.poll(async () => (await state()).rejected).toBeGreaterThan(0);
+	expect(await state()).toMatchObject({ pending:true, acks:[] });
+	const selection = { avatarProvider:"naia-video-avatar", nvaModel:"Moonwhite" };
+	// Do not dispatch focus again. The regular timer must retry an unsaved choice
+	// even if it already matches the active renderer.
+	await page.evaluate(() => { (window as any).__TAURI_INTERNALS__.sync.fail = false; });
+	await expect.poll(async () => (await state()).acks, { timeout: 10000 }).toEqual(["mock-moonwhite"]);
+	expect((await state()).persisted).toBe((await state()).home);
+	expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem("ui")!))).toMatchObject(selection);
+	const verifyScreen = async () => {
+		await expect(page.locator("[data-video-avatar]")).toHaveAttribute("data-nva-model", "Moonwhite");
+		const canvas = page.locator("canvas[data-video-avatar-prebaked]");
+		await expect(canvas).toHaveAttribute("data-gnm", "ready", { timeout: 20000 });
+		await expect(canvas).toBeVisible();
+		await expect.poll(() => canvas.evaluate((node: HTMLCanvasElement) => {
+			const pixels = node.getContext("2d")!.getImageData(0, 0, node.width, node.height).data;
+			return pixels.some((value, index) => index % 4 === 3 && value > 0);
+		})).toBe(true);
+		await expect(page.locator(".splash-screen")).toHaveCount(0, { timeout: 18000 });
+		expect(await cache()).toMatchObject({ ...selection, locale:"ko", enableTools:true });
+	};
+	await verifyScreen();
+	await refresh({});
+	await expect.poll(async () => (await state()).polls).toBeGreaterThan(0);
+	expect((await state()).acks).toEqual(["mock-moonwhite"]);
+	await page.screenshot({ path:info.outputPath("moonwhite-sync.png") });
+	await page.reload();
+	await verifyScreen();
+});
+
 test.describe("Chat + Tool E2E", () => {
-	test.beforeEach(async ({ page }) => {
+	test.beforeEach(async ({ page }, info) => {
 		// Inject Tauri IPC mock before React mounts
 		await page.addInitScript(TAURI_MOCK_SCRIPT);
 		await page.addInitScript({ content: TAURI_BASE_MOCK_FALLBACK });
@@ -295,8 +446,102 @@ test.describe("Chat + Tool E2E", () => {
 			}),
 		);
 
+		if(info.title.startsWith("UC-DEPLOY")) {
+			// Match the native file API. Null means a failed read and deliberately
+			// leaves the write gate shut, even though the cached chat is visible.
+			await page.addInitScript(()=>{
+				const ipc=(window as any).__TAURI_INTERNALS__, call=ipc.invoke;
+				ipc.invoke=async(cmd:string,args:unknown)=>{
+					if(cmd==="read_naia_config")return localStorage.getItem("naia-config");
+					if(cmd==="read_naia_ui_config")return "{}";
+					return call(cmd,args);
+				};
+			});
+		}
 		await page.goto("/");
 		await expect(page.locator(".chat-app")).toBeVisible({ timeout: 10_000 });
+	});
+
+	test("UC-DEPLOY waits for settings and refuses a failed save",async({page})=>{
+		await expect(page.locator(".splash-screen")).toHaveCount(0,{timeout:18000});
+		await page.waitForTimeout(1200);
+		await page.evaluate(async()=>{
+			const ipc=(window as any).__TAURI_INTERNALS__, call=ipc.invoke;
+			ipc.deployTrace=[];
+			ipc.fail=true;
+			ipc.invoke=async(cmd:string,args:unknown)=>{
+				if(["write_naia_config","write_naia_ui_config","deployment_saved"].includes(cmd))ipc.deployTrace.push(cmd);
+				if(cmd==="write_naia_ui_config"&&ipc.fail)throw new Error("simulated write failure");
+				return call(cmd,args);
+			};
+			await ipc.invoke("plugin:event|emit",{event:"naia-deployment-request"});
+		});
+		const events=()=>page.evaluate(()=>(window as any).__TAURI_INTERNALS__.deployTrace);
+		await expect.poll(events).toContain("write_naia_ui_config");
+		await page.waitForTimeout(400);
+		expect(await events()).not.toContain("deployment_saved");
+		await page.evaluate(async()=>{
+			const ipc=(window as any).__TAURI_INTERNALS__;
+			ipc.deployTrace=[];
+			ipc.fail=false;
+			await ipc.invoke("plugin:event|emit",{event:"naia-deployment-request"});
+		});
+		await expect.poll(events).toEqual(["write_naia_config","write_naia_ui_config","deployment_saved"]);
+	});
+
+	test("UC-CHECKIN synced messages, idle timer, draft guard, no replay",async({page})=>{
+		await page.waitForFunction(()=>Boolean((window as any).__SPEECH_MIRROR__));
+		await page.evaluate(()=>{
+			const c=JSON.parse(localStorage.getItem("naia-config")!);
+			Object.assign(c,{proactiveSpeechProfile:"personal_checkin",proactiveSpeechPermitted:true,proactiveSpeechIdleMs:60000,proactiveSpeechIntervalMs:300000,proactiveSpeechTimezone:"Asia/Seoul",ttsEnabled:false});
+			localStorage.setItem("naia-config",JSON.stringify(c));
+			const stamp=Date.now()+100;
+			(window as any).__SPEECH_MIRROR__.rows=[{origin:"mobile",timestamp:stamp,role:"user",content:"휴대폰의 질문"},{origin:"mobile",timestamp:stamp,role:"assistant",content:"휴대폰에서 받은 답변"}];
+			window.dispatchEvent(new CustomEvent("naia-proactive-profile-changing"));
+		});
+		await expect(page.getByText("휴대폰에서 받은 답변",{exact:true})).toBeVisible({timeout:12000});
+		await page.locator(".chat-input").fill("저장하지 않은 글");
+		await page.evaluate(()=>{
+			const noon=new Date().setUTCHours(3,0,0,0)+86400000;
+			Date.now=()=>noon;
+			window.dispatchEvent(new CustomEvent("naia-proactive-profile-changing"));
+		});
+		await page.waitForFunction(()=>(window as any).__SPEECH_MIRROR__.report.busy);
+		await page.locator(".chat-input").fill("");
+		await page.evaluate(()=>{const next=Date.now()+65000;Date.now=()=>next});
+		await page.waitForFunction(()=>(window as any).__SPEECH_MIRROR__.posts.length===1,undefined,{timeout:12000});
+		await expect(page.getByText(/점심은 챙겨/)).toBeVisible();
+		const count=await page.evaluate(()=>(window as any).__SPEECH_MIRROR__.calls);
+		await page.waitForFunction(n=>(window as any).__SPEECH_MIRROR__.calls>n,count);
+		expect(await page.evaluate(()=>(window as any).__SPEECH_MIRROR__.posts.length)).toBe(1);
+		await expect(page.getByText("휴대폰에서 받은 답변",{exact:true})).toHaveCount(1);
+	});
+
+	test("UC-CHECKIN optional local desktop speech",async({page})=>{
+		test.skip(process.env.NAIA_TEST_PULIP!=="1");
+		const spoken:string[]=[];
+		await page.route("http://127.0.0.1:18243/v1/audio/speech",async route=>{
+			const request=route.request();
+			const headers={"Access-Control-Allow-Origin":"http://127.0.0.1:19421","Access-Control-Allow-Headers":"Content-Type","Access-Control-Allow-Methods":"POST, OPTIONS"};
+			if(request.method()==="OPTIONS")return route.fulfill({status:204,headers});
+			const input=request.postDataJSON();
+			const response=await fetch("http://127.0.0.1:18243/v1/audio/speech",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)});
+			const body=Buffer.from(await response.arrayBuffer());
+			expect(response.ok&&body.length>1000).toBe(true);
+			spoken.push(input.input);
+			await route.fulfill({body,contentType:"audio/mpeg",headers});
+		});
+		await page.waitForFunction(()=>Boolean((window as any).__SPEECH_MIRROR__));
+		await page.evaluate(()=>{
+			const c=JSON.parse(localStorage.getItem("naia-config")!);
+			Object.assign(c,{proactiveSpeechProfile:"personal_checkin",proactiveSpeechPermitted:true,proactiveSpeechIdleMs:60000,proactiveSpeechTimezone:"Asia/Seoul",ttsEnabled:true,ttsProvider:"vllm",ttsVoice:"default",vllmHost:"http://127.0.0.1:18243",vllmTtsHost:"http://127.0.0.1:18243"});
+			localStorage.setItem("naia-config",JSON.stringify(c));
+			window.dispatchEvent(new CustomEvent("naia-proactive-profile-changing"));
+		});
+		await page.waitForFunction(()=>(window as any).__SPEECH_MIRROR__.report.enabled);
+		await page.evaluate(()=>{const morning=new Date().setUTCHours(1,0,0,0)+86400000;Date.now=()=>morning;});
+		await expect.poll(()=>spoken.join(" "),{timeout:16000}).toContain("가장 먼저");
+		await expect(page.getByText(/오늘 가장 먼저/)).toHaveCount(1);
 	});
 
 	test("UC-PROGRESS status and recovery without replay",async({page})=>{

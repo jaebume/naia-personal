@@ -31,6 +31,8 @@ type device struct {
 }
 type gate struct {
 	sync.Mutex
+	music                          musicGrant
+	library                        musicIndex
 	job                            *mobileJob
 	recentJobs                     []string
 	approval                       *confirmation
@@ -89,6 +91,8 @@ func (g *gate) issueCode(target string) {
 	tell("code", g.code)
 }
 func (g *gate) end() {
+	g.music = musicGrant{}
+	g.library = musicIndex{}
 	if g.cancel != nil {
 		g.cancel()
 	}
@@ -236,7 +240,9 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	// GLTFLoader decodes the embedded PNG in a verified mesh via a local
+	// object URL. No remote image, script or network origin is added.
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; connect-src 'self' blob:; img-src data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 	if r.TLS == nil || r.Host != g.host || r.URL.RawQuery != "" || r.URL.RawPath != "" {
 		fail(w, 403, "접근 거부")
 		return
@@ -253,6 +259,10 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" {
+		if strings.HasPrefix(r.URL.Path, "/bgm-stream/") {
+			g.streamMusic(w, r, p)
+			return
+		}
 		typ := map[string]string{"/": "text/html", "/mobile.js": "text/javascript", "/portrait.js": "text/javascript", "/style.css": "text/css"}[r.URL.Path]
 		if r.URL.Path == "/documents.mjs" || strings.HasPrefix(r.URL.Path, "/attachment-libs/") {
 			switch {
@@ -307,7 +317,7 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "다시 연결하세요.")
 		return
 	}
-	if r.URL.Path != "/poll" && r.URL.Path != "/approvals" && r.URL.Path != "/portrait" && r.URL.Path != "/progress" {
+	if r.URL.Path != "/poll" && r.URL.Path != "/approvals" && r.URL.Path != "/portrait" && r.URL.Path != "/progress" && r.URL.Path != "/bgm-stop" {
 		g.idle = time.Now().Add(15 * time.Minute)
 	}
 	session := g.session

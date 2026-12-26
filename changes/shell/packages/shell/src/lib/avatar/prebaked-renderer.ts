@@ -6,6 +6,8 @@ import type {
 } from "./avatar-renderer";
 import { NvaChromakeyGL } from "./nva-chromakey-gl";
 import { PortraitFace, portraitRig } from "./portrait-face";
+import { bustNames } from "./gnm-model";
+import type { GnmBust } from "./gnm-bust";
 import type { EmotionName } from "../vrm/expression";
 import {
 	type MotionSpec,
@@ -70,6 +72,7 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 	private raf = 0;
 	private running = false;
 	private face?: PortraitFace;
+	private bust?: GnmBust;
 
 	constructor(private readonly config: Config) {
 		const rig = portraitRig(config.manifest);
@@ -85,8 +88,40 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 		this.mountedVideo = video;
 		this.canvas = canvas;
 		this.ctx = canvas.getContext("2d", { alpha: true });
+		const model = bustNames.get(this.config.manifest.meta?.name ?? "");
+		if (this.face && model) void this.loadBust(canvas, model);
 		void this.playIdle();
 		this.startDrawLoop();
+	}
+
+	private async loadBust(canvas: HTMLCanvasElement, model: string) {
+		try {
+			const [{ makeBust }, url] = await Promise.all([
+				import("./gnm-bust"),
+				this.config.resolveAssetUrl("clips/face.glb"),
+			]);
+			if (this.disposed) return;
+			const response = await fetch(url);
+			if (!response.ok) throw Error("model");
+			const data = await response.arrayBuffer();
+			if (this.disposed) return;
+			const bust = await makeBust(data, model);
+			if (this.disposed) {
+				bust.dispose();
+				return;
+			}
+			this.bust = bust;
+			canvas.dataset.gnm = "ready";
+		} catch {
+			if (!this.disposed) canvas.dataset.gnm = "fallback";
+		}
+	}
+
+	turn(dx: number, reset = false) {
+		if (this.bust)
+			this.bust.yaw = reset
+				? 0
+				: Math.max(-1.3, Math.min(1.3, this.bust.yaw + dx * 0.009));
 	}
 
 	async setVoice(): Promise<boolean> {
@@ -187,6 +222,9 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 		video.currentTime = 0;
 		if (loop) {
 			await video.play();
+			// The five calibrated portraits use a single still. Animate the rig,
+			// and leave full-motion video clips playing normally.
+			if (this.face && path === "clips/portrait.webm") video.pause();
 			return;
 		}
 		await new Promise<void>((resolve, reject) => {
@@ -264,11 +302,35 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 	private startDrawLoop(): void {
 		if (this.running) return;
 		this.running = true;
+		const motionPreference = window.matchMedia?.(
+			"(prefers-reduced-motion: reduce)",
+		);
+		let lastStill = -Infinity;
 		const draw = () => {
 			if (!this.running) return;
 			const video = this.video;
 			const canvas = this.canvas;
 			const ctx = this.ctx;
+			if (canvas && ctx && this.bust) {
+				try {
+					const talking = !!this.face?.speaking;
+					this.bust.draw(
+						ctx,
+						performance.now(),
+						this.config.emotion?.() ?? "neutral",
+						talking,
+						talking ? (this.config.voiceLevel?.() ?? null) : null,
+						false,
+						motionPreference?.matches ?? false,
+					);
+					this.raf = requestAnimationFrame(draw);
+					return;
+				} catch {
+					this.bust.dispose();
+					this.bust = undefined;
+					canvas.dataset.gnm = "fallback";
+				}
+			}
 			if (
 				video &&
 				canvas &&
@@ -277,6 +339,14 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 				video.videoWidth > 0 &&
 				video.videoHeight > 0
 			) {
+				if (this.face) {
+					const now = performance.now();
+					if (now - lastStill < 1000 / 30 - 1) {
+						this.raf = requestAnimationFrame(draw);
+						return;
+					}
+					lastStill = now;
+				}
 				const rect = containRect(
 					canvas.width,
 					canvas.height,
@@ -350,6 +420,9 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 	stop(): void {
 		this.disposed = true;
 		this.running = false;
+		this.bust?.dispose();
+		this.bust = undefined;
+		if (this.canvas?.dataset) delete this.canvas.dataset.gnm;
 		if (this.raf) cancelAnimationFrame(this.raf);
 		this.raf = 0;
 		this.keyer?.dispose();

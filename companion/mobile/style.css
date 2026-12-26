@@ -1,5 +1,25 @@
 *{box-sizing:border-box} [hidden]{display:none!important}
 #status{pointer-events:none}
+nav #bgmOpen{flex:0 0 auto;font-size:14px;white-space:nowrap;min-width:70px}
+nav #bgmOpen[aria-expanded=true]{background:#f6f8f3;color:var(--pine)}
+nav #bgmOpen[data-playing]{background:var(--pine);color:#fff}
+#bgmPanel{margin-top:7px;padding:10px 12px;border-radius:16px;background:#edf3ec;color:var(--pine);border:1px solid #d5e3d8}
+#bgmPanel .row{margin:0}
+#bgmPanel select{min-width:0;text-overflow:ellipsis;font-size:15px}
+#bgmPanel button{min-width:68px;padding:6px 12px}
+#bgmPanel label.row{font-size:13px;min-height:42px;font-weight:600;display:flex;gap:10px;align-items:center}
+#bgmVolume{min-width:0;flex:1;accent-color:var(--pine);cursor:pointer;border:0;margin:0;padding:0;min-height:38px;background:none}
+#bgmPercent{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+#bgmState{display:block;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+#bgmPanel #bgmInfo{align-items:center;justify-content:space-between;gap:4px}
+#bgmInfo small{font-size:12px;overflow-wrap:anywhere}
+#bgmPanel #bgmRefresh{font-size:12px;min-height:35px;padding:5px 10px;border:1px solid #caded6;background:transparent;color:var(--pine)}
+#bgmPanel #bgmSeekBox:not([hidden]){display:flex;align-items:center;gap:8px;font-size:12px;font-variant-numeric:tabular-nums}
+#bgmPanel #bgmSeek{accent-color:var(--pine);margin:0;flex:1;min-width:0;padding:0;min-height:34px;background:transparent;border:0}
+#bgmPanel #bgmStay{display:flex;gap:6px;font-size:12px;align-items:center;min-height:36px;line-height:1.4;margin:2px 0}
+#bgmKeep{accent-color:var(--pine);margin:0}
+#app:has(#bgmPanel:not([hidden])) #talk #history{max-height:max(145px,calc(100dvh - 580px))}
+#app:has(#bgmPanel:not([hidden])) #talk:has(#portrait:not([hidden])) #history{max-height:max(125px,calc(100dvh - 580px - clamp(114px,17dvh,172px)))}
 #job{border:1px solid #cbded6;background:#edf6ef;border-radius:16px;margin-bottom:7px;padding:6px 11px;color:var(--pine);font-size:14px;max-height:40dvh;overflow:auto}
 #job .row{gap:7px}
 #jobTime{font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -63,22 +83,46 @@ footer{position:sticky;bottom:0;padding:8px 0 calc(10px + env(safe-area-inset-bo
 @media(max-height:600px){header{padding-top:6px;padding-bottom:6px}#history{min-height:150px;max-height:200px}}
 #portrait{--stage:clamp(114px,17dvh,172px);display:flex;align-items:center;border-radius:20px;overflow:hidden;background:radial-gradient(ellipse at 25% 25%,#718d99,#285660 47%,#133c38 90%);color:#fffcf0;height:var(--stage);margin:0 0 6px;position:relative}
 #portraitView{display:block;width:56%;height:100%;min-width:0}
+#portraitView[data-gnm="ready"]{touch-action:pan-y;cursor:grab}
 .identity{display:grid;justify-items:start;gap:9px;padding-left:4%;z-index:1}
 .identity small{display:flex;align-items:center;gap:7px;font-size:12px;color:#dcefe4}
 .identity i{width:7px;height:7px;border-radius:50%;background:#c1e7c6}
 .speaking .identity i{background:#dfff78;box-shadow:0 0 0 4px #ddff7c25}
 #portraitZoom{min-height:38px;font-size:13px;padding:4px 15px;border:1px solid #daffe266;background:#efffed16;color:#fff;margin-top:4px;border-radius:24px}
-#portrait.large{height:clamp(215px,calc(100dvh - 480px),510px);margin-top:10px;background:radial-gradient(ellipse at 50% 30%,#718d99,#285660 52%,#133c38)}
+#portrait.large{flex-direction:column;height:clamp(214px,calc(100dvh - 460px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),530px);margin-top:10px;background:radial-gradient(ellipse at 50% 40%,#718d99,#285660 52%,#133c38)}
 #talk:has(#portrait.large:not([hidden])) :is(.sessions,.tools){display:none}
-#portrait.large canvas{width:100%}
-#portrait.large .identity{position:absolute;top:10px;left:0;right:12px;display:flex;gap:7px;text-shadow:0 1px 5px #10282d;align-items:center}
+#portrait.large canvas{width:100%;height:0;flex:1;min-height:0}
+#portrait.large .identity{order:-1;width:100%;flex:none;min-height:48px;padding:7px 12px 3px;display:flex;gap:7px;text-shadow:0 1px 5px #10282d;align-items:center}
 #portrait.large .identity small{background:#103932ce;border-radius:18px;padding:5px 10px}
 #portrait.large #portraitZoom{margin:0 0 0 auto;background:#103932ce}
 #talk:has(#portrait:not([hidden])) #history{min-height:126px;max-height:max(140px,calc(100dvh - 430px - clamp(114px,17dvh,172px) - env(safe-area-inset-top) - env(safe-area-inset-bottom)))}
-#talk:has(#portrait.large:not([hidden])) #history{max-height:137px}
+#talk:has(#portrait.large:not([hidden])) #history{min-height:100px;max-height:118px}
+@media(max-height:675px){
+ #talk:has(#portrait.large:not([hidden])) #history{min-height:72px;max-height:104px}
+ #talk:has(#portrait.large:not([hidden])) #history .bubble{padding:5px 11px;margin:3px 0}
+}
 #talk:has(#portrait:not([hidden])) .bubble{padding:9px 13px;margin:6px 0;line-height:1.5}
 #talk:has(#portrait:not([hidden])) #history{padding-bottom:2px}
 footer{z-index:2}
 @media(max-height:735px){#talk:has(#portrait:not([hidden])) .sessions .row+.row{min-height:18px;margin-top:2px}header{padding-top:7px;padding-bottom:7px}.sessions{padding-top:7px}}
 #talk:has(#portrait:not([hidden])) .welcome{padding-top:15px}
 #portraitHint{font-size:12px}
+#avatars{margin-left:auto;flex:none;padding:5px 10px;font-size:13px;color:var(--pine)}
+header:has(#lock[hidden]) #avatars{display:none}
+#avatars:not([hidden])+#lock{margin-left:0;flex:none}
+header>div{min-width:0}
+#avatarPicker{width:min(92vw,450px);max-height:88dvh;padding:18px;border:0;border-radius:22px;color:var(--text);box-shadow:0 8px 40px #102a2445}
+#avatarPicker[open]{display:flex;flex-direction:column;gap:9px}
+#avatarPicker::backdrop{background:#0b2522aa}
+#avatarPicker h2{margin:0}
+#avatarClose{margin-left:auto;font-size:14px;padding:5px 12px}
+#avatarOptions{overflow-y:auto;overscroll-behavior:contain}
+#avatarOptions fieldset{border:0;padding:0;margin:2px 0 6px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;min-width:0}
+#avatarOptions legend{font-size:14px;font-weight:750;color:var(--pine);margin-bottom:6px;padding:0}
+#avatarOptions fieldset+fieldset{margin-top:14px}
+#avatarOptions .mesh legend{color:#5b427d}
+#avatarOptions label{display:flex;align-items:center;gap:6px;min-height:44px;padding:7px 9px;border:1px solid var(--line);border-radius:12px;font-size:14px;cursor:pointer}
+#avatarOptions input[type=radio]{width:16px;height:16px;flex:none;margin:0;accent-color:var(--pine)}
+#avatarOptions label:has(:checked){background:#e3f4e8;border-color:#428777;color:var(--pine);font-weight:700}
+#avatarStatus{color:var(--pine)}
+@media(max-width:355px){header{gap:6px}#avatarOptions label{font-size:13px;padding:6px}}

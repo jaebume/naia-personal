@@ -32,6 +32,10 @@ node --test progress.test.cjs attachment.test.cjs
 
 ## 별도 도구
 
+- [로컬 배포 및 음악 폴더 사용법](나이아-배포.md)에는 기존 Windows 개인 설치본의 파일 배치가 필요합니다. 배포 스크립트는 저장소 루트에 놓고 빌드 완료된 파일만 지정합니다.
+- 모바일 선곡은 PC의 `naia-settings/bgm-musics` 한 폴더만 읽고, 긴 곡은 등록된 기기와 로그인 세션 및 선택 곡에 묶인 쿠키로 구간 재생합니다. 화면과 로그인 유지는 사용자가 선택할 수 있으며 로그인 후 4시간을 넘지 않습니다. 화면을 떠나면 음악과 녹음을 중지합니다.
+- 모바일에서 실패한 작업의 입력과 첨부는 같은 대화와 탭에서 복원할 수 있습니다. 완료·잠금·작업창 닫기·페이지 새로고침 시 사라집니다. 원문이나 음악 파일은 Git에 저장하지 않습니다.
+- [GNM 데이터 출처 및 변경 사항](licenses/gnm/NOTICE.txt)과 [라이선스](licenses/gnm/LICENSE)를 포함합니다. 아바타 모델과 원화는 별도로 준비합니다.
 - [모바일, AIChat, 전용 Chrome, 로컬 음성](companion/README.md)
 - [NAS 백업과 복원](backup/README.md)
 

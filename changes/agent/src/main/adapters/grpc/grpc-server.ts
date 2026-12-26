@@ -143,9 +143,14 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
     emit(requestId: string, e: AgentEmit): void {
       progress.record(requestId, e);
       const call = active.get(requestId);
-      if (!call) { safeLog("grpc egress: 활성 stream 없음(드롭)", { requestId, kind: e.kind }); return; }
+      if (!call) {
+        // Detached jobs still record progress. Logging every token here can
+        // flood the log while the client is reconnecting.
+        if (e.kind === "finish" || e.kind === "error") safeLog("grpc detached stream ended", { kind: e.kind });
+        return;
+      }
       try { call.write(emitToProto(requestId, e)); }
-      catch (err) { safeLog("grpc egress write 실패", err); }
+      catch { safeLog("grpc egress write 실패", { kind: e.kind }); }
       if (e.kind === "finish" || e.kind === "error") {
         active.delete(requestId);
         try { call.end(); } catch { /* 이미 닫힘 */ }
@@ -161,8 +166,8 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
       try {
         call.write(emitToProto(requestId, e));
         return true;
-      } catch (err) {
-        safeLog("grpc critical egress write 실패", err);
+      } catch {
+        safeLog("grpc critical egress write 실패", { kind: e.kind });
         return false;
       }
     },
@@ -181,8 +186,8 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
           activityId,
           profileGeneration,
         });
-      } catch (err) {
-        safeLog("grpc activity egress write 실패", { sessionId, activityId, err });
+      } catch {
+        safeLog("grpc activity egress write 실패", { kind: e.kind });
       }
     },
   };
@@ -254,7 +259,7 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
   const impl = {
     setWorkspace: async (call: grpc.ServerUnaryCall<unknown, unknown>, cb: grpc.sendUnaryData<SettingsResult>) => {
       const adkPath = String((call.request as { adkPath?: string })?.adkPath ?? "");
-      diag.debug?.("grpc SetWorkspace", { adkPath });
+      diag.debug?.("grpc SetWorkspace");
       try { cb(null, await deps.onSetWorkspace(adkPath)); }
       catch (error) { cb({ code: grpc.status.INTERNAL, message: error instanceof Error ? error.message : String(error) }); }
     },
@@ -265,7 +270,7 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
     // UC-KNOWLEDGE-COMPILE(FR-KB-5): async 컴파일. no-throw(미주입/실패=ok:false+error, RPC 안정). cb 단일호출.
     compileKnowledge: async (call: grpc.ServerUnaryCall<unknown, unknown>, cb: grpc.sendUnaryData<CompileKnowledgeResult>) => {
       const adkPath = String((call.request as { adkPath?: string })?.adkPath ?? "");
-      diag.debug?.("grpc CompileKnowledge", { adkPath });
+      diag.debug?.("grpc CompileKnowledge");
       const unavailable = (error: string): CompileKnowledgeResult => ({ ok: false, scope: "", sourceCount: 0, cardCount: 0, entityCount: 0, relationCount: 0, error });
       if (!deps.onCompileKnowledge) { cb(null, unavailable("compile unavailable")); return; }
       try { cb(null, await deps.onCompileKnowledge(adkPath)); }

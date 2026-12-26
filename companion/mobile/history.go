@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -33,6 +32,9 @@ type message struct {
 	Content   string `json:"content"`
 	Timestamp int64  `json:"timestamp"`
 	Emotion   string `json:"emotion,omitempty"`
+	Proactive bool   `json:"proactive,omitempty"`
+	Origin    string `json:"origin,omitempty"`
+	PlayOn    string `json:"playOn,omitempty"`
 }
 type transcript struct {
 	ID      string    `json:"id"`
@@ -93,17 +95,30 @@ func readSession(d *os.Root, id string) (transcript, error) {
 	if e != nil || len(b) == 0 || len(b) > transcriptLimit || b[len(b)-1] != '\n' || !utf8.Valid(b) {
 		return t, errUnsafe
 	}
+	awaiting := false
 	for line := range bytes.Lines(b) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
 		var row message
-		if json.Unmarshal(line, &row) != nil || row.Timestamp <= 0 || row.Role != []string{"user", "assistant"}[len(t.Rows)%2] {
+		if json.Unmarshal(line, &row) != nil || row.Timestamp <= 0 {
+			return transcript{}, errUnsafe
+		}
+		switch {
+		case row.Proactive:
+			if awaiting || row.Role != "assistant" || strings.TrimSpace(row.Content) == "" || len(row.Content) > 2048 {
+				return transcript{}, errUnsafe
+			}
+		case !awaiting && row.Role == "user":
+			awaiting = true
+		case awaiting && row.Role == "assistant":
+			awaiting = false
+		default:
 			return transcript{}, errUnsafe
 		}
 		t.Rows = append(t.Rows, row)
 	}
-	if len(t.Rows) == 0 || len(t.Rows)%2 != 0 {
+	if len(t.Rows) == 0 || awaiting {
 		return transcript{}, errUnsafe
 	}
 	label := []rune(strings.Join(strings.Fields(t.Rows[0].Content), " "))
@@ -116,41 +131,21 @@ func readSession(d *os.Root, id string) (transcript, error) {
 	return t, nil
 }
 func listSessions(d *os.Root) ([]transcript, error) {
-	dir, e := d.Open(".")
-	if e != nil {
-		return nil, e
-	}
-	defer dir.Close()
-	entries, e := dir.ReadDir(-1)
-	if e != nil {
-		return nil, e
-	}
-	out := []transcript{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasSuffix(name, ".jsonl") || !entry.Type().IsRegular() {
-			continue
-		}
-		t, e := readSession(d, strings.TrimSuffix(name, ".jsonl"))
-		if e != nil {
-			continue
-		}
-		t.Rows = nil
-		out = append(out, t)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Updated == out[j].Updated {
-			return out[i].ID > out[j].ID
-		}
-		return out[i].Updated > out[j].Updated
-	})
-	return out, nil
+	list, _, err := new(historyIndex).scan(context.Background(), d, "", true, readSession)
+	return list, err
 }
 func modelHistory(t transcript) []turn {
 	out := []turn{}
-	budget := modelHistoryLimit
-	for i := len(t.Rows) - 2; i >= 0 && len(out) < 40; i -= 2 {
-		pair := turn{t.Rows[i].Content, t.Rows[i+1].Content}
+	budget := modelHistoryLimit - 2 // JSON array brackets
+	for i := len(t.Rows) - 1; i >= 0 && len(out) < 40; i-- {
+		pair := turn{Reply: t.Rows[i].Content}
+		if !t.Rows[i].Proactive {
+			if i == 0 {
+				break
+			}
+			i--
+			pair.Question = t.Rows[i].Content
+		}
 		b, _ := json.Marshal(pair)
 		if len(b) > budget {
 			if len(out) > 0 {
@@ -160,9 +155,16 @@ func modelHistory(t transcript) []turn {
 			a := []rune(pair.Reply)
 			pair.Question = string(q[:min(3000, len(q))])
 			pair.Reply = string(a[max(0, len(a)-11500):])
+			b, _ = json.Marshal(pair)
+			if len(b) > budget {
+				break
+			}
 		}
 		budget -= len(b) + 1
 		out = append(out, pair)
+		if budget <= 0 {
+			break
+		}
 	}
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]
@@ -184,7 +186,7 @@ func writePair(ctx context.Context, d *os.Root, t transcript, q, reply string) (
 	enc := json.NewEncoder(&data)
 	enc.SetEscapeHTML(false)
 	body, mood := delivery(reply)
-	if enc.Encode(message{Role: "user", Content: q, Timestamp: ts}) != nil || enc.Encode(message{Role: "assistant", Content: body, Timestamp: ts, Emotion: mood}) != nil || t.Size+data.Len() > transcriptLimit {
+	if enc.Encode(message{Role: "user", Content: q, Timestamp: ts, Origin: "mobile"}) != nil || enc.Encode(message{Role: "assistant", Content: body, Timestamp: ts, Emotion: mood, Origin: "mobile"}) != nil || t.Size+data.Len() > transcriptLimit {
 		return "", errUnsafe
 	}
 	flags := os.O_WRONLY | os.O_APPEND
@@ -222,13 +224,20 @@ func writePair(ctx context.Context, d *os.Root, t transcript, q, reply string) (
 	return id, nil
 }
 func showHistory(w http.ResponseWriter, r *http.Request, q request) {
+	if r.URL.Path == "/poll" && q.PresenceOnly && q.Sync != nil && q.Sync.Busy {
+		if r.Context().Err() == nil {
+			phonePresence(*q.Sync, q.Session)
+			answer(w, 200, obj{"pc": desktopStatus()})
+		}
+		return
+	}
 	d, e := sharedFolder()
 	if e != nil {
 		fail(w, 503, "나이아 대화 폴더를 확인하세요.")
 		return
 	}
 	defer d.Close()
-	list, e := listSessions(d)
+	list, fresh, e := phoneIndex.scan(r.Context(), d, q.Session, r.URL.Path == "/history", readSession)
 	if e != nil {
 		fail(w, 503, "대화 목록을 읽지 못했습니다.")
 		return
@@ -240,10 +249,54 @@ func showHistory(w http.ResponseWriter, r *http.Request, q request) {
 			id = list[0].ID
 		}
 	}
-	out := obj{"sessions": list, "session": id, "portrait": activePortrait()}
+	// Each revision covers the entire transcript including labels and times.
+	// A stable poll needs neither the list of titles nor the previous rows.
+	var key strings.Builder
+	for _, item := range list {
+		key.WriteString(item.ID)
+		key.WriteByte(0)
+		key.WriteString(item.Rev)
+	}
+	catalog := version([]byte(key.String()))
+	out := obj{"catalog": catalog, "session": id, "portrait": activePortrait()}
+	if r.URL.Path != "/poll" || catalog != q.Catalog || q.Session != id {
+		out["sessions"] = list
+	}
+	pc := desktopStatus()
+	if q.Sync != nil && q.Sync.Follow && !q.Sync.Busy && pc != nil && pc.Session != id {
+		for _, item := range list {
+			if item.ID == pc.Session && (q.Session == "latest" || (item.Updated > q.Sync.Since && item.Updated > 0)) {
+				id = item.ID
+				out["session"] = id
+				break
+			}
+		}
+	}
+	out["pc"] = pc
 	if id != "" {
-		t, e := readSession(d, id)
-		if e != nil {
+		// An unchanged revision needs no rows. Never trust a revision from the
+		// browser unless the selected ID is still in this directory listing.
+		unchanged := false
+		if q.Session == id && q.Rev != "" && r.URL.Path == "/poll" {
+			for _, item := range list {
+				if item.ID == id && item.Rev == q.Rev {
+					unchanged = true
+					break
+				}
+			}
+		}
+		t := fresh
+		if unchanged {
+			t = transcript{ID: id, Rev: q.Rev}
+		} else if t.ID != id {
+			t, e = readSession(d, id)
+		}
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			// The desktop can be between the first and last bytes of a turn.
+			// Preserve selection and retry instead of declaring the chat deleted.
+			fail(w, 503, "대화 기록을 업데이트 중입니다. 잠시 후 다시 확인하세요.")
+			return
+		} else if e != nil {
 			out["missing"] = true
 			out["session"] = ""
 		} else {
@@ -254,6 +307,9 @@ func showHistory(w http.ResponseWriter, r *http.Request, q request) {
 		}
 	}
 	if r.Context().Err() == nil {
+		if q.Sync != nil {
+			phonePresence(*q.Sync, id)
+		}
 		answer(w, 200, out)
 	}
 }
@@ -271,7 +327,11 @@ func chatStart(q *request) (transcript, error) {
 	if e != nil || q.Rev != t.Rev {
 		return transcript{}, errChanged
 	}
-	q.History = modelHistory(t)
+	if isGreeting(*q, "/chat") {
+		q.History = greetingHistory(t)
+	} else {
+		q.History = modelHistory(t)
+	}
 	return t, nil
 }
 func finishChat(w http.ResponseWriter, ctx context.Context, t transcript, text, reply string) {
@@ -281,7 +341,7 @@ func finishChat(w http.ResponseWriter, ctx context.Context, t transcript, text, 
 		id, err := writePair(ctx, d, t, text, reply)
 		e = err
 		if e == nil {
-			tell("shared", "휴대폰 대화 저장 완료 · PC 채팅에서 + 다음 🕘 기록을 열어 이어가세요.")
+			tell("shared", "휴대폰 대화 저장 완료 · PC에서 같은 대화를 이어갈 수 있어요.")
 			body, mood := delivery(reply)
 			answer(w, 200, obj{"session": id, "text": body, "emotion": mood})
 			return

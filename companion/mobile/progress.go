@@ -20,6 +20,7 @@ type mobileJob struct {
 	started, last, ended                    time.Time
 	log                                     []string
 	cancel                                  context.CancelFunc
+	usage                                   *responseUsage
 }
 
 func (g *gate) clearJobs() {
@@ -85,7 +86,7 @@ func (j *mobileJob) snapshot() obj {
 	if at.IsZero() {
 		at = time.Now()
 	}
-	return obj{"id": j.id, "state": j.state, "step": j.step, "log": slices.Clone(j.log),
+	return obj{"id": j.id, "state": j.state, "step": j.step, "log": slices.Clone(j.log), "usage": j.usage,
 		"seconds": int(at.Sub(j.started) / time.Second), "quiet": int(at.Sub(j.last) / time.Second),
 		"session": j.session, "text": j.text, "emotion": j.emotion}
 }
@@ -190,15 +191,27 @@ func (g *gate) expireJob(j *mobileJob, now time.Time) {
 	}
 }
 func (g *gate) runProgress(ctx context.Context, j *mobileJob, q request, c profile, t transcript, run chatRunner) {
-	defer j.cancel()
+	// Do not admit a new job until the old heartbeat has exited and the
+	// desktop has received its final presence update.
+	finished := make(chan struct{})
+	stopping := make(chan struct{})
 	go func() {
+		defer close(finished)
+		jobPresence(q.Session, j.started.UnixMilli())
+		lastPresence := time.Now()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
 			select {
+			case <-stopping:
+				return
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
+				if now.Sub(lastPresence) >= 10*time.Second {
+					jobPresence(q.Session, j.started.UnixMilli())
+					lastPresence = now
+				}
 				g.expireJob(j, now)
 			}
 		}
@@ -210,10 +223,22 @@ func (g *gate) runProgress(ctx context.Context, j *mobileJob, q request, c profi
 			j.note(step)
 		}
 	}
+	q.reportUsage = func(u responseUsage) {
+		g.Lock()
+		defer g.Unlock()
+		if j == g.job {
+			j.usage = &u
+			if j.state == "running" {
+				j.note(u.label())
+			}
+		}
+	}
 	reply, err := run(ctx, q, c, "/chat")
+	close(stopping)
+	<-finished
 	g.Lock()
 	defer g.Unlock()
-	defer func() { <-busy }()
+	defer func() { j.cancel(); jobPresence(j.session, 0); <-busy }()
 	if j != g.job {
 		return
 	}
@@ -246,7 +271,7 @@ func (g *gate) runProgress(ctx context.Context, j *mobileJob, q request, c profi
 			j.session = id
 			j.state = "done"
 			j.note("답변 완료 · PC와 공유됨")
-			tell("shared", "휴대폰 대화 저장 완료 · PC 채팅에서 + 다음 🕘 기록을 열어 이어가세요.")
+			tell("shared", "휴대폰 대화 저장 완료 · PC에서도 같은 대화를 이어갈 수 있어요.")
 		} else {
 			j.state = "unsaved"
 			j.note("답변 완료 · 저장 여부 불명확. 상세에서 답변과 대화 기록을 확인하세요.")

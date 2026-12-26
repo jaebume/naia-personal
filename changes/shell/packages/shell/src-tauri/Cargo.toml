@@ -1,0 +1,92 @@
+# Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+[package]
+name = "naia-shell"
+version = "0.2.3"
+description = "Naia Shell - AI Avatar Desktop"
+authors = ["Luke"]
+edition = "2021"
+
+[features]
+default = []
+whisper = ["tauri-plugin-stt/whisper"]
+cuda = ["whisper", "tauri-plugin-stt/cuda"]
+# Test-only WebDriver endpoint, only enabled for an isolated acceptance build.
+webdriver-e2e = ["dep:tauri-plugin-wdio-webdriver"]
+
+[lib]
+name = "naia_shell_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+# naia_agent.proto → Rust gRPC client 코드젠(정본 transport=gRPC). protoc 는 vendored(시스템 설치 불요).
+tonic-build = "0.12"
+protoc-bin-vendored = "3"
+sha2 = "0.10"
+
+[dependencies]
+tauri = { version = "2", features = ["image-png", "unstable", "protocol-asset"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking", "stream"] }
+tokio = { version = "1", features = ["sync", "macros", "rt", "rt-multi-thread", "net", "time", "io-util"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+# os↔agent 단일 transport = gRPC(정본). naia_agent.proto tonic 클라이언트. hyper 1.x 를 reqwest 0.12 와 공유.
+tonic = "0.12"
+prost = "0.13"
+tokio-stream = "0.1"
+sha2 = "0.10"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+futures-util = "0.3"
+base64 = "0.22"
+ed25519-dalek = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+tauri-plugin-dialog = "2.6.0"
+tauri-plugin-deep-link = "2"
+tauri-plugin-store = "2"
+url = "2"
+libc = "0.2"
+dirs = "5"
+dunce = "1"
+getrandom = "0.3"
+fs2 = "0.4"
+tauri-plugin-single-instance = { version = "2.4.0", features = ["deep-link"] }
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-stt = { path = "plugins/tauri-plugin-stt", default-features = false }
+log = "0.4"
+env_logger = "0.11"
+zip = "2"
+quick-xml = "0.37"
+# HTTP client for CDP health-check (tiny, no async needed here)
+ureq = { version = "2", features = ["json"] }
+notify = "6"
+# Small synchronous HTTP server for OAuth callback (#341 옵션 B —
+# Linux dev:tauri 에서 naia:// scheme OS 등록 안 되는 문제 우회).
+# tiny_http = ~1k LOC, std::net 기반, 의존성 최소.
+tiny_http = "0.12"
+png = "0.17"
+portable-pty = "0.9.0"
+sysinfo = { version = "0.34", default-features = false, features = ["system"] }
+serde_yaml = "0.9"
+tempfile = "3"
+unicode-normalization = "0.1"
+tauri-plugin-wdio-webdriver = { version = "1.2.0", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+webkit2gtk = "2.0"
+x11rb = { version = "0.13", features = ["allow-unsafe-code"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_Ime"] }
+raw-window-handle = "0.6"

@@ -51,7 +51,8 @@ import {
 	sendChatMessage,
 	yieldSpeechActivity,
 } from "../lib/chat-service";
-import { getConversationHistory } from "../lib/conversation-store";
+import { getConversationHistory, listConversations } from "../lib/conversation-store";
+import { checkinLine, checkinPlan, phoneTail, type SharedStatus } from "../lib/checkin";
 import {
 	type AppConfig,
 	DEFAULT_NAIA_LOCAL_URL,
@@ -174,7 +175,7 @@ import { isNaiaAuthWireError, wireErrorMessage } from "../lib/wire-errors";
 import { useAppStore } from "../stores/app";
 import { useAvatarStore } from "../stores/avatar";
 import { useCascadeAvatarStore } from "../stores/cascade-avatar";
-import { getStoredLocalSessionId, useChatStore } from "../stores/chat";
+import { freshLaunch, getStoredLocalSessionId, useChatStore } from "../stores/chat";
 import { chatFileAccept, chatFileName, readChatFile } from "../lib/read-chat-file";
 import { useLogsStore } from "../stores/logs";
 import { useProgressStore } from "../stores/progress";
@@ -378,7 +379,13 @@ export async function loadOrCreateSession(): Promise<void> {
 	const store = useChatStore.getState();
 	store.setSessionId("agent:main:main");
 
-	const storedKey = getStoredLocalSessionId() || store.localSessionId;
+	let storedKey = getStoredLocalSessionId() || store.localSessionId;
+	if ("__TAURI_INTERNALS__" in window && freshLaunch && !store.messages.length) {
+		const latest = (await listConversations()).find(x => /^chat-\d{13}-[a-z0-9]{5}$/.test(x.key));
+		const current = useChatStore.getState();
+		if (current.localSessionId !== store.localSessionId || current.messages.length || current.isStreaming) return;
+		if (latest) storedKey = latest.key;
+	}
 	if (!storedKey) return;
 	store.setLocalSessionId(storedKey);
 
@@ -715,7 +722,7 @@ export function ChatArea({
 		const last = messages[messages.length - 1];
 		if (last && last.role === "assistant") {
 			Logger.info("ChatArea", "[E2E-AUTOCHAT] response", {
-				text: last.content.slice(0, 120),
+				responseLength: last.content.length,
 				tokens: last.cost
 					? (last.cost.inputTokens ?? 0) + (last.cost.outputTokens ?? 0)
 					: "no-cost",
@@ -1092,13 +1099,13 @@ export function ChatArea({
 	 * store immediately — the same rule as an ordinary answer (#571) — and only
 	 * the voice progress indicator waits for playback.
 	 */
-	function beginProactiveTtsTextSync(text: string): number {
+	function beginProactiveTtsTextSync(text: string, stored = false): number {
 		beginTtsTextSync();
 		const sync = ttsTextSyncRef.current;
 		sync.canonical = text;
 		sync.llmFinished = true;
 		setOutputStage("tts");
-		useChatStore.getState().addMessage({ role: "assistant", content: text });
+		if (!stored) useChatStore.getState().addMessage({ role: "assistant", content: text });
 		return sync.generation;
 	}
 
@@ -1357,6 +1364,110 @@ export function ChatArea({
 			if (activeSlidePresenterSpeechRef.current) interruptTts();
 		};
 	}, []);
+
+	const sharedDraft = useRef(false);
+	const [phoneJob,setPhoneJob]=useState("");
+	const phoneJobUntil=useRef(0);
+	sharedDraft.current = Boolean(input.trim() || file || reading || voiceMode !== "off" && voiceStatus.phase !== "idle");
+	useEffect(() => {
+		if (!("__TAURI_INTERNALS__" in window)) return;
+		let cancelled=false, readingState=false, current="", size=-1;
+		let idleFrom=Date.now(), switched=idleFrom, last=0, failures=0, active=false;
+		let other="",otherChecked=0,previous="",sequence=0;
+		const busy=()=> Boolean(sharedDraft.current || inputRef.current?.value.trim() || isChatRequestActive()
+			|| pipelineActiveRef.current || micStreamRef.current || voiceSessionRef.current || activeSpeechActivityRef.current
+			|| ttsPlayingRef.current || voiceModelPreparingRef.current || audioQueueRef.current?.isActive
+			|| sentencePipelineRef.current?.hasActiveRequests() || audioPlayerRef.current?.isPlaying || cascadeTtsJobsRef.current>0);
+		const stillHere=(id:string)=>!cancelled&&useChatStore.getState().localSessionId===id&&!busy();
+		const tick=async()=>{
+			if(cancelled||readingState)return;
+			const store=useChatStore.getState();
+			const id=store.localSessionId;
+			if(!/^chat-\d{13}-[a-z0-9]{5}$/.test(id))return;
+			readingState=true;
+			try{
+				const now=Date.now();
+				if(id!==current){
+					current=id;size=-1;switched=idleFrom=now;other="";sequence=0;
+					const prior=store.messages.filter(m=>m.proactive);
+					sequence=prior.length;previous=prior.at(-1)?.content??"";
+					last=Math.max(last,prior.at(-1)?.timestamp??0);
+				}
+				const cfg=loadConfig();
+				const task=currentTask();
+				const working=task?.state==="running"?task.start:0;
+				const occupied=busy()||Boolean(working);
+				if(occupied||!active)idleFrom=now;
+				let plan=checkinPlan(cfg,now,idleFrom,last);
+				active=plan.enabled;
+				const report={id,busy:occupied,enabled:active,next:plan.next,working};
+				const status=await invoke<SharedStatus>("checkin_bridge",{...report,post:null});
+				if(cancelled)return;
+				phoneJobUntil.current=status.phoneWorking&&status.mobile===id?now+17000:0;
+				setPhoneJob(status.phoneWorking?"휴대폰에서 요청한 작업 진행 중 · "+Math.max(0,Math.floor((now-status.phoneWorking)/1000))+"초 경과":"");
+				last=Math.max(last,status.last);
+				if(occupied||status.mobileBusy||!stillHere(id)){idleFrom=now;return}
+				if(status.mobile&&status.mobile!==id&&(status.mobile!==other||now-otherChecked>12000)){
+					other=status.mobile;otherChecked=now;
+					const remote=await getConversationHistory(other);
+					const tail=remote.at(-1);
+					if(!stillHere(id))return;
+					if(tail?.origin==="mobile"&&tail.timestamp>Math.max(switched,store.messages.at(-1)?.timestamp??0)){
+						store.setLocalSessionId(other);store.setMessages(remote);idleFrom=now;return;
+					}
+				}
+				if(size!==status.size){
+					const disk=status.size?await getConversationHistory(id):[];
+					if(!stillHere(id)||status.size&&!disk.length)return;
+					size=status.size;
+					const live=useChatStore.getState();
+					const tail=phoneTail(live.messages,disk,switched);
+					if(tail.length){live.setMessages([...live.messages,...tail]);idleFrom=now;return}
+					const prior=disk.filter(m=>m.proactive);
+					previous=prior.at(-1)?.content??previous;sequence=prior.length;
+					last=Math.max(last,prior.at(-1)?.timestamp??0);
+					idleFrom=Math.max(idleFrom,Math.min(now,disk.at(-1)?.timestamp??0));
+				}
+				plan=checkinPlan(cfg,now,idleFrom,last);
+				if(!plan.due||!stillHere(id))return;
+				const text=checkinLine(plan.hour,previous,sequence);
+				const audio=cfg?.ttsEnabled===true;
+				if(!checkinPlan(loadConfig(),Date.now(),idleFrom,last).due)return;
+				const saved=await invoke<SharedStatus>("checkin_bridge",{...report,next:checkinPlan(cfg,now,now,now).next,
+					post:{size,text,audio,route:"mobile-first"}});
+				last=saved.at;size=saved.size;sequence++;previous=text;
+				if(cancelled||useChatStore.getState().localSessionId!==id)return;
+				useChatStore.getState().addMessage({role:"assistant",content:text,proactive:true});
+				if(!audio||saved.target||!stillHere(id))return;
+				const voice=await loadConfigWithSecrets();
+				if(!voice?.ttsEnabled||!voice.proactiveSpeechPermitted||voice.proactiveSpeechProfile!=="personal_checkin"||!stillHere(id))return;
+				const generation=beginProactiveTtsTextSync(text,true);
+				try{
+					initializeSpeechTts(voice);
+					const chunker=sentenceChunkerRef.current;
+					if(!chunker){endFailedProactiveTts(generation);return}
+					const sentences=chunker.feed(text);
+					const end=chunker.flush();
+					if(end)sentences.push(end);
+					if(!sentences.length){endFailedProactiveTts(generation);return}
+					setEmotion("happy");
+					for(const sentence of sentences)sendSentenceToTts(sentence);
+					finishLocalVoicePrebuffer();
+				}catch{endFailedProactiveTts(generation);setEmotion("neutral")}
+			}catch{
+				idleFrom=Date.now();
+				if(failures++%60===0)Logger.warn("ChatArea","Local conversation sync deferred");
+			}finally{readingState=false}
+		};
+		const reset=()=>{idleFrom=Date.now();void tick()};
+		const timer=setInterval(()=>void tick(),5000);
+		const start=setTimeout(()=>void tick(),1500);
+		window.addEventListener("naia-proactive-permission-change",reset);
+		window.addEventListener("naia-proactive-profile-changing",reset);
+		return ()=>{cancelled=true;clearTimeout(start);clearInterval(timer);
+			window.removeEventListener("naia-proactive-permission-change",reset);
+			window.removeEventListener("naia-proactive-profile-changing",reset)};
+	},[]);
 
 	// Configure the explicitly persisted opt-in profile and consume its
 	// request-independent activity stream. Ordinary chat listeners deliberately
@@ -1630,6 +1741,7 @@ export function ChatArea({
 	}
 
 	async function handleSend(overrideText?: string) {
+		if(phoneJobUntil.current>Date.now())return setFileError("휴대폰에서 요청한 답변을 기다리고 있어요. 끝나면 이어서 보내세요.");
 		if (overrideText === undefined && reading) return;
 		const item = overrideText === undefined ? file : null;
 		let text = (overrideText ?? input).trim();
@@ -1826,7 +1938,7 @@ export function ChatArea({
 			chatTtsEnabled,
 			hasChunker: !!sentenceChunkerRef.current,
 			requestId,
-			textPreview: text.slice(0, 40),
+			textLength: text.length,
 		});
 		// Guard against provider/model mismatch (e.g. provider=gemini, model=claude-sonnet-4-6).
 		// When the saved model is not valid for the active provider, fall back to the default.
@@ -2247,7 +2359,7 @@ export function ChatArea({
 					),
 				)
 				.then((result) => {
-					Logger.info("ChatArea", "bgm skill result", { result });
+					Logger.info("ChatArea", "bgm skill completed");
 					return sendAppToolResult(
 						req.requestId,
 						req.toolCallId,
@@ -2290,7 +2402,7 @@ export function ChatArea({
 			.then((result) => {
 				Logger.info("ChatArea", "app_tool_call result", {
 					tool: req.toolName,
-					result: result.slice(0, 120),
+					resultLength: result.length,
 				});
 				return sendAppToolResult(
 					req.requestId,
@@ -2345,7 +2457,6 @@ export function ChatArea({
 			if (sentences.length > 0) {
 				Logger.info("ChatArea", "SentenceChunker produced sentences", {
 					count: sentences.length,
-					sentences,
 				});
 			}
 			for (const sentence of sentences) {
@@ -2494,7 +2605,7 @@ export function ChatArea({
 					const remaining = sentenceChunkerRef.current.flush();
 					if (remaining) {
 						Logger.info("ChatArea", "SentenceChunker flush on finish", {
-							remaining: remaining.slice(0, 60),
+							remainingLen: remaining.length,
 						});
 						sendSentenceToTts(remaining);
 					}
@@ -2565,7 +2676,7 @@ export function ChatArea({
 				break;
 			case "error":
 				Logger.warn("ChatArea", "Agent error chunk", {
-					message: chunk.message,
+					code: chunk.code,
 				});
 				// #402: a stale/revoked Naia key surfaces here as a 401 on the chat
 				// completion call, reported by the agent backend as one of these two
@@ -2951,7 +3062,7 @@ export function ChatArea({
 						if (!filtered) return;
 						const cleanResult = { ...result, transcript: filtered };
 						Logger.info("ChatArea", "STT result", {
-							transcript: cleanResult.transcript,
+							transcriptLength: cleanResult.transcript.length,
 							isFinal: cleanResult.isFinal,
 							confidence: cleanResult.confidence,
 						});
@@ -4022,6 +4133,7 @@ export function ChatArea({
 					</div>
 				)}
 				{/* Messages (chat tab) */}
+				{phoneJob&&activeTab==="chat"&&<div className="chat-compaction-notice" role="status">{phoneJob}</div>}
 				<div
 					className="chat-messages"
 					style={{ display: activeTab === "chat" ? "flex" : "none" }}

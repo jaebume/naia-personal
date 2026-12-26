@@ -1,5 +1,7 @@
 import { PortraitFace, portraitRig } from '@naia-avatar/portrait-face.ts';
 import { motionAt } from '@naia-avatar/nva-procedural-motion.ts';
+import { makeBust } from '@naia-avatar/gnm-bust.ts';
+import { avatarPicker } from './avatar-picker.js';
 
 const catalog=PORTRAITS;
 const labels={neutral:'기본',happy:'기쁨',sad:'슬픔',angry:'화남',think:'생각 중',surprised:'놀람'};
@@ -13,7 +15,7 @@ export function line(text,mood){
  }
  return {text,mood};
 }
-export function create(api){
+export function create(api,onChange=()=>{}){
  const $=id=>document.getElementById(id);
  const stage=$('portrait'),canvas=$('portraitView'),c=canvas.getContext('2d',{alpha:true});
  let view=null,gen=0,frame=0,last=0,large=false,stream=null,mood='neutral',thinking=false,resetTimer;
@@ -61,11 +63,14 @@ export function create(api){
  }
  function clear(){
   ++gen;cancelAnimationFrame(frame);frame=0;
+  view?.bust?.dispose();delete canvas.dataset.gnm;
   if(view)for(const v of Object.values(view.videos))release(v);
   view=null;stage.hidden=true;c.clearRect(0,0,canvas.width,canvas.height);
   stage.removeAttribute('data-active');state()
  }
+ const resetPicker=avatarPicker(api,catalog,id=>{select(id);onChange()});
  function reset(){
+  resetPicker();
   clear();large=false;stage.classList.remove('large');quiet();
   $('portraitHint').hidden=true;$('portraitZoom').textContent='크게 보기';$('portraitZoom').setAttribute('aria-expanded','false')
  }
@@ -104,13 +109,25 @@ export function create(api){
    else{clear();$('portraitHint').hidden=false}
   }finally{item.talkPending=false}
  }
+ async function load3D(item){
+  try{
+   const data=await api('portrait',{name:item.id,version:'mesh'});
+   if(item.gen!==gen)return;
+   const model=await makeBust(data,item.id);
+   if(item.gen!==gen){model.dispose();return}
+   item.bust=model;canvas.dataset.gnm='ready';
+  }catch{if(item.gen===gen)canvas.dataset.gnm='fallback'}
+ }
  function select(id){
   if(id===undefined||view?.id===id)return;
   clear();$('portraitHint').hidden=true;
   if(!Object.hasOwn(catalog,id))return;
-  const meta=catalog[id],rig=portraitRig(meta.manifest);
+  // Build-time byte comparison guarantees a fallback only borrows landmarks
+  // from the exact same decoded portrait.
+  const meta=catalog[id],rig=portraitRig((catalog[meta.fallback]||meta).manifest);
   view={id,meta,gen,videos:{},face:rig?new PortraitFace(rig):null};
   load(view,'idle');
+  if(meta.mesh)load3D(view);
  }
  function resize(){
   if(!view||!visible())return;
@@ -124,6 +141,10 @@ export function create(api){
   if(t-last<1000/30-1)return;
   last=t;
   const {face,videos,meta}=view;
+  if(view.bust){
+   try{view.bust.draw(c,t,mood,!!stream,level(),!large,reduced.matches);return}
+   catch{view.bust.dispose();view.bust=null;canvas.dataset.gnm='fallback'}
+  }
   const v=stream&&videos.talk?.readyState>=2?videos.talk:videos.idle;
   if(!v||v.readyState<2)return;
   const w=v.videoWidth,h=v.videoHeight,cw=canvas.width,ch=canvas.height;
@@ -150,6 +171,13 @@ export function create(api){
   if(bottom)history.scrollTop=history.scrollHeight;
  };
  document.addEventListener('visibilitychange',resume);
+ let pointerX=0;
+ canvas.addEventListener('pointerdown',e=>{if(view?.bust){pointerX=e.clientX;canvas.setPointerCapture(e.pointerId)}});
+ canvas.addEventListener('pointermove',e=>{
+  if(!view?.bust||!canvas.hasPointerCapture(e.pointerId))return;
+  view.bust.yaw=Math.max(-1.3,Math.min(1.3,view.bust.yaw+(e.clientX-pointerX)*.013));pointerX=e.clientX;
+ });
+ canvas.addEventListener('dblclick',()=>{if(view?.bust)view.bust.yaw=0});
  new ResizeObserver(resize).observe(canvas);
- return {select,reset,quiet,speak,response,wait,resume};
+ return {select,reset,quiet,speak,response,wait,resume,metrics:()=>view?.bust?.metrics?.()??null};
 }

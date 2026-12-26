@@ -13,6 +13,19 @@ export const progressPrefix = "naia.progress.";
 const isBuild = /(?:빌드|컴파일|(?:^|\s)(?:build|compile)\b)/i;
 export class TurnProgress {
   private jobs = new Map<string, Job>();
+  private expiry?: ReturnType<typeof setTimeout>;
+  private scheduleExpiry() {
+    if (this.expiry) clearTimeout(this.expiry);
+    this.expiry = undefined;
+    let first = Infinity;
+    for (const j of this.jobs.values()) if (j.state !== "running") first = Math.min(first, j.at);
+    if (!Number.isFinite(first)) return;
+    this.expiry = setTimeout(() => {
+      this.prune();
+      this.scheduleExpiry();
+    }, Math.max(1, first + 3600001 - Date.now()));
+    this.expiry.unref();
+  }
   private prune() {
     let finished = 0;
     for (const [key,j] of [...this.jobs].reverse()) {
@@ -64,6 +77,7 @@ export class TurnProgress {
       j.state=e.kind==="finish"?"done":e.message==="cancelled"?"stopped":"failed";
       for (const s of j.steps) if (s.state==="running"||s.state==="waiting") s.state=j.state==="stopped"?"stopped":"unknown";
       this.prune();
+      this.scheduleExpiry();
     }
   }
   get(id:string) {

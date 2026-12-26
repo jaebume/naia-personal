@@ -12,12 +12,16 @@ import (
 
 // Only the active, known NVA is visible. Never resolve a path sent by the phone.
 func activePortrait() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+	root := stateFolder()
+	if root == nil {
 		return ""
 	}
-	dir := filepath.Join(home, "naia-adk", "naia-settings")
-	f, err := os.Open(filepath.Join(dir, "ui-config.json"))
+	defer root.Close()
+	if id := pendingAvatar(root); id != "" {
+		return id
+	}
+	dir := root.Name()
+	f, err := root.Open("ui-config.json")
 	if err != nil {
 		return ""
 	}
@@ -56,7 +60,11 @@ func portraitVideo(w http.ResponseWriter, r *http.Request, q request) {
 		return
 	}
 	if b := checkedClip(id, clip); b != nil && r.Context().Err() == nil && activePortrait() == id {
-		w.Header().Set("Content-Type", "video/webm")
+		if q.Version == "mesh" {
+			w.Header().Set("Content-Type", "model/gltf-binary")
+		} else {
+			w.Header().Set("Content-Type", "video/webm")
+		}
 		w.Write(b)
 		return
 	}
@@ -64,6 +72,13 @@ func portraitVideo(w http.ResponseWriter, r *http.Request, q request) {
 }
 
 type portraitClip struct{ file, hash string }
+
+func clipLimit(clip portraitClip) int64 {
+	if clip.file == "face.glb" {
+		return 12 << 20
+	}
+	return 3 << 20
+}
 
 func checkedClip(id string, clip portraitClip) []byte {
 	home, err := os.UserHomeDir()
@@ -84,8 +99,13 @@ func checkedClip(id string, clip portraitClip) []byte {
 	if !plainTranscript(dir, file, f) {
 		return nil
 	}
-	b, err := io.ReadAll(io.LimitReader(f, 3<<20))
-	if err != nil || version(b) != clip.hash {
+	limit := clipLimit(clip)
+	st, err := f.Stat()
+	if err != nil || st.Size() < 1 || st.Size() > limit {
+		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(b)) != st.Size() || version(b) != clip.hash {
 		return nil
 	}
 	return b

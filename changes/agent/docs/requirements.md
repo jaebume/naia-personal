@@ -386,6 +386,14 @@ RPC만 추가하며, 별도 셸 반복 상태 머신은 만들지 않는다.
 
 ## UC-CODEX-DELEGATION FR/NFR — Codex main provider와 터미널 위임
 
+| ID | Requirement | Status |
+|---|---|---|
+| FR-CODEX-GREETING-1 | Codex 단독 인사만 현재 문장과 짧은 직전 인사 한 쌍까지 전송한다. 작업 및 앱 정보, 도구 명세, 기억 조회와 요약, 별도 장기 기억 저장을 생략하되 기존 대화 기록과 승인 절차는 유지한다. | Done |
+| FR-CODEX-GREETING-2 | 첨부, 별도 맥락, 연결된 활동, 명시 지시, 다른 제공자, 후속 질문, 작업 요청은 기존 경로를 따른다. | Done |
+| FR-CODEX-GREETING-3 | 매번 새로 시작한 한 턴짜리 스레드의 사용량은 마지막 유효한 누적값을 우선하고 누적값이 없을 때만 마지막 호출값을 사용한다. 캐시 입력과 추론 출력은 각각 입력과 출력의 부분집합으로 기록한다. | Done |
+| FR-CODEX-START-1 | 프로세스 준비와 초기화, 스레드 시작, 턴 시작 응답에는 각 90초 기한을 적용한다. 턴 시작 후 알림과 도구 실행에는 시작 기한을 적용하지 않는다. | Done |
+| FR-CODEX-START-2 | 취소나 연결 종료 시 미결 RPC를 정리하고 취소 후 새로운 작업을 시작하지 않는다. 표준 오류 스트림은 저장하거나 노출하지 않고 소비한다. | Done |
+
 ## UC-CODING-JOB requirements
 
 ## UC-JEONJU-COURSE requirements

@@ -41,6 +41,32 @@ def watch():
         try:events.put(json.loads(line))
         except ValueError:pass
     events.put({'event':'closed','value':''})
+
+# Local maintenance only. No web commands, credentials or registration changes.
+def deployment_check():
+    if child.poll() is not None:
+        return
+    request=ROOT/('.deploy-stop-'+str(child.pid))
+    try:
+        if (request.is_file() and 0 <= time.time()-request.stat().st_mtime < 15
+                and request.stat().st_size < 40
+                and request.read_text('ascii').strip()==str(os.getpid())):
+            request.unlink()
+            send('stop')
+            wait_for_stop(time.monotonic()+18)
+            return
+    except (OSError,ValueError):
+        pass
+    window.after(1000,deployment_check)
+
+def wait_for_stop(deadline):
+    if child.poll() is not None:
+        window.destroy()
+    elif time.monotonic() < deadline:
+        window.after(200,wait_for_stop,deadline)
+    else:
+        status.set('배포를 위한 종료가 지연되어 교체를 중지했습니다.')
+        window.after(1000,deployment_check)
 btn=ttk.Button(box,text='휴대폰 등록',command=register,state='disabled');btn.grid(row=8,column=0,sticky='ew')
 repair=ttk.Button(box,text='브라우저 재등록',command=lambda:send('repair'))
 repair.grid(row=12,column=0,columnspan=3,sticky='ew',pady=(8,0));repair.grid_remove()
@@ -99,6 +125,9 @@ def pump():
         if key=='qr':
             stored=PhotoImage(data=v)
         if key=='phone':
+            # Only signal ready once the authenticated network and HTTPS listener are up.
+            try:(ROOT/'.deploy-ready').write_text(str(child.pid),'ascii')
+            except OSError:pass
             window.title('Naia 모바일 · 대화 공유 · 기기 키 자동 연결 지원' if v else 'Naia 모바일 · 대화 공유')
             paired=bool(v);address.grid() if paired else address.grid_remove();image.configure(image=stored if paired else '');digits='';code.set('');event.set('')
             btn.configure(state='normal',text='등록 해제' if v else '휴대폰 등록')
@@ -133,4 +162,5 @@ try:child=subprocess.Popen([str(ROOT/'mobile-private.exe')],cwd=ROOT,stdin=subpr
 except OSError:
     messagebox.showerror('Naia 모바일','모바일 서버를 시작하지 못했습니다.');sys.exit(1)
 threading.Thread(target=watch,daemon=True).start()
+window.after(1000,deployment_check)
 pump();window.mainloop()

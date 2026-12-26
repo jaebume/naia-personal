@@ -57,14 +57,16 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 	const [pan, setPan] = useState<NvaPan>(persistedPan);
 	useEffect(() => setPan(persistedPan), [persistedPan]);
 	const panRef = useRef(pan);
+	const currentRenderer = useRef<PrebakedAvatarRenderer | null>(null);
 	panRef.current = pan;
 
 	useEffect(() => {
 		registerCameraActions({
-			rotate: () => {},
+			rotate: (dx) => currentRenderer.current?.turn(dx),
 			pan: (dx, dy) =>
 				setPan((current) => ({ x: current.x + dx, y: current.y + dy })),
 			reset: () => {
+				currentRenderer.current?.turn(0, true);
 				setPan({ x: 0, y: 0 });
 				void patchUiPreferences({ [UI_PREFERENCE_KEYS.nvaPan]: undefined });
 			},
@@ -129,6 +131,7 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 		canvas.width = manifest.canvas.width;
 		canvas.height = manifest.canvas.height;
 		const urls = new Map<string, string>();
+		let released = false;
 		const renderer = new PrebakedAvatarRenderer({
 			manifest,
 			locale: getLocale(),
@@ -138,6 +141,11 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 				const url = await toLocalBlobUrl(
 					resolveNvaAssetPath(bundleDir, relativePath),
 				);
+				if (released || urls.has(relativePath)) {
+					if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+					if (released) throw new Error("Avatar unloaded");
+					return urls.get(relativePath)!;
+				}
 				urls.set(relativePath, url);
 				return url;
 			},
@@ -145,12 +153,15 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 			emotion: () => useAvatarStore.getState().currentEmotion,
 			voiceLevel: readPortraitLevel,
 		});
+		currentRenderer.current = renderer;
 		renderer.start(video, canvas);
 		useCascadeAvatarStore.getState().setRenderer(renderer);
 		useCascadeAvatarStore.getState().setNvaLoadError(null);
 		setMode("prebaked");
 		setLoaded(true);
 		return () => {
+			released = true;
+			currentRenderer.current = null;
 			renderer.stop();
 			if (useCascadeAvatarStore.getState().renderer === renderer)
 				useCascadeAvatarStore.getState().setRenderer(null);

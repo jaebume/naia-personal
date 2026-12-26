@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let portrait,playId=0;
-try{portrait=window.NaiaPortrait?.create(api)}catch{}
+let portrait,playId=0,avatarRevision=0;
+try{portrait=window.NaiaPortrait?.create(api,()=>{avatarRevision++;notice('아바타를 변경했습니다.',2400)})}catch{}
 function speechLine(text,mood){return window.NaiaPortrait?.line(text,mood)??{text,mood}}
 let token='',seq=0,pairing=false,pending=false,desk=false,current='',version='',original='',ctx,source,record,timer,sessionTimer,initial=true;
 const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
@@ -38,7 +38,7 @@ function on(id,fn){$(id).onclick=()=>run(fn)}
 async function run(fn){
  if(pending)return;
  pending=true;notice();
- const buttons=Array.from(document.querySelectorAll('button:not(#lock):not(#silence):not(#permit):not(#decline):not(#rememberSite):not(#portraitZoom):not(#job button)'));
+ const buttons=Array.from(document.querySelectorAll('button:not(#lock):not(#silence):not(#permit):not(#decline):not(#rememberSite):not(#portraitZoom):not(#job button):not(#bgmOpen):not(#bgmToggle):not(#bgmRefresh)'));
  buttons.forEach(b=>b.disabled=true);
  try{await fn()}
  catch(e){notice(e.message||'다시 시도하세요.',6500)}
@@ -51,13 +51,15 @@ function expiry(){
  idleAt=Math.min(Date.now()+900000,absoluteAt);
  sessionTimer=setTimeout(()=>{if(token)lock('사용 시간이 지나 잠겼습니다.',true)},Math.max(0,idleAt-Date.now()));
 }
-async function api(path,payload={},type='application/json',requestId=''){
+async function api(path,payload={},type='application/json',requestId='',cancelSignal){
  const generation=seq;
  const headers={'Content-Type':type,'X-Naia':'1'};
  if(path==='chat')headers['X-Naia-Request']=requestId;
  if(token)headers.Authorization='Bearer '+token;
  let res;
- try{res=await fetch('/'+path,{method:'POST',headers,body:type==='application/json'?JSON.stringify(payload):payload,cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(['approvals','progress','interrupt'].includes(path)?6500:['challenge','login','status','decide'].includes(path)?20000:135000)})}
+ const timeout=AbortSignal.timeout(['approvals','progress','interrupt','bgm-stop'].includes(path)?6500:['challenge','login','status','decide','avatar','avatars','bgm-prepare','bgm-library'].includes(path)?20000:135000);
+ const signal=cancelSignal&&AbortSignal.any?AbortSignal.any([timeout,cancelSignal]):timeout;
+ try{res=await fetch('/'+path,{method:'POST',headers,body:type==='application/json'?JSON.stringify(payload):payload,cache:'no-store',redirect:'error',credentials:path==='bgm-prepare'?'same-origin':'omit',signal})}
  catch(e){throw Object.assign(Error('Tailscale 연결과 PC의 나이아 모바일 창을 확인하세요.'),{connection:true})}
  if(seq!==generation)throw Error('잠금 상태입니다.');
  if(res.status===401){
@@ -70,9 +72,9 @@ async function api(path,payload={},type='application/json',requestId=''){
   throw Error('다시 연결하세요.');
  }
  if(!res.ok){let msg=await res.json().catch(()=>({}));throw Error(msg.error||'연결할 수 없습니다.')}
- const data=['tts','portrait'].includes(path)?await res.arrayBuffer():await res.json();
+ const data=['tts','portrait','bgm'].includes(path)?await res.arrayBuffer():await res.json();
  if(seq!==generation)throw Error('잠금 상태입니다.');
- if(token&&!['poll','approvals','portrait','progress'].includes(path))expiry();return data;
+ if(token&&!['poll','approvals','portrait','progress','bgm-stop'].includes(path))expiry();return data;
 }
 // Separate from run(): the chat request itself can be waiting for this vote.
 let ballot=null,checking=false,voting=false,countdown;
@@ -226,8 +228,9 @@ async function login(automatic=false){
   if(e.connection&&!paused()){resumeOnShow=true;scheduleRetry()}
  }
 }
-function stop(){playId++;if(source){try{source.stop()}catch{}source=null}$('silence').hidden=true;portrait?.quiet()}
+function stop(){playId++;if(source){try{source.stop()}catch{}source=null}$('silence').hidden=true;portrait?.quiet();bgm.mix()}
 function lock(message,resume=false){
+ bgm.reset();
  clearProgress();
  clearFile();
  cancelRetry();queuedReturn=false;returnUntil=0;
@@ -247,6 +250,175 @@ function audio(){
  if(ctx.state==='suspended')ctx.resume().catch(()=>{});
  return ctx;
 }
+// Short built-ins share the TTS decoder. User files use a session-bound
+// native audio stream, so a long recording never becomes a huge PCM buffer.
+const bgm=(()=>{
+ const open=$('bgmOpen'), panel=$('bgmPanel'), select=$('bgmTrack'), toggle=$('bgmToggle');
+ const volume=$('bgmVolume'), state=$('bgmState'), initial=state.textContent, seek=$('bgmSeek');
+ const pc=$('bgmPC'), list=$('bgmList'), refresh=$('bgmRefresh'), keep=$('bgmKeep');
+ let current=null,listing=0,wake=null,wakeId=0;
+ let decoding=Promise.resolve(),grants=Promise.resolve();
+ // Only one native decode can run at a time. An obsolete queued choice
+ // must not retain compressed bytes or replace a newer playback cookie.
+ function scheduleGrant(fn){
+  const task=grants.then(fn);
+  grants=task.catch(()=>{});
+  return task;
+ }
+ const active=e=>current===e&&!document.hidden&&!!token;
+ const time=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+ function expand(show){panel.hidden=!show;open.setAttribute('aria-expanded',String(show))}
+ async function load(){
+  const n=++listing;
+  refresh.disabled=true;list.textContent='PC 음악 확인 중…';
+  try{
+   const data=await api('bgm-library');
+   if(n!==listing||!token||document.hidden)return;
+   const value=select.value;
+   const items=(data.tracks||[]).filter(t=>/^pc-[a-f0-9]{64}$/.test(t.id)&&typeof t.title==='string');
+   pc.replaceChildren(...items.map(t=>new Option(t.title,t.id)));
+   pc.disabled=pc.hidden=!items.length;
+   if(!value.startsWith('pc-')||items.some(t=>t.id===value))select.value=value;
+   else {halt('PC에서 곡이 변경됐습니다. 다시 선택하세요.');select.selectedIndex=0}
+   list.textContent=(items.length?'PC 음악 '+items.length+'곡':'PC 음악 없음 · bgm-musics')+(data.truncated?' · 일부 목록':'');
+  }catch(e){if(n===listing)list.textContent='PC 음악을 다시 불러오세요.'}
+  finally{if(n===listing)refresh.disabled=false}
+ }
+ function mix(){
+  const fraction=Number(volume.value)/100;
+  $('bgmPercent').textContent=volume.value+'%';
+  if(!current?.gain)return;
+  const param=current.gain.gain, now=current.context.currentTime;
+  param.cancelScheduledValues(now);
+  if(record||!fraction)param.setValueAtTime(0,now);
+  else param.setTargetAtTime(fraction*(source?0.2:1),now,source?0.018:0.07);
+  if(current.started)state.textContent=record?'녹음 중에는 음악을 무음으로 전환합니다.':
+    !fraction?'음량을 올리면 음악이 들립니다.':source?'답변을 읽는 동안 음악 소리를 낮춥니다.':
+    '한 곡 반복 · 화면을 떠나면 멈춥니다.'+(keep.checked?'':' · 15분 미사용 시 잠금');
+ }
+ async function screen(){
+  const n=++wakeId;
+  if(wake){const old=wake;wake=null;await old.release().catch(()=>{})}
+  if(n!==wakeId||!keep.checked||!current?.started||document.hidden)return;
+  try{
+   const held=await navigator.wakeLock.request('screen');
+   if(n!==wakeId){await held.release();return}
+   wake=held;
+  }catch{if(n===wakeId)state.textContent='화면 유지가 지원되지 않습니다. 화면이 꺼지면 음악이 멈춥니다.'}
+ }
+ function halt(message=initial){
+  const old=current;current=null;
+  if(old){
+   old.request.abort();delete old.encoded;clearInterval(old.clock);
+   if(old.pcRequest){
+    const generation=seq,track=old.pcRequest;
+    scheduleGrant(()=>{if(seq===generation&&token)return api('bgm-stop',{track})});
+   }
+   if(old.media){
+    old.media.onerror=old.media.onwaiting=old.media.onplaying=null;
+    old.media.pause();old.media.removeAttribute('src');old.media.load();
+   }
+   if(old.buffer){try{old.node?.stop()}catch{}old.buffer=null}
+   old.node?.disconnect();old.gain?.disconnect();
+  }
+  void screen();
+  $('bgmSeekBox').hidden=true;
+  toggle.textContent='재생';open.textContent='♫ 음악';delete open.dataset.playing;
+  state.textContent=message;
+ }
+ function startAt(entry,pos){
+  if(entry.node){entry.node.stop();entry.node.disconnect()}
+  const a=entry.context,s=entry.node=a.createBufferSource();
+  s.buffer=entry.buffer;s.loop=true;s.connect(entry.gain);
+  entry.offset=a.currentTime-pos;s.start(0,pos);
+ }
+ function update(e){
+  if(!active(e)||!e.started)return;
+  const duration=e.buffer?.duration??e.media.duration;
+  if(!Number.isFinite(duration)||duration<=0)return;
+  const pos=e.buffer?(e.context.currentTime-e.offset)%duration:e.media.currentTime;
+  if(!Number.isFinite(pos))return;
+  $('bgmSeekBox').hidden=false;
+  seek.max=String(Math.floor(duration));seek.value=String(Math.floor(pos));
+  $('bgmAt').textContent=time(pos);$('bgmEnd').textContent=time(duration);
+  // Only an explicit opt-in and advancing foreground playback count as
+  // activity. The original absolute session limit still applies.
+  if(keep.checked&&Date.now()-e.ping>240000&&pos!==e.lastPosition&&e.context.state==='running'&&!e.media?.paused){
+   e.ping=Date.now();api('status').catch(()=>{if(active(e))halt('PC 연결을 확인하고 다시 재생하세요.')});
+  }
+  e.lastPosition=pos;
+ }
+ async function play(){
+  halt();
+  if(!token||document.hidden)return;
+  const track=select.value;
+  const entry={request:new AbortController(),ping:Date.now()};current=entry;
+  toggle.textContent='정지';state.textContent='PC에서 선택한 곡을 불러오고 있어요.';
+  try{
+   const a=audio();entry.context=a;
+   if(a.state!=='running')await a.resume();
+   if(!active(entry))return;
+   entry.gain=a.createGain();entry.gain.gain.value=0;entry.gain.connect(a.destination);
+   if(track.startsWith('pc-')){
+    const media=entry.media=new Audio();
+    media.loop=true;media.preload='auto';
+    entry.node=a.createMediaElementSource(media);entry.node.connect(entry.gain);
+    const result=await scheduleGrant(()=>{
+     if(!active(entry))return;
+     entry.pcRequest=track;
+     return api('bgm-prepare',{track});
+    });
+    if(!active(entry))return;
+    if(!result.ok)throw Error('목록을 갱신해 주세요.');
+    media.onerror=()=>{if(active(entry))halt('곡을 열 수 없습니다. 목록 갱신 후 재생해 주세요.')};
+    media.onwaiting=()=>{if(active(entry))state.textContent='PC에서 음악을 불러오고 있어요.'};
+    media.onplaying=()=>{if(active(entry))mix()};
+    media.src='/bgm-stream/'+track;
+    mix();await media.play();
+   }else{
+    entry.encoded=await api('bgm',{track},'application/json','',entry.request.signal);
+    if(!active(entry))return;
+    if(!entry.encoded.byteLength||entry.encoded.byteLength>5*1024*1024)throw Error('음악 파일을 확인하세요.');
+    const task=decoding.then(()=>{
+     if(!active(entry))return;
+     const bytes=entry.encoded;delete entry.encoded;
+     return a.decodeAudioData(bytes);
+    });
+    decoding=task.then(()=>{},()=>{});
+    const buffer=await task;
+    if(!active(entry))return;
+    entry.buffer=buffer;
+    startAt(entry,0);
+   }
+   if(!active(entry))return;
+   if(a.state!=='running'){halt('기기에서 오디오 재생을 허용하고 다시 눌러 주세요.');return}
+   entry.started=true;mix();void screen();update(entry);
+   entry.clock=setInterval(()=>update(entry),500);
+   open.textContent='♫ 재생 중';open.dataset.playing='true';
+  }catch(e){
+   if(current===entry)halt(e.name==='NotAllowedError'?'브라우저에서 소리를 허용하고 다시 눌러 주세요.':
+    e instanceof DOMException?'음악을 재생할 수 없습니다.':e.message||'음악을 불러올 수 없습니다.');
+  }
+ }
+ function reset(){
+  listing++;keep.checked=false;halt();expand(false);refresh.disabled=false;
+  pc.replaceChildren();pc.disabled=pc.hidden=true;list.textContent='PC 음악 목록';
+ }
+ open.onclick=()=>{expand(panel.hidden);if(!panel.hidden)void load()};
+ refresh.onclick=()=>void load();
+ toggle.onclick=()=>{if(current)halt();else void play()};
+ select.onchange=()=>{if(current)void play();else state.textContent=initial};
+ volume.oninput=mix;
+ keep.onchange=()=>{mix();void screen()};
+ seek.oninput=()=>{
+  if(!current?.started)return;
+  const pos=Number(seek.value);
+  if(current.buffer)startAt(current,pos);else current.media.currentTime=pos;
+  update(current);
+ };
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)reset()});
+ return {mix,reset};
+})();
 async function say(text,mood){
  if(!token||document.hidden||desk)return;
  const a=audio();stop();const id=playId;notice('음성을 준비하고 있어요.');
@@ -256,7 +428,8 @@ async function say(text,mood){
  if(!token||id!==playId||document.hidden||desk)return;
  if(a.state!=='running'){notice('답변 아래의 다시 듣기를 눌러 주세요.',5000);return}
  const s=a.createBufferSource();source=s;s.buffer=buffer;s.connect(a.destination);
- s.onended=()=>{if(source===s){source=null;$('silence').hidden=true;portrait?.quiet()}};
+ s.onended=()=>{if(source===s){source=null;$('silence').hidden=true;portrait?.quiet();bgm.mix()}};
+ bgm.mix();
  const start=a.currentTime;s.start(start);notice();$('silence').hidden=false;
  portrait?.speak(a,buffer,start,mood);
 }
@@ -319,6 +492,15 @@ function clearFile(){
  $('attachment').hidden=true;$('previewPhoto').removeAttribute('src');
  $('fileName').textContent=$('fileSize').textContent=$('previewText').textContent='';
 }
+function showFile(item,description){
+ selectedFile=item;
+ $('fileName').textContent=item.name;
+ $('fileSize').textContent=description;
+ $('previewPhoto').hidden=!item.image;
+ if(item.image)$('previewPhoto').src=item.image;
+ $('previewText').hidden=!item.body;$('previewText').textContent=item.body;
+ $('attachment').hidden=false;
+}
 $('addFile').onclick=()=>{if(!pending&&!desk&&!record&&token)fileMenu($('attachMenu').hidden)};
 $('cancelFile').onclick=()=>fileMenu(false);
 $('dropFile').onclick=clearFile;
@@ -337,21 +519,27 @@ for(const [button,id] of Object.entries(pickers)){
    notice('첨부 준비 중…');
    const item=await readChatFile(file);
    if(token!==owner||desk)return;
-   selectedFile=item;
-   $('fileName').textContent=item.name;
    const size=Math.ceil(file.size/1024).toLocaleString('ko-KR');
-   $('fileSize').textContent=size+' KB · '+(item.image?'사진':'본문 텍스트')+'를 Codex에 전송';
-   $('previewPhoto').hidden=!item.image;
-   if(item.image)$('previewPhoto').src=item.image;
-   $('previewText').hidden=!item.body;$('previewText').textContent=item.body;
-   $('attachment').hidden=false;notice();
+   showFile(item,size+' KB · '+(item.image?'사진':'본문 텍스트')+'를 Codex에 전송');notice();
   });
  };
 }
 // Only the opaque ID of the last acknowledged job is retained locally.
 let job=null,jobAt=0,jobPoll=0,jobSerial=0,jobSmall=false,ownJob='',ownThread='',jobBeat=0;
+// One conversation-bound draft in memory only. Never silently resubmit.
+let jobDraft=null;
+function forgetDraft(){jobDraft=null;$('jobRestore').hidden=true}
+$('jobRestore').onclick=()=>{
+ if(!jobDraft||jobDraft.id!==job?.id||activeJob()||!token||pending||record)return;
+ if(desk||jobDraft.thread!==thread){notice('요청을 보낸 대화에서 복원하세요.',4000);return}
+ if($('msg').value||selectedFile){notice('현재 입력한 내용과 첨부를 먼저 저장하거나 비워 주세요.',4500);return}
+ $('msg').value=jobDraft.text;
+ if(jobDraft.file)showFile(jobDraft.file,jobDraft.description);
+ forgetDraft();notice('입력 내용을 복원했습니다. 다시 보내기 전에 결과를 확인하세요.',5000);
+};
 const activeJob=()=>job&&['running','saving','stopping','expiring'].includes(job.state);
 function clearProgress(){
+ forgetDraft();
  jobSerial++;jobPoll=0;job=null;ownJob='';jobSmall=false;
  $('job').hidden=true;$('jobDetails').open=false;
  for(const id of ['jobState','jobTime','jobStep','jobLog','jobAnswer'])$(id).textContent='';
@@ -401,6 +589,8 @@ function showProgress(next,own=false){
  }
  job=next;jobAt=performance.now();
  const active=activeJob();
+ if(jobDraft&&(jobDraft.id!==job.id||job.state==='done'))forgetDraft();
+ $('jobRestore').hidden=active||!jobDraft;
  if(!active&&!own&&fresh&&next.state!=='unsaved'){
   try{if(localStorage.getItem('naia.lastJob')===next.id){clearProgress();return}}catch{}
  }
@@ -470,6 +660,7 @@ async function send(manual=false){
  if($('aloud').checked)audio();stop();
  if(!synced)throw Error('먼저 동기화를 눌러 대화를 확인하세요.');
  const prior=rows, here=thread,requestId=crypto.randomUUID();
+ const backup={id:requestId,text:draft,thread:here,file:item,description:$('fileSize').textContent};
  epoch++;$('threads').disabled=true;
  fileMenu(false);bubble(display,true);$('msg').value='';notice('나이아가 답변을 준비하고 있어요.');
  portrait?.wait();
@@ -478,15 +669,18 @@ async function send(manual=false){
   out=await api('chat',{text,session:thread,rev:rev||'new',...(item?{attachment:item}:{})},'application/json',requestId);
   clearFile();
   if(out.id){
+   if(out.id===requestId)jobDraft=backup;
    jobSerial++;notice();showProgress(out,true);return;
   }
  }catch(e){
   portrait?.quiet();
   if(token){
-   $('msg').value=draft;renderHistory(true);synced=false;
+   if(!$('msg').value)$('msg').value=draft;
+   renderHistory(true);synced=false;
    try{await syncChat(here)}catch{ $('syncState').textContent='연결 확인 필요 · 동기화를 누르세요.' }
    if(token)await watchProgress(true);
    if(token&&job?.id===requestId){
+    if(job.state!=='done'){jobDraft=backup;$('jobRestore').hidden=activeJob()}
     clearFile();if($('msg').value===draft)$('msg').value='';
     if(activeJob()){ownJob=requestId;ownThread=here;notice('PC에서 요청을 접수한 것을 확인했습니다.',3200)}
     return;
@@ -501,9 +695,46 @@ async function send(manual=false){
  catch{ $('syncState').textContent='PC 저장 완료 · 기록을 다시 동기화하세요.' }
  notice();if(token&&$('aloud').checked)await say(line.text,line.mood);
 }
-let thread='',rev='',rows=[],synced=false,epoch=0,shown=50,polling=false;
+let thread='',rev='',catalog='',rows=[],synced=false,epoch=0,shown=50,polling=false;
+const pageId=crypto.randomUUID();
+let followPC=true,seenPC=0,spoken=0,latestPC,readingCheckin=false;
+function mobileBusy(){
+ return Boolean(record||desk||source||readingCheckin||activeJob()||selectedFile||$('msg').value.trim());
+}
+function syncPresence(){
+ return {client:pageId,audio:$('aloud').checked&&ctx?.state==='running',busy:mobileBusy(),follow:followPC,since:seenPC};
+}
+function showCheckin(pc){
+ latestPC=pc;
+ $('pcJob').hidden=!pc?.working;
+ $('pcJob').textContent=pc?.working?'PC에서 요청한 작업 진행 중 · '+Math.max(0,Math.floor((pc.at-pc.working)/1000))+'초 경과':'';
+ $('checkinBar').hidden=!pc?.enabled;
+ if(!pc?.enabled)return;
+ const ready=syncPresence().audio;
+ $('checkinAudio').hidden=!!ready;
+ const later=pc.next>pc.at?new Date(pc.next).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):'';
+ $('checkinState').textContent='먼저 말하기 · '+(pc.busy||mobileBusy()?'대화 후 대기':!ready?'음성을 켜면 여기서 들어요':thread&&pc.session!==thread?'다른 대화를 보는 중':later?later+' 이후':'대기 중');
+}
+async function unlockCheckin(){
+ if(!token||desk||document.hidden)return;
+ const a=audio();
+ if(a.state==='suspended')await a.resume();
+ showCheckin(latestPC);watchPC();
+}
+$('checkinAudio').onclick=()=>{$('aloud').checked=true;unlockCheckin().catch(()=>notice('다시 듣기를 눌러 음성을 시작하세요.',3500))};
+$('aloud').addEventListener('change',()=>{if($('aloud').checked)unlockCheckin().catch(()=>{});else{stop();showCheckin(latestPC);watchPC()}});
+document.addEventListener('pointerup',()=>{if(token&&!desk&&$('aloud').checked&&ctx?.state!=='running')unlockCheckin().catch(()=>{})},{passive:true});
+async function readCheckin(m,now){
+ if(!m?.proactive||!now||m.playOn!==pageId||m.timestamp<=spoken||now<m.timestamp||now-m.timestamp>25000)return;
+ spoken=m.timestamp;
+ if(!token||document.hidden||pending||mobileBusy()||!syncPresence().audio||!latestPC?.enabled)return;
+ readingCheckin=true;
+ try{await say(m.content,m.emotion)}catch{notice('먼저 온 메시지는 다시 듣기로 들을 수 있어요.',4500)}
+ finally{readingCheckin=false}
+}
 function dropHistory(){
- epoch++;thread='';rev='';rows=[];synced=false;shown=50;
+ followPC=true;seenPC=0;showCheckin(null);
+ epoch++;thread='';rev='';catalog='';rows=[];synced=false;shown=50;
  $('threads').replaceChildren(new Option('새 대화',''));$('recent').hidden=$('earlier').hidden=true;
  $('syncState').textContent='';$('history').replaceChildren();
 }
@@ -527,11 +758,16 @@ function threadOptions(list){
  $('recent').hidden=!list.length||list[0].id===thread;
 }
 async function syncChat(id=thread,quiet=false){
- const expected=++epoch, current=thread, old=rev;
+ const expected=++epoch, current=thread, old=rev, avatarBefore=avatarRevision;
  if(!quiet)$('syncState').textContent='PC 기록을 확인 중…';
- const result=await api(quiet?'poll':'history',{session:id,rev:id===thread?rev:''});
+ const sync=syncPresence();
+ if(!quiet&&id!=='latest')sync.follow=false;
+ const result=await api(quiet?'poll':'history',{session:id,rev:id===thread?rev:'',catalog:quiet?catalog:'',sync});
  if(!token||expected!==epoch||(quiet&&(pending||record||desk||document.hidden)))return;
- portrait?.select(result.portrait);
+ if(quiet&&result.session!==thread&&mobileBusy())return;
+ showCheckin(result.pc);
+ if(result.pc&&!mobileBusy())seenPC=Math.max(seenPC,result.pc.at);
+ if(avatarBefore===avatarRevision)portrait?.select(result.portrait);
  const view=$('history'),bottom=view.scrollHeight-view.scrollTop-view.clientHeight<70;
  const changed=current!==result.session||old!==(result.rev||'');
  thread=result.session;rev=result.rev||'';synced=!result.missing;
@@ -540,14 +776,25 @@ async function syncChat(id=thread,quiet=false){
   rows=result.rows||[];
   if(changed||!quiet||result.missing)renderHistory(!quiet||bottom);
  }
- if(changed||!quiet||$('threads').options.length!==result.sessions.length||
+ if(result.sessions){
+  if(changed||!quiet||catalog!==result.catalog||$('threads').options.length!==result.sessions.length+1||
        ($('threads').options[1]?.value||'')!==(result.sessions[0]?.id||''))threadOptions(result.sessions);
+  catalog=result.catalog||'';
+ }
  $('syncState').textContent=result.missing?'기록이 삭제되거나 변경됐습니다. 대화를 다시 선택하세요.':thread?
    'PC와 동기화됨 · 메시지 '+rows.length+'개':'새 대화 · PC에 함께 저장';
- if(quiet&&changed&&!result.missing)notice('PC에서 추가한 대화를 불러왔습니다.',2600);
+ if(quiet&&changed&&!result.missing){
+  notice('PC에서 추가한 대화를 불러왔습니다.',2600);
+  if(result.rows)await readCheckin(rows.at(-1),result.pc?.at);
+ }
 }
 async function watchPC(){
- if(!token||pending||record||desk||document.hidden||polling||activeJob()||!synced||document.activeElement===$('threads'))return;
+ if(!token||desk||document.hidden||polling||!synced||document.activeElement===$('threads'))return;
+ if(pending||record||activeJob()){
+  polling=true;
+  try{const state=await api('poll',{session:thread,presenceOnly:true,sync:{...syncPresence(),busy:true}});if(token)showCheckin(state.pc)}catch{}finally{polling=false}
+  return;
+ }
  polling=true;
  try{await syncChat(thread,true)}catch{if(token)$('syncState').textContent='PC 재연결 대기 중'}finally{polling=false}
 }
@@ -555,7 +802,7 @@ function changeSession(id){
  if(pending||record){$('threads').value=thread;return}
  if(($('msg').value.trim()||selectedFile)&&!confirm('입력 중인 메시지와 첨부를 지우고 대화를 전환할까요?')){$('threads').value=thread;return}
  run(async()=>{stop();$('threads').disabled=true;
-    try{await syncChat(id);clearFile();$('msg').value=''}finally{$('threads').value=thread;$('threads').disabled=false}
+    try{followPC=id==='latest';await syncChat(id);clearFile();$('msg').value=''}finally{$('threads').value=thread;$('threads').disabled=false}
  });
 }
 $('threads').onchange=()=>changeSession($('threads').value);
@@ -572,28 +819,53 @@ function foreground(){
 }
 document.addEventListener('visibilitychange',foreground);
 addEventListener('pageshow',e=>{if(e.persisted)foreground()});
+let micEpoch=0;
+function discardMic(){
+ micEpoch++;
+ if(record)endMic(true).catch(()=>{});
+}
+function micActive(ticket){
+ return !!token&&ticket.generation===seq&&ticket.epoch===micEpoch&&!document.hidden&&ticket.mode===desk;
+}
 async function mic(){
  if(record)return endMic(false);
+ const ticket={generation:seq,epoch:++micEpoch,mode:desk};
+ if(!micActive(ticket))return;
  stop();const a=audio();
  if(!navigator.mediaDevices?.getUserMedia)throw Error('HTTPS 주소를 Chrome 또는 Safari에서 여세요.');
  let stream;
  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}})}
  catch{throw Error('이 사이트의 마이크 권한을 확인하세요.')}
- if(!token){stream.getTracks().forEach(t=>t.stop());return}
- const input=a.createMediaStreamSource(stream),node=a.createScriptProcessor(4096,1,1);
- const rec={stream,input,node,samples:[],rate:a.sampleRate,start:Date.now()};record=rec;
- node.onaudioprocess=e=>{if(record===rec)rec.samples.push(e.inputBuffer.getChannelData(0).slice())};
- input.connect(node);node.connect(a.destination);
+ if(!micActive(ticket)){stream.getTracks().forEach(t=>t.stop());return}
+ let input,node;
+ try{
+  input=a.createMediaStreamSource(stream);node=a.createScriptProcessor(4096,1,1);
+  input.connect(node);node.connect(a.destination);
+ }catch(e){stream.getTracks().forEach(t=>t.stop());input?.disconnect();throw e}
+ const rec={stream,input,node,ticket,samples:[],rate:a.sampleRate,start:Date.now(),left:a.sampleRate*45};record=rec;bgm.mix();
+ const finish=()=>{
+  if(record!==rec)return;
+  if(pending||!micActive(ticket)){discardMic();return}
+  void run(()=>endMic(false));
+ };
+ node.onaudioprocess=e=>{
+  if(record!==rec)return;
+  if(!micActive(ticket)){discardMic();return}
+  const block=e.inputBuffer.getChannelData(0).slice(0,rec.left);
+  rec.samples.push(block);rec.left-=block.length;
+  if(!rec.left)finish();
+ };
+ rec.limit=setTimeout(finish,45000);
  rec.interval=setInterval(()=>{
   const n=Math.floor((Date.now()-rec.start)/1000);
-  $('mic').textContent='■ 종료 '+n+'초';if(n>=45)run(()=>endMic(false));
+  $('mic').textContent='■ 종료 '+n+'초';if(n>=45)finish();
  },250);
  $('mic').classList.add('recording');$('mic').textContent='■ 녹음 종료';
  $('msg').readOnly=true;notice('듣고 있어요. 최대 45초');
 }
 async function endMic(discard){
- const r=record;record=null;clearInterval(r.interval);
- r.node.onaudioprocess=null;r.node.disconnect();r.input.disconnect();r.stream.getTracks().forEach(t=>t.stop());
+ const r=record;if(!r)return;record=null;clearInterval(r.interval);clearTimeout(r.limit);
+ r.stream.getTracks().forEach(t=>t.stop());r.node.onaudioprocess=null;r.node.disconnect();r.input.disconnect();bgm.mix();
  $('mic').classList.remove('recording');$('mic').textContent='●  말하기';$('msg').readOnly=false;
  if(discard)return;
  if(!r.samples.length)throw Error('조금 더 길게 말씀해 주세요.');
@@ -604,12 +876,15 @@ async function endMic(discard){
  for(const arr of r.samples){buf.copyToChannel(arr,0,offset);offset+=arr.length}
  const src=offline.createBufferSource();src.buffer=buf;src.connect(offline.destination);src.start();
  const mono=(await offline.startRendering()).getChannelData(0);
+ if(!micActive(r.ticket))return;
  const pcm=Int16Array.from(mono,x=>Math.round(Math.min(1,Math.max(-1,x))*32767));
  const res=await api('stt',pcm.buffer,'audio/pcm');
+ if(!micActive(r.ticket))return;
  $('msg').value=($('msg').value.trim()+' '+res.text).trim();notice();
  if(!desk&&$('auto').checked)await send();
 }
 function tab(work){
+ if(desk!==work)discardMic();
  clearFile();$('addFile').hidden=work;
  desk=work;$('talkTab').setAttribute('aria-pressed',String(!work));$('workTab').setAttribute('aria-pressed',String(work));
  $('talk').hidden=work;$('desk').hidden=!work;
@@ -657,7 +932,7 @@ $('files').onchange=()=>{$('filename').value=$('files').value};
 $('body').oninput=dirty;$('lock').onclick=manualLock;
 $('silence').onclick=stop;
 document.addEventListener('click',e=>{if(record&&e.target.closest('button')&&!['mic','lock'].includes(e.target.closest('button').id)){e.stopPropagation();notice('녹음을 먼저 종료하세요.',2000)}},true);
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&record)endMic(true).catch(()=>{});if(document.hidden)stop()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){discardMic();stop()}});
 addEventListener('pagehide',()=>{if(token||pending)lock('다시 연결하세요.',true)});
 addEventListener('online',()=>{if(!pairing&&!paused()){attempt=0;resumeOnShow=true;foreground()}});
 foreground();
