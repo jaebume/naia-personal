@@ -1,6 +1,7 @@
 // UC-AGENT-RECOVERY. In-memory data only, no external provider, memory backend or device.
 import { describe, expect, it, vi } from "vitest";
 import { ChatTurnHandler, type HandlerDeps } from "../main/app/chat-turn-handler.js";
+import { canRead, houseReads, executeHouseRead } from "../main/adapters/house-reader.js";
 import { makeInMemoryApproval } from "../main/adapters/approval.js";
 import { TurnProgress, requestsBuild } from "../main/adapters/turn-progress.js";
 import { makeClaudeCodeProvider, houseFileAllowed } from "../main/adapters/claude-code-provider.js";
@@ -344,6 +345,20 @@ describe("FR-AGENT-RECOVERY", () => {
       }
     }
     expect(prompts.at(-1)!.at(-1)!.content).toContain("일부 생략");
+  });
+
+  it("restricts avatar reads to new public pages and an authentication check", async () => {
+    expect(houseReads.map(t=>t.name)).toEqual(["read_public_web","aichat_status"]);
+    expect(canRead("read_public_web",{url:"https://example.org/news"})).toBe(true);
+    expect(canRead("aichat_status",{})).toBe(true);
+    for (const [name,args] of [
+      ["read_public_web",{url:"file:///foo"}],["read_public_web",{url:"http://insecure.example/"}],
+      ["read_public_web",{url:"https://example.org",body:"message"}],
+      ["aichat_status",{room:"private"}],["aichat_post",{}],["chrome_read",{}],
+    ] as const) {
+      expect(canRead(name,args)).toBe(false);
+      expect((await executeHouseRead({id:"test",name,args})).isError).toBe(true);
+    }
   });
 
   it.each(["read-only","workspace-write"] as const)("keeps the %s sandbox, isolates integrations and reports the selected avatar model", async filesystemAccess => {

@@ -12,6 +12,7 @@
 //   stream_event(=Anthropic 와이어 raw SSE 와 동형) 의 content_block_{start,delta,stop} 를 anthropic-provider 와
 //   동일 패턴으로 접어 text/thinking/toolUse 방출. result(최종)에서 usage + 오류 판정.
 import type { ProviderPort, ProviderChatOpts } from "../ports/uc1.js";
+import { canRead as canReadPublic, houseReader } from "./house-reader.js";
 import type { ProviderConfig, ChatMessage, ProviderChunk } from "../domain/chat.js";
 
 // SDK 의 query 시그니처(node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts 실측):
@@ -189,8 +190,12 @@ export function makeClaudeCodeProvider(deps: { model?: string; query?: QueryFn; 
       const canEdit = workspace?.filesystemAccess === "workspace-write" && opts.toolsEnabled === true;
       const canRead = workspace && opts.toolsEnabled !== false;
       const workerTools = canRead ? ["Read", "Glob", "Grep", ...(canEdit ? ["Edit","Write"] : [])] : [];
-      const allowed = async (name: string, input: Record<string, unknown>) =>
-        !!workspace && workerTools.includes(name) && !!input && await houseFileAllowed(workspace.canonicalRoot, name, input);
+      const reader = workspace && opts.toolsEnabled === true ? houseReader() : undefined;
+      const allowed = async (name: string, input: Record<string, unknown>) => {
+        const prefix = "mcp__naia_read__";
+        if (reader && name.startsWith(prefix)) return canReadPublic(name.slice(prefix.length), input);
+        return !!workspace && workerTools.includes(name) && !!input && await houseFileAllowed(workspace.canonicalRoot, name, input);
+      };
       const stream = runQuery({
         prompt: folded.prompt,
         options: {
@@ -198,7 +203,7 @@ export function makeClaudeCodeProvider(deps: { model?: string; query?: QueryFn; 
           ...(systemText ? { systemPrompt: systemText } : {}),
           abortController: ac,
           ...(opts.avatarWorker ? {
-            strictMcpConfig: true, mcpServers: {}, persistSession: false,
+            strictMcpConfig: true, mcpServers: reader ? { naia_read: reader } : {}, persistSession: false,
             settingSources: [],
             ...(workspace ? { cwd: workspace.canonicalRoot } : {}),
             tools: workerTools,

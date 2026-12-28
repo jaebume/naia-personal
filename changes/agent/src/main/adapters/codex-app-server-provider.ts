@@ -6,6 +6,7 @@
 // app-server JSONL 프로토콜은 이 파일 안에 격리하고 ProviderPort에는 정규화 chunk만 노출한다.
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { codexProgress } from "./turn-progress.js";
+import { houseReader, houseReads, executeHouseRead } from "./house-reader.js";
 import { buildIsolatedSubprocessEnv } from "./subprocess-session.js";
 import type { ProviderChatOpts, ProviderPort, ToolExecutorPort } from "../ports/uc1.js";
 import type { ChatMessage, ProviderChunk, ProviderConfig, ToolCall, ToolSpec, ToolExecutionResult } from "../domain/chat.js";
@@ -48,6 +49,7 @@ export const CODEX_PROVIDER_CATALOG = Object.freeze([
 export interface CodexTurnInput {
   readonly ax?: boolean;
   readonly avatarWorker?: boolean;
+  readonly allowHouseReads?: boolean;
   readonly onModel?: (model: string) => void;
   readonly onNativeAction?: () => void;
   readonly model: string;
@@ -176,7 +178,8 @@ export function makeCodexAppServerProvider(deps?: {
         ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
         ...(opts.onNativeAction ? { onNativeAction: opts.onNativeAction } : {}),
-        ...(opts.avatarWorker ? { avatarWorker: true, onModel: opts.onModel } : {}),
+        ...(opts.avatarWorker ? { avatarWorker: true, onModel: opts.onModel,
+          allowHouseReads: opts.toolsEnabled === true && !!workspace && !deps?.axExecutor } : {}),
         ...(deps?.axExecutor ? {
           ax: true, tools: toolsEnabled ? axTools : [],
           executeTool: (call: ToolCall, signal?: AbortSignal) => toolsEnabled && axTools.some((t) => t.name === call.name)
@@ -505,7 +508,9 @@ export async function* runCodexAppServerTurn(
     }
     // app-server 동적 도구는 한 RPC 안에서 즉시 결과를 돌려줘야 한다. 승인 필요 도구는 제외한다.
     // processing metadata가 있는 도구는 ChatTurnHandler의 executeTool callback이 승인/공개한 뒤 실행한다.
-    const dynamicTools = (input.avatarWorker ? [] : input.tools ?? [])
+    const reader = input.avatarWorker && input.allowHouseReads && !input.ax && input.workspace && houseReader();
+    const execute = input.avatarWorker ? (reader ? executeHouseRead : undefined) : input.executeTool;
+    const dynamicTools = (input.avatarWorker ? (reader ? houseReads : []) : input.tools ?? [])
       // continue_speaking은 ChatTurnHandler가 인용 검증/상태 전이를 소유하는 내부 제어 도구다.
       // app-server 안에서 선실행하면 그 검증을 우회하므로 외부 executor 도구만 native 실행한다.
       .filter((tool) => tool.name !== "continue_speaking" && (tool.tier === undefined || tool.tier === "none"))
@@ -600,13 +605,13 @@ export async function* runCodexAppServerTurn(
         if (signal?.aborted) return;
         if (peer.canRespond?.() === false) throw new Error("Codex result channel closed before tool execution");
         let result: ToolExecutionResult;
-        if (!name || !advertised.has(name) || !input.executeTool) {
+        if (!name || !advertised.has(name) || !execute) {
           result = { output: `dynamic tool '${name || "unknown"}' is unavailable`, isError: true };
         } else {
           try {
             const pending = input.signal
-              ? input.executeTool({ id, name, args }, input.signal)
-              : input.executeTool({ id, name, args });
+              ? execute({ id, name, args }, input.signal)
+              : execute({ id, name, args });
             const response = input.ax ? await abortableCodexTool(pending, input.signal!) : await waitForCodex(pending, signal);
             // Do not retain image bytes or a misleading success caption, including on replay.
             result = response.images?.length || /^data:image\//i.test(response.output.trimStart())

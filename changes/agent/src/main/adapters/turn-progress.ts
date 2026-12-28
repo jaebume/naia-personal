@@ -178,6 +178,8 @@ export function codexProgress(parent:string, turn:string, send?:(message:string)
     }
     const cmd=String(item["command"]??"");
     const label=type==="commandExecution" ? (isBuild.test(cmd)?"빌드":/\b(test|vitest|pytest|check|tsc)\b/i.test(cmd)?"테스트":/Get-Content|\brg\b|\bcat\b/i.test(cmd)?"소스 분석":"명령 실행")
+      :type==="dynamicToolCall" && item["tool"]==="read_public_web"?"웹 페이지 읽기"
+      :type==="dynamicToolCall" && item["tool"]==="aichat_status"?"AIChat 연결 확인"
       :type==="fileChange"?"파일 수정":type==="webSearch"?"웹 검색":type==="mcpToolCall"?"MCP 도구":null;
     if (method === "item/completed" && type === "commandExecution" &&
         /app runtime provisioning service is unavailable|protected Core registration is missing|windows sandbox failed/i.test(String(item["aggregatedOutput"] ?? "").slice(0,4096))) {

@@ -793,13 +793,13 @@
     {
       "repo": "agent",
       "path": "src/main/adapters/claude-code-provider.ts",
-      "sha256": "78b04746f941eaccd0f6c42b93a71f65813873e73effa38e774a3bbe3ada50ee",
+      "sha256": "9c9dd3c25763ab903fb79f180f67db3dfb963f1d51cf41218507282f059e57ff",
       "modified": true
     },
     {
       "repo": "agent",
       "path": "src/main/adapters/codex-app-server-provider.ts",
-      "sha256": "c13cda5b7fe0a5dcdff4fababeb025bf8036152ab62a2a1f68ba1b197ff1f452",
+      "sha256": "67ab19dac5cc4f8edce80574b2fd901f4f27d02aa89ddb4ddafec57a44758daf",
       "modified": true
     },
     {
@@ -819,6 +819,12 @@
       "path": "src/main/adapters/grpc/grpc-server.ts",
       "sha256": "18599485d63d8d2beae762ca437eb760e126f8a483c644c0e0359457a398e0d3",
       "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/adapters/house-reader.ts",
+      "sha256": "b4dcea76a169344477a487dabf67ea19fbec552e4468447c91131e9fe665b7df",
+      "modified": false
     },
     {
       "repo": "agent",
@@ -853,13 +859,13 @@
     {
       "repo": "agent",
       "path": "src/main/adapters/turn-progress.ts",
-      "sha256": "192eaf7f75c22bf03fde4b2e762538c494c0c5182f3207a7c5ddef3b99671f8b",
+      "sha256": "03dc765e22c18d08eec487843233475a7fc8f46a011ee04aae67b9723716cae8",
       "modified": false
     },
     {
       "repo": "agent",
       "path": "src/main/app/chat-turn-handler.ts",
-      "sha256": "349a7be63ea4ea8028893f4cab57789526bf5215285e4ce6e9da9f21d16fc0b7",
+      "sha256": "a0389fa0796bb15428671df492af362457d75574ed2b2896f4aebaa0810c687f",
       "modified": true
     },
     {
@@ -889,7 +895,7 @@
     {
       "repo": "agent",
       "path": "src/test/agent-recovery.contract.test.ts",
-      "sha256": "a4c8404fd0b084e77c5a02820a98041be2589a2b9b5995cb386d69639259350e",
+      "sha256": "93609c2417c3d6da98330ddd05a952982046869673c732e4d009904aad7a4528",
       "modified": false
     },
     {

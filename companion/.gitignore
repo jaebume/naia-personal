@@ -58,6 +58,7 @@
 !/mobile/work.go
 !/naia-access/aichat.py
 !/naia-access/approval_policy.py
+!/naia-access/avatar_read.py
 !/naia-access/broker.py
 !/naia-access/chrome.cjs
 !/naia-access/codex-only/codex.cmd
