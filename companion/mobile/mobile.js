@@ -70,7 +70,7 @@ function expiry(start=Date.now()){
 }
 async function api(path,payload={},type='application/json',requestId='',cancelSignal){
  const controller=new AbortController(),abort=()=>controller.abort();
- const limit=['approvals','progress','interrupt','bgm-stop'].includes(path)?6500:
+ const limit=['approvals','progress','interrupt','bgm-stop','house','house-portrait'].includes(path)?6500:
   ['challenge','login','status','decide','avatar','avatars','bgm-prepare','bgm-library','poll','history'].includes(path)?20000:135000;
  const timer=setTimeout(abort,limit);
  sessionRequests.add(controller);
@@ -102,10 +102,10 @@ async function requestData(path,payload,type,requestId,signal){
  }
  if(!res.ok){let msg=await res.json().catch(()=>({}));throw Object.assign(Error(msg.error||'연결할 수 없습니다.'),{connection:res.status>=500})}
  let data;
- try{data=['tts','portrait','bgm'].includes(path)?await res.arrayBuffer():await res.json()}
+ try{data=['tts','portrait','bgm','house-portrait'].includes(path)?await res.arrayBuffer():await res.json()}
  catch{throw Object.assign(Error('응답을 끝까지 받지 못했습니다. 연결을 확인하세요.'),{connection:true})}
  if(seq!==generation)throw Error('잠금 상태입니다.');
- if(token&&!['poll','approvals','portrait','progress','bgm-stop'].includes(path)&&started+900000>idleAt)expiry(started);return data;
+ if(token&&!['poll','approvals','portrait','progress','bgm-stop','house','house-portrait'].includes(path)&&started+900000>idleAt)expiry(started);return data;
 }
 // Separate from run(): the chat request itself can be waiting for this vote.
 let ballot=null,checking=false,voting=false,countdown;

@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import type { EnvironmentAwareness } from "@nextain/naia-os-core/composition";
 import type { VramTierId } from "./capabilities/vram-tiers";
 import type { Locale } from "./i18n";
@@ -18,15 +18,26 @@ import {
 	markFirstAdkBinding,
 	saveSecretKeyAtPath,
 } from "./secure-store";
-import { NAIA_SLOT_DEFAULTS } from "./slots/model";
 import type { ProviderId } from "./types";
+import type { UiFontScaleId } from "./ui-font-scale";
 import {
 	NAIA_INSTANCE_URLS,
 	naiaLaunchMode,
 	resolveNaiaInstance,
 } from "./naia-instance-urls";
+import { usesWebAgentCore } from "./web-runtime/mas-web-core";
+import {
+	isWebMode,
+	normalizeRetiredWebBackgroundInRecord,
+} from "./web-runtime/web-assets";
+import {
+	KIOSK_DEMO_THINKING_LEVEL,
+	KIOSK_DEMO_TTS_VOICE,
+	applyKioskDemoMainModel,
+} from "./config-seed";
+import { isKioskDemo } from "./kiosk-demo/flag";
 
-const STORAGE_KEY = "naia-config";
+export const CONFIG_STORAGE_KEY = "naia-config";
 
 const RETIRED_VOICE_CONFIG_KEYS = [
 	"googleApiKey",
@@ -48,13 +59,12 @@ const RETIRED_LIVE_PROVIDERS = new Set([
 	"gemini-live",
 	"openai-realtime",
 ]);
-const RETIRED_LIVE_MODELS = new Set([
-	"gemini-2.5-flash-live",
-	"gemini-live-2.5-flash-native-audio",
-	"gemini-2.5-flash-native-audio-preview-12-2025",
-	"gpt-4o-realtime",
-	"gpt-4o-mini-realtime-preview",
-]);
+import {
+	RETIRED_LIVE_MODELS,
+	AZURE_REALTIME_VOICE_MODEL_ID,
+} from "./llm/model-defaults";
+
+export { RETIRED_LIVE_MODELS };
 
 function legacyVoiceIsMale(voice: unknown): boolean {
 	return (
@@ -82,7 +92,10 @@ export function normalizeRetiredVoiceConfig(config: AppConfig): {
 	};
 
 	const ttsProvider = raw.ttsProvider;
-	if (typeof ttsProvider === "string" && RETIRED_TTS_PROVIDERS.has(ttsProvider)) {
+	if (
+		typeof ttsProvider === "string" &&
+		RETIRED_TTS_PROVIDERS.has(ttsProvider)
+	) {
 		raw.ttsProvider = "edge";
 		remove("ttsVoice");
 		changed = true;
@@ -92,8 +105,7 @@ export function normalizeRetiredVoiceConfig(config: AppConfig): {
 		RETIRED_STT_PROVIDERS.has(raw.sttProvider)
 	) {
 		const isLinux =
-			typeof navigator !== "undefined" &&
-			navigator.userAgent.includes("Linux");
+			typeof navigator !== "undefined" && navigator.userAgent.includes("Linux");
 		raw.sttProvider = isLinux ? "vosk" : "web-speech";
 		changed = true;
 	}
@@ -102,6 +114,16 @@ export function normalizeRetiredVoiceConfig(config: AppConfig): {
 		remove("ttsEngine");
 	}
 	if (
+		isKioskDemo() &&
+		raw.ttsProvider === "nextain" &&
+		typeof raw.ttsVoice === "string" &&
+		raw.ttsVoice !== KIOSK_DEMO_TTS_VOICE
+	) {
+		// 10판까지 저장된 ko-KR-Neural2-A 등은 지나 고유 목소리로 올린다.
+		raw.ttsVoice = KIOSK_DEMO_TTS_VOICE;
+		changed = true;
+	} else if (
+		!isKioskDemo() &&
 		raw.ttsProvider === "nextain" &&
 		typeof raw.ttsVoice === "string" &&
 		/Neural2|Wavenet|Chirp3|Chirp-3/i.test(raw.ttsVoice)
@@ -117,13 +139,13 @@ export function normalizeRetiredVoiceConfig(config: AppConfig): {
 	if (typeof legacyLiveProvider === "string") {
 		if (RETIRED_LIVE_PROVIDERS.has(legacyLiveProvider)) {
 			raw.provider = "nextain";
-			raw.model = "azure-realtime";
+			raw.model = AZURE_REALTIME_VOICE_MODEL_ID;
 			raw.voice = azureVoiceForLegacy(legacyLiveVoice);
 		} else if (legacyLiveProvider === "edge-tts") {
 			raw.ttsProvider = raw.ttsProvider || "edge";
 		} else if (legacyLiveProvider !== "naia-omni") {
 			raw.provider = "nextain";
-			raw.model = "azure-realtime";
+			raw.model = AZURE_REALTIME_VOICE_MODEL_ID;
 			raw.voice = azureVoiceForLegacy(legacyLiveVoice);
 		}
 		changed = true;
@@ -131,12 +153,15 @@ export function normalizeRetiredVoiceConfig(config: AppConfig): {
 
 	if (typeof raw.model === "string" && RETIRED_LIVE_MODELS.has(raw.model)) {
 		raw.provider = "nextain";
-		raw.model = "azure-realtime";
+		raw.model = AZURE_REALTIME_VOICE_MODEL_ID;
 		raw.voice = azureVoiceForLegacy(raw.voice);
 		changed = true;
 	}
 
 	for (const key of RETIRED_VOICE_CONFIG_KEYS) remove(key);
+	if (isWebMode() && normalizeRetiredWebBackgroundInRecord(raw)) {
+		changed = true;
+	}
 	return { config, changed };
 }
 
@@ -226,6 +251,7 @@ export type TtsProviderId =
 	| "nextain"
 	| "vllm"
 	| "naia-local-voice"
+	| "naia-local-bridge"
 	/** @deprecated #603 tombstone — stripped on load, not registered */
 	| "google"
 	| "openai"
@@ -233,7 +259,7 @@ export type TtsProviderId =
 
 export type AppPosition = "left" | "right" | "bottom";
 
-export type ThinkingLevel = "off" | "low" | "high";
+export type ThinkingLevel = "off" | "low" | "high" | "xhigh" | "max";
 
 /**
  * 생각 세기 마이그레이션 및 정규화 (#709 / FR-CHAT-THINKING.4)
@@ -241,21 +267,47 @@ export type ThinkingLevel = "off" | "low" | "high";
  * - 부재/무효 시 enableThinking === true 이면 "low", 그 밖에는 "off"
  */
 export function resolveThinkingLevel(
-	config?: Partial<Pick<AppConfig, "thinkingLevel" | "enableThinking">> | null,
+	config?: Partial<Pick<AppConfig, "thinkingLevel" | "enableThinking" | "llmRoles">> | null,
 ): ThinkingLevel {
+	if (isKioskDemo()) return KIOSK_DEMO_THINKING_LEVEL;
+	const roleLevel = config?.llmRoles?.main?.thinkingLevel;
+	if (roleLevel === "off" || roleLevel === "low" || roleLevel === "high" || roleLevel === "xhigh" || roleLevel === "max") return roleLevel;
 	if (
 		config?.thinkingLevel === "off" ||
 		config?.thinkingLevel === "low" ||
-		config?.thinkingLevel === "high"
+		config?.thinkingLevel === "high" ||
+		config?.thinkingLevel === "xhigh" ||
+		config?.thinkingLevel === "max"
 	) {
 		return config.thinkingLevel;
 	}
 	return config?.enableThinking === true ? "low" : "off";
 }
 
+/**
+ * 웹판 WebLLM Qwen3는 `enable_thinking` 켬/끔 두 단계만 제공한다(결정 정본 D39).
+ * 옛 저장값 `low`·`high` 는 켬(`true`)으로 읽고, `off` 는 끔(`false`)으로 읽는다.
+ */
+export function resolveWebThinkingEnabled(
+	config?: Partial<Pick<AppConfig, "thinkingLevel" | "enableThinking">> | null,
+): boolean {
+	if (config?.thinkingLevel === "off") return false;
+	if (
+		config?.thinkingLevel === "low" ||
+		config?.thinkingLevel === "high" ||
+		config?.thinkingLevel === "xhigh" ||
+		config?.thinkingLevel === "max" ||
+		(config as { thinkingLevel?: unknown } | null)?.thinkingLevel === "on"
+	) {
+		return true;
+	}
+	return config?.enableThinking === true;
+}
+
 /** Development tiers are expert/main/sub; memory remains orthogonal. */
 export type LlmRoleId = "expert" | "main" | "sub" | "memory";
 export interface LlmRoleConfig {
+	thinkingLevel?: ThinkingLevel;
 	provider?: ProviderId;
 	model?: string;
 	baseUrl?: string;
@@ -268,12 +320,14 @@ export interface AppConfig {
 	provider: ProviderId;
 	model: string;
 	/** Settings-only model catalog ordering. Persisted in ui-config.json. */
-	modelSortMode?: "price" | "performance";
+	modelSortMode?: "recommended" | "price" | "performance";
 	/** UI preferences are persisted with the selected ADK's ui-config.json. */
 	uiPreferences?: Record<string, unknown>;
 	apiKey: string;
 	/** main/sub/memory 신규 정본. 전환 기간에는 legacy flat 필드와 dual-read/write한다. */
 	llmRoles?: Partial<Record<LlmRoleId, LlmRoleConfig>>;
+	/** Web workspace still using the automatically selected default model. */
+	webAutoDefaultModel?: boolean;
 	subLlmProvider?: ProviderId;
 	subLlmModel?: string;
 	subLlmBaseUrl?: string;
@@ -283,6 +337,8 @@ export interface AppConfig {
 	memoryLlmCredentialRef?: string;
 	locale?: Locale;
 	theme?: ThemeId;
+	/** 앱 전체 글자 크기(UC-UI-FONT-SCALE-20261105). UI 전용 — ui-config.json 에 저장, agent 미소비. */
+	uiFontScale?: UiFontScaleId;
 	backgroundImage?: string;
 	/** Default for a room without an explicit lighting mode. */
 	houseAutoLight?: boolean;
@@ -472,11 +528,19 @@ export interface AppConfig {
 	sttInputDeviceId?: string;
 	/** Selected speaker/output device ID for TTS output (from enumerateDevices). */
 	ttsOutputDeviceId?: string;
+	/** 0.2.6 Direct broadcast streaming settings. */
+	broadcastPlatform?: "youtube" | "twitch" | "chzzk" | "soop";
+	broadcastServerUrl?: string;
+	broadcastResolution?: "1080p30" | "720p30";
+	broadcastStreamKey?: string;
+	broadcastRestoreToken?: string;
 	voiceConversation?: boolean;
 	/** Unified voice selection for a retained live/local voice route. */
 	voice?: string;
 	/** App IDs that the user has explicitly deleted (build-time apps only). */
 	deletedApps?: string[];
+	/** Store app IDs pinned/installed in Official Web SaaS mode. */
+	installedWebApps?: string[];
 	/** Workspace root directory override. Defaults to the compile-time WORKSPACE_ROOT constant if not set. */
 	workspaceRoot?: string;
 	/** Filename of the selected background video inside naia-settings/background/ */
@@ -485,6 +549,8 @@ export interface AppConfig {
 	bgmTrack?: string;
 	/** Last active BGM source ("youtube" or "local"). */
 	bgmSource?: "local" | "youtube";
+	/** Exact file names (including extension) skipped by local automatic playback. */
+	bgmLocalLoopExclude?: string[];
 	/** Last playing YouTube video ID (for session restore). */
 	bgmYoutubeVideoId?: string;
 	/** Last playing YouTube video title. */
@@ -552,6 +618,8 @@ export interface AppConfig {
 	memoryEmbeddingApiKey?: string;
 	/** Embedding model name (vLLM/Ollama). */
 	memoryEmbeddingModel?: string;
+	memoryEmbeddingRevision?: string;
+	memoryEmbeddingDimensions?: number;
 	/** LLM provider used for memory fact extraction. Defaults to 'none' (heuristic). */
 	/** Legacy compatibility mirror for memory role. `llmRoles.memory` is authoritative. */
 	memoryLlmProvider?: ProviderId | "none";
@@ -644,6 +712,7 @@ function normalizeLocalRuntimeConfig(config: AppConfig): AppConfig {
 	if (normalized.localVoiceEnabled === true) {
 		delete normalized.localVoiceMigrationNotice;
 	}
+	if (normalized.nvaModel === "naia-anime") normalized.nvaModel = "naia";
 	return normalized;
 }
 
@@ -692,20 +761,20 @@ function cachedCredentials(raw: string | null): Record<string, string> {
 }
 
 export function writePublicConfigCache(input: Record<string, unknown> | null): void {
-	const original = localStorage.getItem(STORAGE_KEY);
+	const original = localStorage.getItem(CONFIG_STORAGE_KEY);
 	const json = input ? JSON.stringify(publicFields(input)) : "";
 	if (original && Object.keys(cachedCredentials(original)).length) {
 		pendingPublic = { original, path: localStorage.getItem("naia-adk-path"), json };
 		return;
 	}
 	pendingPublic = null;
-	if (json) localStorage.setItem(STORAGE_KEY, json);
-	else localStorage.removeItem(STORAGE_KEY);
+	if (json) localStorage.setItem(CONFIG_STORAGE_KEY, json);
+	else localStorage.removeItem(CONFIG_STORAGE_KEY);
 }
 
 export function loadConfig(): AppConfig | null {
 	try {
-		const stored = localStorage.getItem(STORAGE_KEY);
+		const stored = localStorage.getItem(CONFIG_STORAGE_KEY);
 		const raw = pendingPublic && pendingPublic.original === stored &&
 			pendingPublic.path === localStorage.getItem("naia-adk-path") ? pendingPublic.json : stored;
 		if (!raw) return null;
@@ -717,25 +786,47 @@ export function loadConfig(): AppConfig | null {
 		if (normalized.changed) {
 			writePublicConfigCache(config as unknown as Record<string, unknown>);
 		}
-		// Default STT provider: web-speech on Windows/macOS (Chromium WebView),
-		// vosk on Linux (WebKitGTK doesn't support Web Speech API)
-		if (!config.sttProvider) {
+		// Default STT/TTS provider:
+		// - In web mode: browser built-in SpeechRecognition ("web-speech") and speechSynthesis ("browser").
+		// - On desktop: web-speech on Windows/macOS (Chromium WebView), vosk on Linux (WebKitGTK).
+		if (usesWebAgentCore()) {
+			if (
+				!config.sttProvider ||
+				config.sttProvider === "vosk" ||
+				config.sttProvider === "whisper" ||
+				config.sttProvider === "vllm"
+			) {
+				config.sttProvider = "web-speech";
+			}
+			// Web keeps browser speechSynthesis, Naia Cloud ("nextain"), or paired
+			// NAIA Local Bridge voice ("naia-local-bridge"). Anything else needs a desktop host.
+			if (!config.ttsProvider) {
+				config.ttsProvider = isKioskDemo() ? "nextain" : "browser";
+			} else if (
+				!isKioskDemo() &&
+				config.ttsProvider !== "browser" &&
+				config.ttsProvider !== "nextain" &&
+				config.ttsProvider !== "naia-local-bridge"
+			) {
+				config.ttsProvider = "browser";
+			}
+		} else if (!config.sttProvider) {
 			const isLinux = navigator.userAgent.includes("Linux");
 			config.sttProvider = isLinux ? "vosk" : "web-speech";
 		}
 		if (config.enableTools == null) {
 			config.enableTools = true;
 		}
-		return publicFields(config as unknown as Record<string, unknown>) as unknown as AppConfig;
+		return publicFields(applyKioskDemoMainModel(config) as unknown as Record<string, unknown>) as unknown as AppConfig;
 	} catch {
 		return null;
 	}
 }
 
 export function saveConfig(config: AppConfig): void {
-	const normalized = normalizeRetiredVoiceConfig(
-		normalizeLocalRuntimeConfig(config),
-	).config;
+	const normalized = applyKioskDemoMainModel(
+		normalizeRetiredVoiceConfig(normalizeLocalRuntimeConfig(config)).config,
+	);
 	writePublicConfigCache(normalized as unknown as Record<string, unknown>);
 	if (typeof window !== "undefined") {
 		window.dispatchEvent(new CustomEvent("naia-config-changed"));
@@ -745,7 +836,7 @@ export function saveConfig(config: AppConfig): void {
 /**
  * 부팅 병합 (UC-CONFIG-SOT / FR-CONFIG-SOT.1) — **파일이 SoT, localStorage 는 캐시**.
  *
- * localStorage 의 역할은 오직 `naia-adk-path`(부트스트랩 포인터) 뿐이다(루크 원칙 2026-07-15).
+ * `naia-adk-path`는 네이티브 데이터홈 adk-path의 부팅 캐시이며 정본은 네이티브 파일이다.
  * `naia-config` 는 파일에서 하이드레이트되는 렌더 캐시이므로, 부팅 시 **파일 값이 절대적으로 이긴다**.
  *
  * ⚠️ 이전 버그: `App.tsx` 부팅 병합만 유일하게 `{ ...local, ...file, ...ui }` 로 **local 을 base** 로 써서,
@@ -778,11 +869,19 @@ export function mergeBootConfig(
 	// those outputs back into AppConfig; the write boundary regenerates them.
 	const normalizedFile = withoutDerivedAgentEnv(file);
 	const normalizedUi = withoutDerivedAgentEnv(ui);
-	return normalizeLocalRuntimeConfig({
-		...bootstrap,
-		...(normalizedFile ?? {}),
-		...(normalizedUi ?? {}),
-	} as unknown as AppConfig) as unknown as Record<string, unknown>;
+	// Legacy releases wrote locale into ui-config.json because the shell
+	// incorrectly classified it as UI-only. Keep that value only as a migration
+	// fallback when the agent config has no locale; a saved agent locale wins.
+	if (normalizedFile?.locale !== undefined && normalizedUi) {
+		delete normalizedUi.locale;
+	}
+	return applyKioskDemoMainModel(
+		normalizeLocalRuntimeConfig({
+			...bootstrap,
+			...(normalizedFile ?? {}),
+			...(normalizedUi ?? {}),
+		} as unknown as AppConfig),
+	) as unknown as Record<string, unknown>;
 }
 
 export function hasApiKey(): boolean {
@@ -799,17 +898,28 @@ export function isReadyToChat(): boolean {
 		config.provider === "claude-code-cli" ||
 		config.provider === "grok" ||
 		config.provider === "ollama" ||
-		config.provider === "vllm";
+		config.provider === "vllm" ||
+		(usesWebAgentCore() && config.provider === "webllm");
 	return noKeyNeeded || !!config.apiKey || !!config.naiaKey;
 }
 
 export function hasNaiaKey(): boolean {
 	const config = loadConfig();
-	return !!config?.naiaKey;
+	if (config?.naiaKey) return true;
+	if ((isWebMode() || isKioskDemo()) && typeof localStorage !== "undefined") {
+		return Boolean(localStorage.getItem("naia-remote-key")?.trim());
+	}
+	return false;
 }
 
 export function getNaiaKey(): string | undefined {
-	return loadConfig()?.naiaKey;
+	const fromConfig = loadConfig()?.naiaKey;
+	if (fromConfig) return fromConfig;
+	if ((isWebMode() || isKioskDemo()) && typeof localStorage !== "undefined") {
+		const remote = localStorage.getItem("naia-remote-key")?.trim();
+		return remote || undefined;
+	}
+	return undefined;
 }
 
 export function resolveGatewayUrl(
@@ -860,8 +970,8 @@ export async function loadConfigWithSecrets(): Promise<AppConfig | null> {
 	// ADK remains the authority; an empty ADK still returns null and cannot inherit
 	// another ADK's credential.
 	const config: AppConfig = publicConfig ?? {
-		provider: NAIA_SLOT_DEFAULTS.main.provider,
-		model: NAIA_SLOT_DEFAULTS.main.model,
+		provider: "",
+		model: "",
 		apiKey: "",
 	};
 	for (const key of SECRET_KEYS) {
@@ -869,9 +979,23 @@ export async function loadConfigWithSecrets(): Promise<AppConfig | null> {
 		// The selected ADK is the only source of truth. Clear any legacy secret
 		// left in localStorage so switching A → B cannot reuse A's credential.
 		(config as any)[key] = securePath
-			? (await getSecretKeyAtPath(key, securePath)) ?? undefined
+			? ((await getSecretKeyAtPath(key, securePath)) ?? undefined)
 			: undefined;
 		assertSelectedAdkPath(securePath, "Loading configuration");
+	}
+	if (
+		(isWebMode() || isKioskDemo()) &&
+		!config.naiaKey &&
+		typeof localStorage !== "undefined"
+	) {
+		const webKey = localStorage.getItem("naia-remote-key")?.trim();
+		if (webKey) {
+			config.naiaKey = webKey;
+		}
+		const webUserId = localStorage.getItem("naia-remote-user-id")?.trim();
+		if (webUserId && !config.naiaUserId) {
+			config.naiaUserId = webUserId;
+		}
 	}
 	assertSelectedAdkPath(securePath, "Loading configuration");
 	if (!publicConfig && !config.naiaKey) return null;
@@ -893,9 +1017,7 @@ export async function saveConfigSecure(config: AppConfig): Promise<void> {
 		return typeof value === "string" && value.length > 0;
 	});
 	if (!securePath && hasSecretInput) {
-		throw new Error(
-			"Cannot save credentials without a selected ADK workspace",
-		);
+		throw new Error("Cannot save credentials without a selected ADK workspace");
 	}
 
 	for (const key of SECRET_KEYS) {
@@ -935,9 +1057,18 @@ function isMigratableLegacyKey(key: string): boolean {
 	return isSecretKey(key) || key === "labKey" || key.startsWith("app:");
 }
 
+// Read only the destination during migration. On the web, normal reads can
+// still fall back to the legacy naia-config entry that is about to be cleared.
+function storedCredential(key: string, path: string) {
+	return getSecretKeyAtPath(key, path, { allowLegacyConfig: false });
+}
+
 async function finishCacheMigration(path: string, original: string | null) {
-	const remote = localStorage.getItem("naia-remote-key");
-	if (remote && (await getSecretKeyAtPath("naiaKey", path)) === remote &&
+	// The web and kiosk sign-in flows keep the actual key here. Only a
+	// desktop ADK backed by the native store can retire this old mirror.
+	const native = !isWebMode() && !isKioskDemo() && !path.startsWith("opfs://");
+	const remote = native ? localStorage.getItem("naia-remote-key") : null;
+	if (remote && (await storedCredential("naiaKey", path)) === remote &&
 		getSecureStorePath() === path && localStorage.getItem("naia-remote-key") === remote)
 		localStorage.removeItem("naia-remote-key");
 	if (!original) return;
@@ -945,17 +1076,17 @@ async function finishCacheMigration(path: string, original: string | null) {
 	if (!Object.keys(credentials).length) return;
 	for (const key of Object.keys(credentials)) {
 		// A newer credential already in this store has priority over a stale cache.
-		if (!await getSecretKeyAtPath(key === "labKey" ? "naiaKey" : key, path))
+		if (!await storedCredential(key === "labKey" ? "naiaKey" : key, path))
 			throw new Error("Credential migration awaiting secure-store verification");
 	}
 	assertSelectedAdkPath(path, "Migrating credentials");
-	if (localStorage.getItem(STORAGE_KEY) !== original) return;
+	if (localStorage.getItem(CONFIG_STORAGE_KEY) !== original) return;
 	const cached = pendingPublic;
 	const json = cached && cached.original === original &&
 		cached.path === localStorage.getItem("naia-adk-path")
 		? cached.json : JSON.stringify(publicFields(JSON.parse(original)));
-	if (json) localStorage.setItem(STORAGE_KEY, json);
-	else localStorage.removeItem(STORAGE_KEY);
+	if (json) localStorage.setItem(CONFIG_STORAGE_KEY, json);
+	else localStorage.removeItem(CONFIG_STORAGE_KEY);
 	pendingPublic = null;
 }
 
@@ -975,7 +1106,7 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 		// No selected ADK means there is nowhere safe to put a credential. More
 		// importantly, do not write a receipt until one actually exists.
 		if (!securePath) return;
-		const original = localStorage.getItem(STORAGE_KEY);
+		const original = localStorage.getItem(CONFIG_STORAGE_KEY);
 		// A cache with an explicit workspace owner may only be verified or
 		// migrated against that workspace, even during a boot-time ADK switch.
 		if (original && Object.keys(cachedCredentials(original)).length) {
@@ -992,10 +1123,10 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 			if ((typeof owner === "string" && owner.trim()) ||
 				((cached.slackWebhookUrl || cached.googleChatWebhookUrl) && await firstAdkStorePath() === securePath)) {
 				for (const key of ["slackWebhookUrl", "googleChatWebhookUrl"] as const) {
-					if (!cached[key] || await getSecretKeyAtPath(key, securePath)) continue;
+					if (!cached[key] || await storedCredential(key, securePath)) continue;
 					assertSelectedAdkPath(securePath, "Migrating notification settings");
 					await saveSecretKeyAtPath(key, cached[key], securePath);
-					if (await getSecretKeyAtPath(key, securePath) !== cached[key])
+					if (await storedCredential(key, securePath) !== cached[key])
 						throw new Error("Notification migration readback failed");
 				}
 			}
@@ -1016,7 +1147,7 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 		}
 
 		for (const key of SECRET_KEYS) {
-			const existing = await getSecretKeyAtPath(key, securePath);
+			const existing = await storedCredential(key, securePath);
 			if (existing) continue;
 
 			// The old device store wins over a still-present localStorage value.
@@ -1030,7 +1161,7 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 			const value = legacy ?? local;
 			if (typeof value === "string" && value.length > 0) {
 				await saveSecretKeyAtPath(key, value, securePath);
-				if (await getSecretKeyAtPath(key, securePath) !== value)
+				if (await storedCredential(key, securePath) !== value)
 					throw new Error("Credential migration readback failed");
 			}
 		}
@@ -1044,17 +1175,17 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 		const oldLabKey =
 			legacyEntries.get("labKey") ??
 			(typeof localLabKey === "string" ? localLabKey : undefined) ??
-			(await getSecretKeyAtPath("labKey", securePath));
+			(await storedCredential("labKey", securePath));
 		if (
 			typeof oldLabKey === "string" &&
 			oldLabKey.length > 0 &&
-			!(await getSecretKeyAtPath("naiaKey", securePath))
+			!(await storedCredential("naiaKey", securePath))
 		) {
 			await saveSecretKeyAtPath("naiaKey", oldLabKey, securePath);
-			if (await getSecretKeyAtPath("naiaKey", securePath) !== oldLabKey)
+			if (await storedCredential("naiaKey", securePath) !== oldLabKey)
 				throw new Error("Credential migration readback failed");
 		}
-		if (await getSecretKeyAtPath("labKey", securePath)) {
+		if (await storedCredential("labKey", securePath)) {
 			await deleteSecretKeyAtPath("labKey", securePath);
 		}
 
@@ -1064,7 +1195,7 @@ export async function migrateSecretsToSecureStore(): Promise<void> {
 			if (isSecretKey(key) || key === "labKey") {
 				continue;
 			}
-			if (!(await getSecretKeyAtPath(key, securePath))) {
+			if (!(await storedCredential(key, securePath))) {
 				await saveSecretKeyAtPath(key, value, securePath);
 			}
 		}
@@ -1094,6 +1225,7 @@ export async function hasApiKeySecure(): Promise<boolean> {
 }
 
 export async function getNaiaKeySecure(): Promise<string | undefined> {
+	if (isWebMode()) return getNaiaKey();
 	return (await getSecretKey("naiaKey")) ?? undefined;
 }
 
@@ -1128,10 +1260,10 @@ export async function migrateLabKeyToNaiaKey(): Promise<void> {
 	// the old credential into a different workspace.
 	try {
 		if (securePath) {
-			const oldKey = await getSecretKeyAtPath("labKey", securePath);
-			if (oldKey && !(await getSecretKeyAtPath("naiaKey", securePath))) {
+			const oldKey = await storedCredential("labKey", securePath);
+			if (oldKey && !(await storedCredential("naiaKey", securePath))) {
 				await saveSecretKeyAtPath("naiaKey", oldKey, securePath);
-				if (await getSecretKeyAtPath("naiaKey", securePath) !== oldKey)
+				if (await storedCredential("naiaKey", securePath) !== oldKey)
 					throw new Error("Credential migration readback failed");
 			}
 			if (oldKey) await deleteSecretKeyAtPath("labKey", securePath);
@@ -1269,26 +1401,181 @@ export function getUserName(): string | undefined {
  * back to prod just because the dev URL env is empty.
  */
 const _INSTANCE_MODE = naiaLaunchMode({
-	useDevGateway: import.meta.env.VITE_NAIA_USE_DEV_GATEWAY as string | undefined,
+	useDevGateway: import.meta.env.VITE_NAIA_USE_DEV_GATEWAY as
+		| string
+		| undefined,
 	webBaseUrl: import.meta.env.VITE_NAIA_WEB_BASE_URL as string | undefined,
 	viteDev: import.meta.env.DEV,
 });
 const _INSTANCE = resolveNaiaInstance(_INSTANCE_MODE);
 
-export const LAB_GATEWAY_URL =
-	_INSTANCE_MODE === "dev"
-		? (import.meta.env.VITE_NAIA_DEV_GATEWAY_URL as string) || _INSTANCE.api
-		: (import.meta.env.VITE_NAIA_GATEWAY_URL as string) || _INSTANCE.api;
+export interface RuntimeGatewayUrlOptions {
+	location?: Pick<Location, "protocol" | "hostname" | "origin"> | null;
+	isTauri?: boolean;
+	isWeb?: boolean;
+	instanceMode?: "dev" | "prod";
+	devGatewayUrl?: string;
+	gatewayUrl?: string;
+}
+
+function isCanonicalProdGatewayUrl(url: string): boolean {
+	const normalized = url.trim().replace(/\/+$/u, "").toLowerCase();
+	return (
+		normalized === NAIA_INSTANCE_URLS.prod.api.toLowerCase() ||
+		normalized === "https://api.naia.land"
+	);
+}
+
+/**
+ * Resolve the Naia any-llm gateway URL at runtime.
+ *
+ * - Browser HTTP(S) non-Tauri sessions on `dev.naia.land` or `*.dev.naia.land`
+ *   always resolve to the dev gateway (`VITE_NAIA_DEV_GATEWAY_URL` or
+ *   `https://api-dev.naia.land`) even when the web bundle was built without
+ *   `VITE_NAIA_USE_DEV_GATEWAY=1` or with a prod `VITE_NAIA_GATEWAY_URL`.
+ * - Desktop Tauri and prod `www.naia.land` / `*.naia.land` sessions preserve
+ *   build-time `_INSTANCE_MODE` / env resolution identically.
+ */
+export function resolveRuntimeGatewayUrl(
+	opts?: RuntimeGatewayUrlOptions,
+): string {
+	const devGatewayUrl = (
+		opts?.devGatewayUrl ??
+		(import.meta.env.VITE_NAIA_DEV_GATEWAY_URL as string | undefined) ??
+		""
+	)
+		.trim()
+		.replace(/\/+$/u, "");
+	const gatewayUrl = (
+		opts?.gatewayUrl ??
+		(import.meta.env.VITE_NAIA_GATEWAY_URL as string | undefined) ??
+		""
+	)
+		.trim()
+		.replace(/\/+$/u, "");
+
+	const isWeb = opts?.isWeb ?? isWebMode();
+	const explicitLocation = Boolean(opts && "location" in opts);
+	const hasTauriGlobal =
+		!isWeb &&
+		typeof window !== "undefined" &&
+		("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+	const isTauri = opts?.isTauri ?? (explicitLocation ? false : hasTauriGlobal);
+
+	if (!isTauri) {
+		const loc = explicitLocation
+			? opts?.location
+			: typeof window !== "undefined"
+				? window.location
+				: null;
+		const protocol = (loc?.protocol ?? "").toLowerCase();
+		const hostname = (loc?.hostname ?? "").toLowerCase();
+		const isHttpBrowser = protocol === "http:" || protocol === "https:";
+		if (
+			isHttpBrowser &&
+			(hostname === "dev.naia.land" || hostname.endsWith(".dev.naia.land"))
+		) {
+			if (devGatewayUrl) return devGatewayUrl;
+			if (gatewayUrl && !isCanonicalProdGatewayUrl(gatewayUrl)) {
+				return gatewayUrl;
+			}
+			return NAIA_INSTANCE_URLS.dev.api;
+		}
+	}
+
+	const mode = opts?.instanceMode ?? _INSTANCE_MODE;
+	const instance = resolveNaiaInstance(mode);
+	return mode === "dev"
+		? devGatewayUrl || instance.api
+		: gatewayUrl || instance.api;
+}
+
+export const LAB_GATEWAY_URL = resolveRuntimeGatewayUrl();
 
 /** Dev-only gateway URL (always the canonical dev API, regardless of mode). */
 export const DEV_GATEWAY_URL =
 	(import.meta.env.VITE_NAIA_DEV_GATEWAY_URL as string) ||
 	NAIA_INSTANCE_URLS.dev.api;
 
+export interface RuntimeWebBaseUrlOptions {
+	location?: Pick<Location, "protocol" | "hostname" | "origin"> | null;
+	fallback?: string;
+	isTauri?: boolean;
+}
+
+/**
+ * Resolve the Naia web app base URL at runtime.
+ *
+ * - Browser `http:`/`https:` environments (`dev.naia.land`, `www.naia.land`,
+ *   `localhost`, etc.) prioritize `window.location.origin`.
+ * - `<slug>.dev.naia.land` subdomains normalize to `https://dev.naia.land`,
+ *   and `<slug>.naia.land` subdomains (excluding `dev`/`www`) normalize to
+ *   `https://www.naia.land`.
+ * - Non-HTTP / Tauri / jsdom default environments fall back to
+ *   `VITE_NAIA_WEB_BASE_URL || _INSTANCE.web`.
+ */
+export function resolveRuntimeWebBaseUrl(
+	opts?: RuntimeWebBaseUrlOptions,
+): string {
+	const fallback = (
+		opts?.fallback ??
+		((import.meta.env.VITE_NAIA_WEB_BASE_URL as string) || _INSTANCE.web)
+	).replace(/\/+$/u, "");
+
+	const explicitLocation = Boolean(opts && "location" in opts);
+	const hasTauriGlobal =
+		!isWebMode() &&
+		typeof window !== "undefined" &&
+		("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+	const isTauri = opts?.isTauri ?? (explicitLocation ? false : hasTauriGlobal);
+	if (isTauri) return fallback;
+
+	const loc = explicitLocation
+		? opts?.location
+		: typeof window !== "undefined"
+			? window.location
+			: null;
+	if (!loc) return fallback;
+
+	const protocol = (loc.protocol ?? "").toLowerCase();
+	if (protocol !== "http:" && protocol !== "https:") return fallback;
+
+	const origin = (loc.origin ?? "").replace(/\/+$/u, "");
+	if (!origin || origin === "null") return fallback;
+
+	const hostname = (loc.hostname ?? "").toLowerCase();
+	if (!hostname) return fallback;
+	if (hostname === "tauri.localhost" || hostname === "asset.localhost") {
+		return fallback;
+	}
+
+	if (
+		!explicitLocation &&
+		typeof navigator !== "undefined" &&
+		/jsdom/i.test(navigator.userAgent) &&
+		(origin === "http://localhost:3000" || origin === "http://localhost")
+	) {
+		return fallback;
+	}
+
+	if (hostname.endsWith(".dev.naia.land")) {
+		return NAIA_INSTANCE_URLS.dev.web;
+	}
+	if (
+		hostname.endsWith(".naia.land") &&
+		hostname !== "dev.naia.land" &&
+		hostname !== "www.naia.land"
+	) {
+		return NAIA_INSTANCE_URLS.prod.web;
+	}
+
+	return origin;
+}
+
 // Naia web app base (login portal / dashboard / manual).
-// `tauri:dev` → https://dev.naia.land, `tauri:prod` → https://www.naia.land.
-export const NAIA_WEB_BASE_URL =
-	(import.meta.env.VITE_NAIA_WEB_BASE_URL as string) || _INSTANCE.web;
+// Browser HTTP(S) uses runtime origin; Tauri/non-HTTP falls back to
+// `VITE_NAIA_WEB_BASE_URL || _INSTANCE.web` (`tauri:dev` → dev, `tauri:prod` → prod).
+export const NAIA_WEB_BASE_URL = resolveRuntimeWebBaseUrl();
 
 export const DEFAULT_OLLAMA_HOST = "http://localhost:11434";
 // 로컬 GPU 프로파일(llm capability) 선택 시 두뇌 자동 기본값 — wm `llm_main_compact` 와 동형

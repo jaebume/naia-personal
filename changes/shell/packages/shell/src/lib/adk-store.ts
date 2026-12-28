@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { invoke } from "@tauri-apps/api/core";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
@@ -10,8 +10,32 @@ import {
 	saveConfig,
 	writePublicConfigCache,
 } from "./config";
+import { applyKioskDemoMainModel } from "./config-seed";
+import { createLocalMediaUrl } from "./local-media-url";
 import { Logger } from "./logger";
 import { SECRET_KEYS, deleteSecretKey, getSecretKey } from "./secure-store";
+import {
+	WEB_BACKGROUND_ASSETS,
+	WEB_NVA_ASSETS,
+	WEB_VRM_ASSETS,
+	isMasWebCore,
+	isWebMode,
+	resolveWebPublicAssetUrl,
+} from "./web-runtime/web-assets";
+import { isBenignWebSettingsListError } from "./web-runtime/web-adk-policy";
+import {
+	listWebBgmMusicPaths,
+	readWebBgmMusicBlob,
+	webBgmFileName,
+} from "./web-runtime/web-bgm-music";
+import { listWebNvaAssets } from "./web-runtime/web-nva-archive";
+import { resetWebAppData } from "./web-runtime/web-reset";
+import { WEB_ADK_PATH } from "./web-runtime/web-adk-path";
+import {
+	listWebBackgroundPaths,
+	listWebVrmPaths,
+	readWebSettingsAssetBlob,
+} from "./web-runtime/web-settings-assets";
 import {
 	type SlotsManifest,
 	buildSlotsManifest,
@@ -26,13 +50,27 @@ const ADK_PATH_KEY = "naia-adk-path";
 // Standalone utility/test callers never begin this gate and retain the normal
 // immediate-write behavior.
 let configHydrationPending = false;
+const configHydrationListeners = new Set<() => void>();
+
+export function subscribeNaiaConfigHydration(listener: () => void): () => void {
+	configHydrationListeners.add(listener);
+	return () => configHydrationListeners.delete(listener);
+}
+
+function notifyConfigHydrationChanged(): void {
+	for (const listener of configHydrationListeners) listener();
+}
 
 export function beginNaiaConfigHydration(): void {
+	if (configHydrationPending) return;
 	configHydrationPending = true;
+	notifyConfigHydrationChanged();
 }
 
 export function completeNaiaConfigHydration(): void {
+	if (!configHydrationPending) return;
 	configHydrationPending = false;
+	notifyConfigHydrationChanged();
 }
 
 export function isNaiaConfigHydrationPending(): boolean {
@@ -41,7 +79,27 @@ export function isNaiaConfigHydrationPending(): boolean {
 
 // ── ADK Path ──────────────────────────────────────────────────────────────────
 
+let adkBindingRevision = 0;
+let configRestoreRevision = 0;
+
+/** Native adk-path is the bootstrap authority; never migrate a WebView pointer. */
+export async function bootstrapAdkPath(): Promise<void> {
+	Logger.debug("adk-store", "bootstrap native workspace");
+	const previous = getAdkPath();
+	localStorage.removeItem(ADK_PATH_KEY);
+	// Clear derived settings even when the path is unchanged: the data home may
+	// have changed while the WebView profile was reused.
+	localStorage.removeItem("naia-config");
+	const path = await invoke<string | null>("read_naia_path_cache");
+	if (path?.trim()) localStorage.setItem(ADK_PATH_KEY, path.trim());
+	Logger.debug("adk-store", "native workspace restored", {
+		selected: !!path,
+		changed: previous !== path,
+	});
+}
+
 export function getAdkPath(): string | null {
+	if (typeof localStorage === "undefined") return null;
 	return localStorage.getItem(ADK_PATH_KEY);
 }
 
@@ -51,6 +109,7 @@ export async function setAdkPath(path: string): Promise<void> {
 	// Native rebinding is the commit point. Keep the existing bootstrap pointer
 	// and config untouched while the agent is restarting or if the rebind fails.
 	await invoke("write_naia_path_cache", { adkPath: normalized });
+	adkBindingRevision++;
 	localStorage.setItem(ADK_PATH_KEY, normalized);
 	// config.workspaceRoot is defined as an adkPath mirror (see config.ts). The
 	// two used to drift: onboarding's AdkSetupScreen writes only the adk path,
@@ -78,6 +137,7 @@ export function isAdkInitialized(): boolean {
 }
 
 export function clearAdkPath(): void {
+	adkBindingRevision++;
 	localStorage.removeItem(ADK_PATH_KEY);
 }
 
@@ -102,6 +162,10 @@ export async function resetAdkPathBinding(): Promise<void> {
  * a partial configuration on the next launch.
  */
 export async function resetNaiaPersistedSettings(): Promise<void> {
+	if (isWebMode()) {
+		await resetWebAppData({ skipReload: true });
+		return;
+	}
 	const adkPath = getAdkPath();
 	if (adkPath) {
 		await invoke("reset_naia_config_files", { adkPath });
@@ -121,10 +185,62 @@ export type NaiaAssetSubdir =
 	| "bgm-musics"
 	| "nva-files";
 
-/** Returns absolute file paths inside {adkPath}/naia-settings/{subdir}/ */
+/**
+ * Returns absolute file paths inside {adkPath}/naia-settings/{subdir}/.
+ * 웹판에는 Tauri IPC가 없어 dist 번들 자산 카탈로그(/avatars/*, /backgrounds/*)를
+ * 그대로 돌려준다. 데스크톱 아바타·배경 표시 코드는 URL을 그대로 fetch하므로
+ * 호출자 변경 없이 동작한다 (새 렌더러 없음).
+ */
 export async function listNaiaAssets(
 	subdir: NaiaAssetSubdir,
 ): Promise<string[]> {
+	if (isWebMode()) {
+		if (subdir === "vrm-files") {
+			const bundled = WEB_VRM_ASSETS.map((asset) => asset.url);
+			let uploaded: string[];
+			try {
+				uploaded = await listWebVrmPaths();
+			} catch (error) {
+				if (!isBenignWebSettingsListError(error)) throw error;
+				uploaded = [];
+			}
+			return [...bundled, ...uploaded];
+		}
+		// 폴더가 없거나 저장소 API가 없을 때만 빈 사용자 목록으로 접는다.
+		// 권한·용량 등 나머지 오류는 호출자가 목록·기존 선택을 보존하고
+		// 원인을 표시할 수 있도록 그대로 던진다.
+		if (subdir === "background") {
+			// 번들 카탈로그 뒤에 사용자가 올린 브라우저 저장소 파일을 붙인다.
+			// 동명 파일도 각각 살린다(선택 식별자가 전체 경로라 겹치지 않음).
+			const bundled = WEB_BACKGROUND_ASSETS.map((asset) => asset.url);
+			let uploaded: string[];
+			try {
+				uploaded = await listWebBackgroundPaths();
+			} catch (error) {
+				if (!isBenignWebSettingsListError(error)) throw error;
+				uploaded = [];
+			}
+			return [...bundled, ...uploaded];
+		}
+		if (subdir === "nva-files") {
+			try {
+				return await listWebNvaAssets();
+			} catch (error) {
+				if (!isBenignWebSettingsListError(error)) throw error;
+				return [...WEB_NVA_ASSETS];
+			}
+		}
+		// R10: 사용자가 이 브라우저에 올린 음악(OPFS).
+		if (subdir === "bgm-musics") {
+			try {
+				return await listWebBgmMusicPaths();
+			} catch (error) {
+				if (!isBenignWebSettingsListError(error)) throw error;
+				return [];
+			}
+		}
+		return [];
+	}
 	const adkPath = getAdkPath();
 	if (!adkPath) return [];
 	try {
@@ -152,42 +268,87 @@ const LOCAL_MIME_TYPES: Record<string, string> = {
 	wav: "audio/wav",
 	aac: "audio/aac",
 	flac: "audio/flac",
+	m4a: "audio/mp4",
 	png: "image/png",
 	jpg: "image/jpeg",
 	jpeg: "image/jpeg",
 	webp: "image/webp",
 	gif: "image/gif",
+	bmp: "image/bmp",
+	avif: "image/avif",
 	mp4: "video/mp4",
 	webm: "video/webm",
 	glb: "model/gltf-binary",
 	mov: "video/quicktime",
 };
 const BLOB_URL_EXTS = new Set(Object.keys(LOCAL_MIME_TYPES));
+const EXTRA_BLOB_MIME_TYPES: Record<string, string> = {
+	json: "application/json",
+	bin: "application/octet-stream",
+};
 
 /**
- * Read a local file via Rust and return a blob: URL.
+ * Read a local bundle/workspace file via Rust as a typed `Blob` (base64 IPC).
+ * Used directly by desktop NVA / `CanonicalSpeechStage` `loadAssetBlob` and by
+ * `toLocalBlobUrl`.
+ */
+export async function readLocalBlob(
+	filePath: string,
+	allowedBase = getAdkPath() ?? "",
+): Promise<Blob> {
+	const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+	const mimeType = LOCAL_MIME_TYPES[ext] ?? EXTRA_BLOB_MIME_TYPES[ext] ?? "";
+	// Rust returns base64 to avoid JSON number-array OOM (14 MB file → ~200 MB JS heap).
+	const b64 = await invoke<string>("read_local_binary", {
+		path: filePath,
+		allowedBase,
+	});
+	const raw = atob(b64);
+	const bytes = new Uint8Array(raw.length);
+	for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+	return new Blob([bytes], { type: mimeType });
+}
+
+
+/**
+ * Read a local file via Rust and return an object URL (blob:, or MediaSource for
+ * webm video on Linux — see local-media-url.ts).
  * Works for images, audio, and video (IPC is local so transfer is fast).
- * Caller is responsible for revoking the returned blob URL when done.
+ * Caller is responsible for revoking the returned URL when done.
  */
 export async function toLocalBlobUrl(filePath: string): Promise<string> {
+	// 웹판: dist 번들 자산·원격·blob/data URL은 fetch 가능한 그대로 둔다.
+	// (웹 convertFileSrc는 identity라 아래 fallback과 결과가 같지만, 실패한
+	//  read_local_binary 왕복 전에 바로 반환해 desktop_only 경고를 남기지 않는다.)
+	if (
+		isWebMode() &&
+		/^(https?:|blob:|data:|\/|avatars\/|assets\/|backgrounds\/|nva\/)/.test(
+			filePath,
+		)
+	) {
+		return resolveWebPublicAssetUrl(filePath);
+	}
+	// R10: 웹판에 올린 음악은 OPFS 에서 읽어 blob: URL 로 재생한다.
+	if (isWebMode() && webBgmFileName(filePath)) {
+		return createLocalMediaUrl(await readWebBgmMusicBlob(filePath));
+	}
+	// 설정에서 올린 배경·NVA 사용자 파일은 브라우저 저장소에서 읽어 그때마다
+	// 임시 Blob URL을 만든다(새로고침 뒤에도 같은 식별자로 다시 만든다).
+	// 파일이 사라지면 호출자가 기본 배경으로 복구하도록 실패를 그대로 둔다.
+	if (isWebMode() && filePath.startsWith(`${WEB_ADK_PATH}/`)) {
+		return createLocalMediaUrl(await readWebSettingsAssetBlob(filePath));
+	}
 	const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
 	if (!BLOB_URL_EXTS.has(ext)) {
 		// Video or unknown — asset URL (may fail on Windows, no workaround without streaming)
 		return convertFileSrc(filePath);
 	}
-	const mimeType = LOCAL_MIME_TYPES[ext];
 	try {
-		// Rust returns base64 to avoid JSON number-array OOM (14 MB file → ~200 MB JS heap).
-		const b64 = await invoke<string>("read_local_binary", {
-			path: filePath,
-			allowedBase: getAdkPath() ?? "",
-		});
-		const raw = atob(b64);
-		const bytes = new Uint8Array(raw.length);
-		for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-		const blob = new Blob([bytes], { type: mimeType });
-		return URL.createObjectURL(blob);
+		return createLocalMediaUrl(await readLocalBlob(filePath));
 	} catch {
+		Logger.warn("adk-store", "local media read failed; using asset protocol", {
+			extension: ext,
+		});
 		return convertFileSrc(filePath);
 	}
 }
@@ -213,6 +374,7 @@ const SECRET_CONFIG_KEYS = new Set([
 	"memoryLlmApiKey",
 	"subLlmApiKey",
 	"qdrantApiKey",
+	"broadcastStreamKey",
 ]);
 
 // G-08: UI-only fields — naia-agent doesn't consume these. Stripped to prevent
@@ -223,6 +385,7 @@ const UI_ONLY_CONFIG_KEYS = new Set([
 	"uiPreferences",
 	// Appearance
 	"theme",
+	"uiFontScale",
 	"backgroundImage",
 	"houseAutoLight",
 	"backgroundVideo",
@@ -265,6 +428,11 @@ const UI_ONLY_CONFIG_KEYS = new Set([
 	"bgmYoutubeBackgroundVideo",
 	"bgmVolume",
 	"bgmPlaying",
+	// Broadcast streaming UI settings (0.2.6)
+	"broadcastPlatform",
+	"broadcastServerUrl",
+	"broadcastResolution",
+	"broadcastRestoreToken",
 	// Opt-in proactive speech profile (shell configures agent at startup)
 	"proactiveSpeechProfile",
 	"proactiveSpeechPermitted",
@@ -279,8 +447,6 @@ const UI_ONLY_CONFIG_KEYS = new Set([
 	// Gateway TTS routing (UI-side routing, not agent)
 	"gatewayTtsAuto",
 	"gatewayTtsMode",
-	// Locale (agent receives per-request via IPC systemPrompt)
-	"locale",
 	// User display ID (not used by agent directly)
 	"naiaUserId",
 ]);
@@ -296,6 +462,17 @@ function stripForAgent(
 			DERIVED_AGENT_ENV_KEYS.has(k)
 		)
 			continue;
+		if (k === "mainModelThinkingLevels" && v && typeof v === "object" && !Array.isArray(v)) {
+			const levels: Record<string, string> = {};
+			for (const [key, value] of Object.entries(v)) {
+				try {
+					const pair: unknown = JSON.parse(key);
+					if (Array.isArray(pair) && pair.length === 2 && pair.every(part => typeof part === "string" && part.length > 0 && part.length <= 300 && !/[\u0000-\u001f]/.test(part)) && typeof value === "string" && ["off", "low", "high", "xhigh", "max"].includes(value)) levels[JSON.stringify(pair)] = value;
+				} catch { /* Invalid keys are not configuration. */ }
+			}
+			out[k] = levels;
+			continue;
+		}
 		if (k === "llmRoles" && v && typeof v === "object" && !Array.isArray(v)) {
 			const roles: Record<string, unknown> = {};
 			for (const role of ["expert", "main", "sub", "memory"]) {
@@ -312,6 +489,9 @@ function stripForAgent(
 				]) {
 					if (typeof source[field] === "string" && source[field])
 						clean[field] = source[field] as string;
+				}
+				if (typeof source.thinkingLevel === "string" && ["off", "low", "high", "xhigh", "max"].includes(source.thinkingLevel)) {
+					clean.thinkingLevel = source.thinkingLevel;
 				}
 				if (Object.keys(clean).length) roles[role] = clean;
 			}
@@ -587,12 +767,12 @@ export function applyModelSelectionToConfig(
 	// A provider/model switch is an immediate main-role edit too. Keeping only
 	// the legacy flat fields here was the stale-main-provider seam that made
 	// the UI and the reloaded agent disagree until a later Apply click.
-	const next: Record<string, unknown> = {
+	const next = applyKioskDemoMainModel({
 		...(current ?? {}),
 		provider,
 		model,
 		llmRoles: { ...roles, main: { ...main, provider, model } },
-	};
+	} as Partial<AppConfig>) as Record<string, unknown>;
 	return {
 		...next,
 		...buildNaiaConfigEnv(next as Parameters<typeof buildNaiaConfigEnv>[0]),
@@ -645,6 +825,7 @@ function mergeUiConfigPatch(
 async function writeNaiaUiConfigNow(
 	config: Record<string, unknown>,
 	adkPathOverride?: string | null,
+	agentConfigHasLocale = false,
 ): Promise<boolean> {
 	const adkPath = resolveAdkPath(adkPathOverride);
 	if (!adkPath) return false;
@@ -652,11 +833,14 @@ async function writeNaiaUiConfigNow(
 		// Preserve existing selections when a caller supplies only the UI fields it
 		// owns. An empty file is a valid first-run state; I/O and malformed data
 		// return false here so the enclosing config transaction can reject it.
-		const json = JSON.stringify(
-			mergeUiConfigPatch(await readNaiaUiConfig(adkPath), config),
-			null,
-			2,
+		const uiConfig = mergeUiConfigPatch(
+			await readNaiaUiConfig(adkPath),
+			config,
 		);
+		// Older Shell versions incorrectly stored locale in ui-config.json.
+		// Keep that only copy until the agent config actually has its replacement.
+		if (agentConfigHasLocale) uiConfig.locale = undefined;
+		const json = JSON.stringify(uiConfig, null, 2);
 		await invoke("write_naia_ui_config", {
 			adkPath,
 			json,
@@ -676,7 +860,19 @@ export function writeNaiaUiConfig(
 	const configSnapshot = snapshotConfig(config);
 	const adkPath = resolveAdkPath(adkPathOverride);
 	const operation = naiaConfigWriteTail.then(() =>
-		writeNaiaUiConfigNow(configSnapshot, adkPath),
+		(async () => {
+			let agentConfigHasLocale = false;
+			try {
+				agentConfigHasLocale = !!(await readNaiaConfig(adkPath))?.locale;
+			} catch {
+				// Preserve a legacy UI-only locale if the agent config is unreadable.
+			}
+			return writeNaiaUiConfigNow(
+				configSnapshot,
+				adkPath,
+				agentConfigHasLocale,
+			);
+		})(),
 	);
 	naiaConfigWriteTail = operation.then(
 		() => undefined,
@@ -707,6 +903,8 @@ export async function readNaiaUiConfig(
 export async function applyWorkspaceConfigToLocal(): Promise<void> {
 	const adkPath = getAdkPath();
 	if (!adkPath) return;
+	const bindingRevision = adkBindingRevision;
+	const restoreRevision = ++configRestoreRevision;
 	const fileConfig = (await readNaiaConfig(adkPath)) ?? {};
 	const uiConfig = (await readNaiaUiConfig(adkPath)) ?? {};
 	const merged = {
@@ -714,7 +912,15 @@ export async function applyWorkspaceConfigToLocal(): Promise<void> {
 		onboardingComplete: true,
 		workspaceRoot: adkPath,
 	};
-	if (getAdkPath() === adkPath) writePublicConfigCache(merged);
+	if (
+		bindingRevision !== adkBindingRevision ||
+		restoreRevision !== configRestoreRevision ||
+		getAdkPath() !== adkPath
+	) {
+		Logger.debug("AdkStore", "discard superseded config restore", {});
+		return;
+	}
+	writePublicConfigCache(merged);
 }
 
 /**
@@ -729,6 +935,7 @@ async function writeSlotsManifestNow(
 	detectedVramGb?: number,
 	adkPathOverride?: string | null,
 ): Promise<SlotsManifest | null> {
+	if (isWebMode()) return null;
 	const adkPath = resolveAdkPath(adkPathOverride);
 	if (!adkPath) return null;
 	// ★tier 해석(buildSlotsManifest 가 "auto" → 해석된 id 로)에 VRAM 이 필요.
@@ -792,9 +999,16 @@ function snapshotConfig<T>(config: T): T {
 async function writeNaiaConfigNow(
 	config: Record<string, unknown>,
 	adkPath: string | null,
+	requireUi = false,
 ): Promise<void> {
+	if (requireUi && !adkPath) throw new Error("ADK path is not configured");
 	if (!adkPath) return;
-	const publicAgentConfig = stripForAgent(config);
+	const publicAgentConfig = stripForAgent(
+		applyKioskDemoMainModel(config as Partial<AppConfig>) as Record<
+			string,
+			unknown
+		>,
+	);
 	const normalizedAgentConfig = {
 		...publicAgentConfig,
 		...buildNaiaConfigEnv(
@@ -811,8 +1025,18 @@ async function writeNaiaConfigNow(
 		json: normalizedAgentConfigJson,
 	});
 	// UI 정체성(VRM/배경/BGM)은 agent 가 안 읽으므로 별도 ui-config.json 에 — 워크스페이스 전환 복원용(FR-WS.2).
-	if (!(await writeNaiaUiConfigNow(config, adkPath))) {
-		throw new Error("ui-config write failed");
+	const uiSaved = await writeNaiaUiConfigNow(
+		config,
+		adkPath,
+		typeof normalizedAgentConfig.locale === "string" &&
+			normalizedAgentConfig.locale.length > 0,
+	);
+	if (!uiSaved) {
+		// config.json is the locale source of truth. A secondary UI preference
+		// write must not make callers roll back a locale already committed there.
+		Logger.warn("adk-store", "ui-config write failed after config commit", {
+			adkPath,
+		});
 	}
 	// R2.2a: 로컬 cascade 구동 결정용 slots-manifest.json 동기화(windows-manager loader 가 read).
 	// 비밀 0(buildSlotsManifest 가 provider/model 만 직렬화). 항상 config 와 동기.
@@ -846,7 +1070,56 @@ async function writeNaiaConfigNow(
 	// 정상 반환하며, 다음 SetWorkspace가 저장 파일을 읽는다.
 	// Do not deduplicate this acknowledgement by config text: the Agent may
 	// have restarted or retained an old memory instance since the prior write.
-	await invoke("reload_agent_settings");
+	await reloadAgentSettings();
+	// Normal preferences keep the committed locale. A deploy must also have
+	// persisted the current UI and must still refer to the same workspace.
+	if (requireUi && (!uiSaved || configHydrationPending || resolveAdkPath() !== adkPath)) {
+		throw new Error("Workspace UI was not saved for deployment");
+	}
+}
+
+/** Config is committed, but a running Agent did not acknowledge the reload. */
+export class AgentSettingsReloadError extends Error {
+	constructor(cause: unknown) {
+		super(
+			`Settings were saved, but the running Agent could not reload them: ${cause instanceof Error ? cause.message : String(cause)}`,
+		);
+		this.name = "AgentSettingsReloadError";
+	}
+}
+
+let masAdkSnapshotSyncHandler: (() => Promise<unknown>) | null = null;
+
+/**
+ * Decoupled registration hook so `agent-bridge.ts` can register MAS ADK snapshot
+ * synchronization without `adk-store.ts` importing `agent-bridge.ts` (which pulls
+ * `virtual:naia-agent-worker` into standalone builds such as `naia-slides`).
+ */
+export function registerMasAdkSnapshotSync(
+	handler: (() => Promise<unknown>) | null,
+): void {
+	masAdkSnapshotSyncHandler = handler;
+}
+
+/** Native returns available:false when no Agent is running; that is normal. */
+export async function reloadAgentSettings(): Promise<void> {
+	if (isMasWebCore()) {
+		if (masAdkSnapshotSyncHandler) {
+			await masAdkSnapshotSyncHandler().catch(() => null);
+		}
+		return;
+	}
+	try {
+		const result = await invoke<{ available?: boolean }>(
+			"reload_agent_settings",
+		);
+		if (result && result.available === false) return;
+	} catch (error) {
+		Logger.warn("adk-store", "Agent settings reload failed", {
+			error: error instanceof Error ? error.message : String(error),
+		});
+		throw new AgentSettingsReloadError(error);
+	}
 }
 
 /**
@@ -861,11 +1134,12 @@ async function writeNaiaConfigNow(
 export function writeNaiaConfigAtPath(
 	config: Record<string, unknown>,
 	adkPath: string | null,
+	requireUi = false,
 ): Promise<void> {
 	const configSnapshot = snapshotConfig(config);
 	const pathSnapshot = adkPath ? adkPath.replace(/[/\\]+$/, "") : null;
 	const operation = naiaConfigWriteTail.then(() =>
-		writeNaiaConfigNow(configSnapshot, pathSnapshot),
+		writeNaiaConfigNow(configSnapshot, pathSnapshot, requireUi),
 	);
 	naiaConfigWriteTail = operation.then(
 		() => undefined,
@@ -878,7 +1152,11 @@ export function writeNaiaConfigAtPath(
  * transaction. In particular, logout must remain after any pending restore. */
 export function writeNaiaConfig(
 	config: Record<string, unknown>,
+	options?: { requireUi?: boolean },
 ): Promise<void> {
+	if (configHydrationPending && options?.requireUi) {
+		return Promise.reject(new Error("Workspace is still loading"));
+	}
 	if (configHydrationPending) return Promise.resolve();
-	return writeNaiaConfigAtPath(config, getAdkPath());
+	return writeNaiaConfigAtPath(config, getAdkPath(), options?.requireUi);
 }

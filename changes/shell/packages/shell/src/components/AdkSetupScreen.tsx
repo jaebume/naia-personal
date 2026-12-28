@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { homeDir, join } from "@tauri-apps/api/path";
@@ -12,10 +12,12 @@ import {
 	setAdkPath,
 	writeNaiaConfigAtPath,
 } from "../lib/adk-store";
-import { NAIA_WEB_BASE_URL, saveConfigSecure, writePublicConfigCache } from "../lib/config";
+import { LAB_GATEWAY_URL, NAIA_WEB_BASE_URL, saveConfigSecure, writePublicConfigCache } from "../lib/config";
 import { type TranslationKey, getLocale, t } from "../lib/i18n";
 import { OAUTH_CALLBACK_URL } from "../lib/oauth-callback-url";
-import { NAIA_SLOT_DEFAULTS, applyNaiaSlotDefaults } from "../lib/slots/model";
+import { buildDesktopOAuthLoginParams } from "../lib/web-runtime/mas-web-core";
+import { applyNaiaSlotDefaults } from "../lib/slots/model";
+import { fetchGatewayModelCatalog } from "../lib/llm/registry";
 
 interface AdkSetupScreenProps {
 	onComplete: () => void;
@@ -164,17 +166,19 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 				void (async () => {
 					try {
 						const selectedConfig = (await readNaiaConfig(adkPath)) ?? {};
-						// FR-SLOT.3 / R2-1: naia 게이트 통과 → 미설정 슬롯에 Gemini 기본값 자동 적용(비파괴).
-						// §9 #5: stale hardcode gemini-2.5-flash → NAIA_SLOT_DEFAULTS.main.model(gemini-3.5-flash).
+						const catalog = await fetchGatewayModelCatalog(LAB_GATEWAY_URL);
+						const models = (catalog ?? [])
+							.filter((m) => ["azure", "vertexai", "upstage", "clova", "motif"].includes(m.provider.toLowerCase()))
+							.map((m) => ({ id: m.id, label: m.id, capabilities: ["llm" as const] }));
 						const loginConfig = applyNaiaSlotDefaults({
-							provider: "nextain",
-							model: NAIA_SLOT_DEFAULTS.main.model,
+							provider: "",
+							model: "",
 							apiKey: "",
 							...(selectedConfig as Record<string, unknown>),
 							naiaKey: event.payload.naiaKey,
 							naiaUserId: event.payload.naiaUserId,
 							onboardingComplete: true,
-						} as import("../lib/config").AppConfig);
+						} as import("../lib/config").AppConfig, models);
 						const persistedLoginConfig = preserveWorkspaceRoot(
 							loginConfig as unknown as Record<string, unknown>,
 							adkPath,
@@ -202,6 +206,11 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 								naiaKey: event.payload.naiaKey,
 							}),
 						});
+						window.dispatchEvent(
+							new CustomEvent("naia_auth_ready", {
+								detail: { source: "auth-complete" },
+							}),
+						);
 						onComplete();
 					} catch (error) {
 						setError(String(error));
@@ -355,13 +364,10 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 			const state = await invoke<string>("generate_oauth_state").catch(
 				() => "",
 			);
-			const params = new URLSearchParams({
-				redirect: "desktop",
-				app: "naia-os",
-				source: "desktop",
-				redirect_uri: OAUTH_CALLBACK_URL,
+			const params = buildDesktopOAuthLoginParams({
+				state,
+				callbackUrl: OAUTH_CALLBACK_URL,
 			});
-			if (state) params.set("state", state);
 			await openUrl(
 				`${getNaiaWebBaseUrl()}/${lang}/login?${params.toString()}`,
 			);
@@ -384,6 +390,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 					<button
 						type="button"
 						className="adk-setup-option-card"
+						data-usage-event="adk-setup-screen.set-mode-1.click"
 						onClick={() => setMode("new")}
 					>
 						<span className="adk-setup-option-icon">✦</span>
@@ -398,6 +405,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 					<button
 						type="button"
 						className="adk-setup-option-card"
+						data-usage-event="adk-setup-screen.set-mode-2.click"
 						onClick={() => setMode("load")}
 					>
 						<span className="adk-setup-option-icon">📂</span>
@@ -409,13 +417,12 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 						</span>
 					</button>
 
-					{/* naia 계정 백업 ADK 복원 — 구현 검증 전까지 비활성. */}
 					<button
 						type="button"
 						className="adk-setup-option-card adk-setup-option-card--naia"
 						disabled
 						style={{ opacity: 0.45, cursor: "not-allowed" }}
-						title="검증 중 — 아직 사용할 수 없습니다"
+						title={t("hardkoG1a.adk.verificationPending")}
 					>
 						<span className="adk-setup-option-icon">🌐</span>
 						<span className="adk-setup-option-title">
@@ -439,6 +446,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 					className="adk-setup-back"
 					disabled={setupStatus !== null}
 					aria-busy={setupStatus !== null}
+					data-usage-event="adk-setup-screen.set-mode-3.click"
 					onClick={() => {
 						setMode("select");
 						setError(null);
@@ -469,10 +477,11 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 							type="button"
 							className="adk-setup-browse-btn"
 							disabled={setupStatus !== null}
+							data-usage-event="adk-setup-screen.set-path-4.click"
 							onClick={async () => {
 								const selected = await open({
 									directory: true,
-									title: "naia-adk 폴더 선택",
+									title: t("hardkoG1a.adk.pickFolder"),
 								});
 								if (selected && typeof selected === "string") setPath(selected);
 							}}
@@ -486,6 +495,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 					<button
 						type="button"
 						className="adk-setup-confirm-btn"
+						data-usage-event="adk-setup-screen.handle-new-start-5.click"
 						onClick={handleNewStart}
 						disabled={setupStatus !== null}
 					>
@@ -505,6 +515,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 					type="button"
 					className="adk-setup-back"
 					disabled={setupStatus !== null}
+					data-usage-event="adk-setup-screen.set-mode-6.click"
 					onClick={() => {
 						setMode("new");
 						setError(null);
@@ -539,6 +550,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 							<button
 								type="button"
 								className="adk-setup-option-card"
+								data-usage-event="adk-setup-screen.handle-new-use-existing-7.click"
 								onClick={handleNewUseExisting}
 								disabled={setupStatus !== null}
 							>
@@ -554,6 +566,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 						<button
 							type="button"
 							className="adk-setup-option-card"
+							data-usage-event="adk-setup-screen.handle-new-recreate-8.click"
 							onClick={handleNewRecreate}
 							disabled={setupStatus !== null}
 						>
@@ -581,6 +594,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 					type="button"
 					className="adk-setup-back"
 					disabled={setupStatus !== null}
+					data-usage-event="adk-setup-screen.set-mode-9.click"
 					onClick={() => {
 						setMode("select");
 						setError(null);
@@ -616,6 +630,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 							type="button"
 							className="adk-setup-browse-btn"
 							disabled={setupStatus !== null}
+							data-usage-event="adk-setup-screen.handle-browse-10.click"
 							onClick={handleBrowse}
 						>
 							{t("adk.setup.browse")}
@@ -627,6 +642,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 					<button
 						type="button"
 						className="adk-setup-confirm-btn"
+						data-usage-event="adk-setup-screen.handle-load-confirm-11.click"
 						onClick={handleLoadConfirm}
 						disabled={setupStatus !== null}
 					>
@@ -643,6 +659,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 			<button
 				type="button"
 				className="adk-setup-back"
+				data-usage-event="adk-setup-screen.set-mode-12.click"
 				onClick={() => {
 					setMode("select");
 					setLoginWaiting(false);
@@ -671,6 +688,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 					<button
 						type="button"
 						className="adk-setup-browse-btn"
+						data-usage-event="adk-setup-screen.handle-browse-13.click"
 						onClick={handleBrowse}
 					>
 						{t("adk.setup.browse")}
@@ -685,6 +703,7 @@ export function AdkSetupScreen({ onComplete }: AdkSetupScreenProps) {
 				<button
 					type="button"
 					className="adk-setup-confirm-btn adk-setup-confirm-btn--naia"
+					data-usage-event="adk-setup-screen.handle-naia-login-14.click"
 					onClick={handleNaiaLogin}
 					disabled={loginWaiting}
 				>

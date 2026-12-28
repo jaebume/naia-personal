@@ -10,17 +10,17 @@ import {
 import { getAdkPath, listNaiaAssets } from "../../lib/adk-store";
 import { houseCapacity } from "../../lib/task-progress";
 import { VideoAvatarCanvas } from "../VideoAvatarCanvas";
-import { HouseInterior, type PendingDecor } from "./HouseInterior";
-import { HouseIdeas } from "./HouseIdeas";
 import { HistoryReader, type ReadingMark } from "./HistoryReader";
+import { HouseIdeas } from "./HouseIdeas";
+import { HouseInterior, type PendingDecor } from "./HouseInterior";
 import {
+	type Job,
 	active,
 	badge,
 	badgeExpiry,
 	createBoard,
 	elapsed,
 	statusText,
-	type Job,
 } from "./house-jobs";
 import "./house-room.css";
 
@@ -221,7 +221,7 @@ function Room({
 		const bounds = source.getBoundingClientRect();
 		const x = bounds.left + bounds.width / 2;
 		let chosen = "",
-			distance = Infinity;
+			distance = Number.POSITIVE_INFINITY;
 		for (const seat of room.querySelectorAll<HTMLElement>(
 			".house-seat[data-resting]",
 		)) {
@@ -312,7 +312,7 @@ function Room({
 	const expiry = members.reduce((first, id) => {
 		const end = badgeExpiry(current(id));
 		return end > now ? Math.min(first, end) : first;
-	}, Infinity);
+	}, Number.POSITIVE_INFINITY);
 	useEffect(() => {
 		if (!visible || editing || !Number.isFinite(expiry)) return;
 		let clock: number | undefined;
@@ -385,6 +385,7 @@ function Room({
 		if (limit)
 			try {
 				localStorage.setItem(keyFor(adk), JSON.stringify(members));
+				window.dispatchEvent(new Event("naia-house-saved"));
 			} catch {}
 		const keep = (prev: string[]) => {
 			const kept = prev.filter((id) => members.includes(id));

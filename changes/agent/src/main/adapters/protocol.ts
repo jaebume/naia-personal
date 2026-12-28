@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // adapters/protocol — wire ↔ domain 변환 (계약 §B.4). 공유 wire(H-agent) conform.
 // os AgentOutbound(wire) → AgentRequest(domain) decode / AgentEmit(domain) → os AgentMessage(wire) encode.
 import type {
@@ -92,6 +92,8 @@ export function decodeRequest(line: string): AgentRequest | null {
       return {
         kind: "chat",
         requestId: str(o["requestId"]),
+        ...(typeof o["sessionId"] === "string" ? { sessionId: o["sessionId"] } : {}),
+        ...(typeof o["appName"] === "string" && o["appName"] ? { appName: o["appName"] } : {}),
         ...(hasProv ? { provider: prov as ProviderConfig } : {}),
         messages,
         // ⚠️ systemPrompt override(C2/C1 신뢰모델): wire 의 systemPrompt 는 코어 조립(persona⊕workspace⊕
@@ -107,7 +109,7 @@ export function decodeRequest(line: string): AgentRequest | null {
           const t = o["thinking"];
           if (t && typeof t === "object") {
             const level = (t as Record<string, unknown>)["level"];
-            if (level === "off" || level === "low" || level === "high") {
+            if (level === "off" || level === "low" || level === "high" || level === "xhigh") {
               return { thinking: { level: level as ThinkingLevel } };
             }
           }

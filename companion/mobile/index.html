@@ -28,7 +28,15 @@
  <button id="earlier" aria-label="이전 메시지 더 보기" hidden>이전 메시지</button>
 </div></div>
 <div class="row tools"><label><input type="checkbox" id="aloud" checked> 답변 읽기</label><label><input type="checkbox" id="auto"> 녹음 후 전송</label><button id="reset">새 대화</button></div>
-<div id="portrait" hidden><canvas id="portraitView" aria-hidden="true"></canvas><div class="identity"><small><i></i><span id="portraitState"></span></small><button type="button" aria-expanded="false" id="portraitZoom">크게 보기</button></div></div>
+<div id="portrait" hidden>
+<div id="homeScene" hidden><div id="homeDecor" aria-hidden="true"></div><div id="homeFriends"></div></div>
+<canvas id="portraitView" aria-hidden="true"></canvas>
+<div class="identity"><small><i></i><span id="portraitState"></span></small>
+<button id="houseMode" type="button" aria-pressed="false" hidden>집 보기</button>
+<button id="houseGuests" type="button" aria-haspopup="dialog" hidden>초대</button>
+<button type="button" aria-expanded="false" id="portraitZoom">크게 보기</button></div>
+<small role="status" id="houseHint" hidden></small>
+</div>
 <small id="portraitHint" hidden>아바타를 불러오지 못했습니다. 대화는 계속할 수 있습니다.</small>
 <small id="pcJob" role="status" hidden></small>
 <div class="row" id="checkinBar" hidden><small id="checkinState"></small><button type="button" id="checkinAudio">음성 켜기</button></div>
@@ -82,6 +90,13 @@
 <div id="avatarOptions"></div>
 <small role="status" id="avatarStatus"></small>
 <button type="button" class="primary wide" id="avatarApply" disabled>적용하기</button>
+</dialog>
+<dialog id="homePicker" aria-labelledby="homeTitle">
+ <div class="row"><h2 id="homeTitle">나이아의 집</h2><button type="button" id="homeCancel" autofocus>닫기</button></div>
+ <small>대화하는 아바타만 실시간으로 움직여요. 손님은 휴대폰에서만 바뀌고 가구와 조명은 PC 설정을 따라갑니다.</small>
+ <div class="row"><strong id="homeCount" role="status"></strong><button type="button" id="homeSync">PC 구성 불러오기</button></div>
+ <div id="homeChoices"></div>
+ <button type="button" class="primary wide" id="homeApply">적용하기</button>
 </dialog>
 <dialog id="decision" aria-labelledby="actionTitle">
 <div class="row"><b id="actionOrigin"></b><small id="actionTime"></small></div>

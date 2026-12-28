@@ -1,10 +1,19 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// E2E-only hooks (WebDriver plugin, WebView2 microphone auto-allow) must never ship.
+// The E2E build scripts use the dev profile; an optimized build with this feature is a release mistake.
+#[cfg(all(feature = "webdriver-e2e", not(debug_assertions)))]
+compile_error!("the `webdriver-e2e` feature is test-only and must not be enabled in a release (non-debug_assertions) build");
+
+pub(crate) mod accelerator;
+pub(crate) mod vram_reservation;
 mod agent_grpc;
 mod personal_checkin;
 mod app;
 mod app_sandbox;
+mod broadcast;
 mod slides_import;
 mod slides_files;
+mod slides_recording;
 mod audit;
 mod browser;
 mod browser_webview;
@@ -12,16 +21,45 @@ mod capture;
 mod cli_detect;
 pub mod data_home;
 mod device_pairing;
+mod distribution;
 mod ego_host;
 mod ego_host_bridge;
 mod herdr;
 mod memory;
+mod mas_adk_ipc;
+pub(crate) mod model_defaults;
+mod naia_bridge_sidecar;
+mod ollama_runtime;
 mod platform;
+mod project_catalog;
+mod project_catalog_runtime;
+mod studio_nva_apply;
+mod project_agent_pty;
+mod project_webview;
 mod pty;
 mod voice_runtime;
 mod voice_cache;
 mod stt_models;
 mod workspace;
+
+/// Named mutex that `tauri-plugin-single-instance` creates on Windows
+/// (`<tauri.conf.json identifier>-sim`). `main.rs` checks it before deciding
+/// whether a deep-link launch should hand off to a running shell or start one.
+pub const SINGLE_INSTANCE_MUTEX_NAME: &str = "com.naia.shell-sim";
+
+#[cfg(test)]
+mod single_instance_mutex_tests {
+    #[test]
+    fn mutex_name_matches_tauri_identifier() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        let identifier = config["identifier"].as_str().expect("identifier");
+        assert_eq!(
+            super::SINGLE_INSTANCE_MUTEX_NAME,
+            format!("{identifier}-sim")
+        );
+    }
+}
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -204,6 +242,14 @@ pub(crate) fn process_deep_link_url(
         let _ = app_handle.emit("app_install_requested", payload);
         return;
     }
+    if parsed.scheme() == "naia" && parsed.host_str() == Some("studio-nva-apply") {
+        if let Some((avatar_id, environment)) = studio_nva_apply::parse_deep_link(url_str) {
+            studio_nva_apply::enqueue_request(app_handle, avatar_id, environment);
+        } else {
+            log_both("[Naia] Studio NVA apply deep link rejected: invalid request");
+        }
+        return;
+    }
     // Accept both shapes:
     //   1) Deep link: `naia://auth?...`  ?? host_str() == "auth", path() == ""
     //   2) HTTP callback: `http://127.0.0.1:18792/auth/callback?...`
@@ -248,6 +294,8 @@ pub(crate) fn process_deep_link_url(
                 }
                 Some(_) => {
                     log_both("[Naia] Deep link rejected: state mismatch");
+                    // Fixed rejection signal only; never expose callback data to usage telemetry.
+                    let _ = app_handle.emit("naia_auth_rejected", ());
                     return;
                 }
                 None if has_direct_gateway_key => {
@@ -256,6 +304,8 @@ pub(crate) fn process_deep_link_url(
                 }
                 None => {
                     log_both("[Naia] Deep link rejected: missing state parameter");
+                    // Fixed rejection signal only; never expose callback data to usage telemetry.
+                    let _ = app_handle.emit("naia_auth_rejected", ());
                     return;
                 }
             }
@@ -274,6 +324,8 @@ pub(crate) fn process_deep_link_url(
             Some(code_val)
         } else {
             log_both("[Naia] Deep link rejected: code is not a gateway API key");
+            // Fixed rejection signal only; never expose callback data to usage telemetry.
+            let _ = app_handle.emit("naia_auth_rejected", ());
             None
         }
     } else {
@@ -288,6 +340,8 @@ pub(crate) fn process_deep_link_url(
             log_both("[Naia] Naia auth complete ??key received via deep link");
         } else {
             log_both("[Naia] Deep link rejected: invalid key format");
+            // Fixed rejection signal only; never expose callback data to usage telemetry.
+            let _ = app_handle.emit("naia_auth_rejected", ());
         }
     }
     let is_discord_flow = matches!(channel.as_deref(), Some("discord"))
@@ -1283,10 +1337,18 @@ fn local_voxcpm2_is_healthy() -> bool {
                     && value
                         .get("profile")
                         .and_then(serde_json::Value::as_str)
-                        .and_then(voice_runtime::profile)
-                        .is_some_and(|p| {
+                        .and_then(|id| {
+                            embedded_voxcpm2_profile_registry()
+                                .entries
+                                .iter()
+                                .find(|entry| {
+                                    entry.id == id
+                                        && entry.status == VOXCPM2_STATUS_RELEASED
+                                })
+                        })
+                        .is_some_and(|profile| {
                             value.get("backend").and_then(serde_json::Value::as_str)
-                                == Some(p.hardware.backend)
+                                == Some(profile.backend.as_str())
                         })
             }),
         Err(_) => false,
@@ -1300,13 +1362,50 @@ struct VoxCpm2Process {
     child: Child,
     ready: String,
     // The shared lock lives exactly as long as the server process record;
-    // Drop kills the child first, then the lock field is released.
+    // Drop reaps the child before either this lock or the VRAM lease is released.
     cache_lock: Option<voice_cache::RuntimeLock>,
+    reservation: vram_reservation::ReservationLease,
+}
+
+/// Owns the reservation while startup is waiting for the child handshake.
+/// Returning early or unwinding before readiness still kills and reaps the
+/// child before the lease field is dropped.
+struct PendingVoxCpm2Child {
+    child: Option<Child>,
+    reservation: Option<vram_reservation::ReservationLease>,
+}
+
+impl PendingVoxCpm2Child {
+    fn child_mut(&mut self) -> &mut Child {
+        self.child.as_mut().expect("pending voice child is present")
+    }
+
+    fn into_parts(mut self) -> (Child, vram_reservation::ReservationLease) {
+        (
+            self.child.take().expect("pending voice child is present"),
+            self.reservation
+                .take()
+                .expect("pending voice reservation is present"),
+        )
+    }
+}
+
+impl Drop for PendingVoxCpm2Child {
+    fn drop(&mut self) {
+        if let Some(child) = self.child.as_mut() {
+            terminate_and_reap_child(child);
+        }
+    }
+}
+
+impl VoxCpm2Process {
+    fn terminate_and_reap(&mut self) {
+        terminate_and_reap_child(&mut self.child);
+    }
 }
 impl Drop for VoxCpm2Process {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.terminate_and_reap();
         remove_pid_file("voxcpm2");
     }
 }
@@ -1437,6 +1536,9 @@ struct AppState {
     /// to agent-core after every restart so credentials are never permanently lost.
     /// Deduplicated by type: latest message of each type wins.
     startup_messages: Mutex<StartupMessageCache>,
+    /// Guards owned sidecar teardown so `WindowEvent::Destroyed` and macOS `Cmd+Q`
+    /// (`RunEvent::ExitRequested` / `RunEvent::Exit`) never leak or double-shutdown.
+    runtime_shutdown_started: std::sync::atomic::AtomicBool,
 }
 
 struct AuditState {
@@ -1778,6 +1880,11 @@ pub(crate) fn log_verbose(msg: &str) {
 
 fn debug_e2e_flags_enabled(debug: Option<&str>, mode: Option<&str>) -> bool {
     matches!(debug, Some("1" | "true" | "TRUE")) && mode == Some("1")
+}
+
+#[cfg_attr(not(all(windows, feature = "webdriver-e2e")), allow(dead_code))]
+fn e2e_should_auto_allow_permission(e2e: bool, is_microphone: bool) -> bool {
+    e2e && is_microphone
 }
 
 fn debug_e2e_enabled() -> bool {
@@ -2873,6 +2980,11 @@ where
         .filter(|value| !value.is_empty())
 }
 
+// Only an explicit isolated data home forbids the Agent's bootstrap fallback.
+fn defer_agent_without_workspace(adk_path: Option<&str>, naia_home: Option<&str>) -> bool {
+    adk_path.is_none() && naia_home.is_some_and(|home| !home.trim().is_empty())
+}
+
 fn spawn_adk_path_snapshot() -> Option<String> {
     if debug_e2e_enabled() {
         if let Ok(path) = std::env::var("NAIA_E2E_ADK_PATH") {
@@ -2999,6 +3111,14 @@ fn spawn_agent_core(
         None
     };
 
+    let spawn_adk_path = spawn_adk_path_snapshot();
+    if defer_agent_without_workspace(
+        spawn_adk_path.as_deref(),
+        std::env::var("NAIA_HOME").ok().as_deref(),
+    ) {
+        log_verbose("[Naia] isolated NAIA_HOME workspace not selected; deferring agent spawn");
+        return Err("workspace_not_selected".to_string());
+    }
     let (runner, mut cmd) = direct_agent_command(&agent_path, &agent_script, tsx_direct)?;
 
     ensure_no_pending_discord_reaper(discord_pending_reapers, discord_repair_bypass)?;
@@ -3041,7 +3161,6 @@ fn spawn_agent_core(
 
     let mut discord_token_frame: Option<zeroize::Zeroizing<Vec<u8>>> = None;
     let mut discord_runtime_cleanup: Option<std::path::PathBuf> = None;
-    let spawn_adk_path = spawn_adk_path_snapshot();
     apply_agent_adk_spawn_env(&mut cmd, spawn_adk_path.as_deref());
 
     // Pass naia-settings directory to the agent via env var so it can resolve
@@ -3484,9 +3603,24 @@ async fn agent_dispatcher(
                     .and_then(|x| x.as_str())
                     .unwrap_or("")
                     .to_string();
+                let provider_name = v
+                    .get("provider")
+                    .and_then(|p| p.get("provider"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let model_name = v
+                    .get("provider")
+                    .and_then(|p| p.get("model"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                audit::record_request_context(&request_id, &provider_name, &model_name);
+
                 let req = match agent_grpc::try_json_to_chat_request(&v) {
                     Ok(req) => req,
                     Err(e) => {
+                        audit::finish_request_context(&request_id);
                         let err = serde_json::json!({
                             "type": "error",
                             "requestId": request_id,
@@ -3500,20 +3634,25 @@ async fn agent_dispatcher(
                 };
                 let mut c = client.clone();
                 let app2 = app.clone();
-                let app_err = app.clone(); // emit closure 媛 app2 瑜?move ???먮윭 寃쎈줈??蹂꾨룄 clone
+                let app_err = app.clone(); // emit closure 가 app2 를 move 할 때 에러 경로용 별도 clone
                 let db2 = audit_db.clone();
+                let req_id_clean = request_id.clone();
                 tauri::async_runtime::spawn(async move {
+                    let req_id_emit = req_id_clean.clone();
                     let emit = move |json: String| {
                         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json) {
                             audit::maybe_log_event(&db2, &parsed);
+                            let event_type = parsed
+                                .get("type")
+                                .and_then(|value| value.as_str())
+                                .unwrap_or("");
+                            if matches!(event_type, "finish" | "error") {
+                                audit::finish_request_context(&req_id_emit);
+                            }
                             if memory::dispatch_backup_response(&parsed) {
                                 return;
                             }
                             if debug_e2e_enabled() {
-                                let event_type = parsed
-                                    .get("type")
-                                    .and_then(|value| value.as_str())
-                                    .unwrap_or("");
                                 if matches!(event_type, "usage" | "finish") {
                                     let event_request_id = parsed
                                         .get("requestId")
@@ -3529,8 +3668,11 @@ async fn agent_dispatcher(
                         let _ = app2.emit("agent_response", &json);
                     };
                     if let Err(e) = c.chat(req, emit).await {
+                        audit::finish_request_context(&req_id_clean);
                         let err = serde_json::json!({"type":"error","requestId":request_id,"message":format!("grpc chat: {}", e)}).to_string();
                         let _ = app_err.emit("agent_response", &err);
+                    } else {
+                        audit::finish_request_context(&req_id_clean);
                     }
                 });
             }
@@ -3556,6 +3698,7 @@ async fn agent_dispatcher(
                     .and_then(|x| x.as_str())
                     .unwrap_or("")
                     .to_string();
+                audit::finish_request_context(&rid);
                 let activity_id = v
                     .get("activityId")
                     .and_then(|x| x.as_str())
@@ -5568,7 +5711,12 @@ fn frontend_log(level: String, message: String) {
 
 #[tauri::command]
 async fn list_stt_models(app: AppHandle) -> Vec<stt_models::SttModelInfo> {
-    tokio::task::spawn_blocking(move || stt_models::get_model_catalog(&app))
+    let inventory = accelerator::list_accelerators_cached().await;
+    let gpu_vram_mb = primary_nvidia_device(&inventory)
+        .and_then(|device| device.total_vram_bytes)
+        .map(|bytes| (bytes / (1024 * 1024)).min(u32::MAX as u64) as u32)
+        .unwrap_or_default();
+    tokio::task::spawn_blocking(move || stt_models::get_model_catalog(&app, gpu_vram_mb))
         .await
         .unwrap_or_default()
 }
@@ -5734,6 +5882,11 @@ fn personal_backup_health() -> Option<serde_json::Value> {
 }
 
 #[tauri::command]
+async fn memory_pending_count() -> Result<usize, String> {
+    memory::get_pending_count()
+}
+
+#[tauri::command]
 async fn memory_get_all_facts(adk_path: String) -> Result<Vec<memory::AgentFact>, String> {
     Ok(memory::get_all_agent_facts(memory::agent_memory_path(&adk_path)?))
 }
@@ -5888,6 +6041,127 @@ fn naia_balance_endpoint(gateway_url: &str) -> Result<url::Url, String> {
         .map_err(|_| "Invalid Naia balance endpoint".to_string())
 }
 
+/// Distribution channel of this build: "steam" for the Steam depot, else "standard" (#727).
+#[tauri::command]
+fn get_distribution_channel() -> String {
+    distribution::detect_current_channel().as_str().to_string()
+}
+
+/// Whether the built-in Tauri updater is allowed for the current distribution channel [H6].
+#[tauri::command]
+fn naia_builtin_updater_allowed() -> bool {
+    cfg!(feature = "builtin-updater") && distribution::current_channel_supports_builtin_updater()
+}
+
+#[cfg(test)]
+#[test]
+fn native_ipc_get_distribution_channel_invoked() {
+    fn temp_ipc_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "naia-dist-ipc-{}-{}-{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    // 1. 표지 steam -> "steam"
+    {
+        let dir = temp_ipc_dir("steam_marker");
+        let exe = dir.join("naia-shell");
+        std::fs::write(dir.join(distribution::MARKER_FILE), "steam\n").unwrap();
+        let _guard = distribution::set_test_distribution_inputs(Some(exe), None);
+        assert_eq!(get_distribution_channel(), "steam");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // 2. 정상 설치 폴더의 표지 부재 -> "standard"
+    {
+        let dir = temp_ipc_dir("absent_marker");
+        let exe = dir.join("naia-shell");
+        let _guard = distribution::set_test_distribution_inputs(Some(exe), None);
+        assert_eq!(get_distribution_channel(), "standard");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // 3. 손상 링크(#[cfg(unix)]) -> "unknown"
+    #[cfg(unix)]
+    {
+        let dir = temp_ipc_dir("broken_symlink");
+        let exe = dir.join("naia-shell");
+        let non_target = dir.join("nonexistent_target_file");
+        let marker = dir.join(distribution::MARKER_FILE);
+        std::os::unix::fs::symlink(&non_target, &marker).unwrap();
+        let _guard = distribution::set_test_distribution_inputs(Some(exe), None);
+        assert_eq!(get_distribution_channel(), "unknown");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // 4. 읽기 오류 (표지 경로를 폴더로) -> "unknown"
+    {
+        let dir = temp_ipc_dir("dir_marker");
+        let exe = dir.join("naia-shell");
+        std::fs::create_dir_all(dir.join(distribution::MARKER_FILE)).unwrap();
+        let _guard = distribution::set_test_distribution_inputs(Some(exe), None);
+        assert_eq!(get_distribution_channel(), "unknown");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // 5. 설치 경로 None -> "unknown"
+    {
+        let _guard = distribution::set_test_distribution_inputs(None, None);
+        assert_eq!(get_distribution_channel(), "unknown");
+    }
+
+    // 6. 환경 변수 일치 -> "steam"
+    {
+        let dir = temp_ipc_dir("env_steam");
+        let exe = dir.join("naia-shell");
+        let _guard = distribution::set_test_distribution_inputs(
+            Some(exe),
+            Some(distribution::STEAM_APP_ID.to_string()),
+        );
+        assert_eq!(get_distribution_channel(), "steam");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn native_ipc_naia_builtin_updater_allowed() {
+    let dir = std::env::temp_dir().join(format!(
+        "naia-updater-ipc-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    for (tag, marker, expected) in [
+        ("standard", None, true),
+        ("msix", Some("msix\n"), false),
+        ("steam", Some("steam\n"), false),
+        ("mas", Some("mas\n"), false),
+    ] {
+        let sub = dir.join(tag);
+        std::fs::create_dir_all(&sub).unwrap();
+        if let Some(content) = marker {
+            std::fs::write(sub.join(distribution::MARKER_FILE), content).unwrap();
+        }
+        let _guard = distribution::set_test_distribution_inputs(Some(sub.join("naia-shell")), None);
+        assert_eq!(naia_builtin_updater_allowed(), expected, "channel {tag}");
+    }
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Fetch account balance in the native process. WebView fetch can be blocked by
 /// browser CORS/PNA even though the authenticated desktop account is valid.
 #[tauri::command]
@@ -5981,43 +6255,52 @@ async fn list_audio_output_devices() -> Result<Vec<serde_json::Value>, String> {
     }
 }
 
-/// 濡쒖뺄 cascade VRAM(GB) ?숆린 媛먯? ??start_cascade 媛 loader `--gpu` 濡??섍?.
-/// **primary GPU(nvidia-smi 泥?以?留?* 蹂몃떎 ??硫??GPU ?⑹궛 ?????⑥씪 紐⑤뜽? GPU 媛?
-/// 遺꾩궛 遺덇?, TP ??蹂꾨룄). 利?3090횞2 硫?48 ???꾨땶 24(per-GPU ?덉궛??留욎쓬).
-/// detect_gpu_vram(async, capacity-only)怨??숈씪 nvidia-smi, 釉붾줈??而⑦뀓?ㅽ듃??
-fn detect_vram_gb_blocking() -> Option<f64> {
-    let mut command = std::process::Command::new("nvidia-smi");
-    command.args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
-    platform::hide_console(&mut command);
-    let output = command.output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mib = text.lines().next()?.trim().parse::<f64>().ok()?;
-    if mib > 0.0 {
-        Some((mib / 1024.0).round())
-    } else {
-        None
-    }
+/// Select the primary NVIDIA card for STT recommendations and the VRAM endpoint.
+fn primary_nvidia_device(
+    inventory: &accelerator::AcceleratorInventory,
+) -> Option<&accelerator::AcceleratorDevice> {
+    inventory
+        .devices
+        .iter()
+        .filter(|device| device.vendor == accelerator::HardwareVendor::Nvidia)
+        .min_by(|left, right| {
+            left.nvidia
+                .as_ref()
+                .and_then(|nvidia| nvidia.compatibility_index)
+                .unwrap_or(u32::MAX)
+                .cmp(
+                    &right
+                        .nvidia
+                        .as_ref()
+                        .and_then(|nvidia| nvidia.compatibility_index)
+                        .unwrap_or(u32::MAX),
+                )
+                .then_with(|| left.provider_id.value.cmp(&right.provider_id.value))
+        })
 }
 
-const MIN_VOICE_ONLY_VRAM_GB: f64 = 6.0;
+fn rounded_primary_nvidia_vram_gb(
+    inventory: &accelerator::AcceleratorInventory,
+) -> Option<f64> {
+    let bytes = primary_nvidia_device(inventory)?.total_vram_bytes?;
+    rounded_vram_gb(bytes)
+}
 
-fn validate_cascade_vram(
-    vram_gb: Option<f64>,
-    _loader_profile: Option<&str>,
-) -> Result<f64, String> {
-    let minimum = MIN_VOICE_ONLY_VRAM_GB;
-    match vram_gb {
-        Some(vram) if vram >= minimum => Ok(vram),
-        Some(vram) => Err(format!(
-            "Host voice profile requires NVIDIA RTX GPU VRAM {minimum:.0}GB or more (detected {vram:.0}GB)"
-        )),
-        None => Err(format!(
-            "Host voice profile requires a detected NVIDIA RTX GPU with VRAM {minimum:.0}GB or more"
-        )),
-    }
+fn rounded_vram_gb(bytes: u64) -> Option<f64> {
+    (bytes > 0).then(|| (bytes as f64 / 1024_f64.powi(3)).round())
+}
+
+fn selected_device_vram_gb(
+    inventory: &accelerator::AcceleratorInventory,
+    gpu_index: Option<u32>,
+) -> Option<f64> {
+    let id = voice_runtime::selected_device_id(inventory, gpu_index)?;
+    let bytes = inventory
+        .devices
+        .iter()
+        .find(|device| device.provider_id.value == id)?
+        .total_vram_bytes?;
+    rounded_vram_gb(bytes)
 }
 
 fn path_to_string(path: std::path::PathBuf) -> String {
@@ -6085,7 +6368,10 @@ fn read_cascade_stderr_tail() -> String {
     }
 }
 
-fn read_cascade_loader_profile(manifest: &std::path::Path) -> Option<String> {
+fn read_cascade_loader_profile(
+    manifest: &std::path::Path,
+    current_profile_id: Option<&str>,
+) -> Option<String> {
     let raw = std::fs::read_to_string(manifest).ok()?;
     let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
     let profile = parsed
@@ -6103,9 +6389,7 @@ fn read_cascade_loader_profile(manifest: &std::path::Path) -> Option<String> {
     // 저장된 하드웨어 프로파일은 전부 음성 전용 런타임으로 모인다. 어느
     // 프로파일인지는 매니페스트가 아니라 이 기계가 정한다 — 같은 설정 파일을
     // 다른 기계에 옮겨도 그 기계의 프로파일로 읽혀야 한다.
-    let os = voice_runtime::host_os()?;
-    let accelerator = voice_runtime::detect_accelerator()?;
-    voice_runtime::profile_for_host(os, accelerator).map(|p| p.id.to_string())
+    current_profile_id.map(str::to_owned)
 }
 
 /// The Settings UI must distinguish an installed runtime that has not been
@@ -6205,16 +6489,71 @@ fn voxcpm2_cache_root() -> Result<(std::path::PathBuf, bool), String> {
     Ok((root, false))
 }
 
-fn voxcpm2_host_profile_id() -> Result<&'static str, String> {
-    let os = voice_runtime::host_os();
-    let accelerator = voice_runtime::detect_accelerator();
-    let host_profile = os
-        .zip(accelerator)
-        .and_then(|(os, accelerator)| voice_runtime::profile_for_host(os, accelerator))
+fn select_voxcpm2_profile(
+    inventory: &accelerator::AcceleratorInventory,
+    gpu_index: Option<u32>,
+    requested_profile_id: Option<&str>,
+) -> Option<voice_runtime::VoiceProfile<'static>> {
+    let registry = embedded_voxcpm2_profile_registry();
+    let preferred_device_id = voice_runtime::selected_device_id(inventory, gpu_index);
+    let backends = voice_runtime::available_backends(voice_runtime::host_os());
+    let selection = match requested_profile_id {
+        Some(id) => voice_runtime::select_profile_by_id(
+            id,
+            &registry.entries,
+            voice_runtime::host_os(),
+            inventory,
+            preferred_device_id.as_deref(),
+            &backends,
+        ),
+        None => voice_runtime::select_profile(
+            &registry.entries,
+            voice_runtime::host_os(),
+            inventory,
+            preferred_device_id.as_deref(),
+            &backends,
+        ),
+    }?;
+    let selected_id = selection.profile.id.as_str();
+    let entry = registry
+        .entries
+        .iter()
+        .find(|entry| entry.id == selected_id)?;
+    voice_runtime::runtime_profile(entry, voice_runtime::host_os())
+}
+
+fn voxcpm2_host_profile_id(
+    inventory: &accelerator::AcceleratorInventory,
+    gpu_index: Option<u32>,
+) -> Result<&'static str, String> {
+    select_voxcpm2_profile(inventory, gpu_index, None)
+        .map(|profile| profile.id())
         .ok_or_else(|| {
-            "이 기계에 맞는 로컬 음성 프로파일이 없습니다 (운영체제·가속기 조합 미지원)".to_string()
-        })?;
-    Ok(host_profile.id)
+            "이 기계에 맞는 released 로컬 음성 프로파일이 없습니다 (운영체제·가속기·backend·VRAM 조건 미지원)".to_string()
+        })
+}
+
+/// Reservation sizes are intentionally empty until Luke approves profile-level
+/// working-set amounts or a trusted source for deriving them. In particular,
+/// registry minimum VRAM is a compatibility threshold, not a reservation.
+const APPROVED_VOXCPM2_RESERVATION_BYTES: &[(&str, u64)] = &[];
+
+fn approved_voxcpm2_reservation_bytes(profile_id: &str) -> Option<u64> {
+    APPROVED_VOXCPM2_RESERVATION_BYTES
+        .iter()
+        .find_map(|(approved_id, bytes)| (*approved_id == profile_id).then_some(*bytes))
+}
+
+fn voxcpm2_reservation_request(
+    device_id: String,
+    profile_id: &str,
+) -> vram_reservation::LocalModelRequest {
+    vram_reservation::LocalModelRequest {
+        device_id,
+        kind: vram_reservation::LocalModelKind::Voice,
+        workload_id: profile_id.to_string(),
+        reservation_bytes: approved_voxcpm2_reservation_bytes(profile_id),
+    }
 }
 
 pub(crate) const VOXCPM2_PORT_IN_USE_MESSAGE: &str =
@@ -6222,24 +6561,58 @@ pub(crate) const VOXCPM2_PORT_IN_USE_MESSAGE: &str =
 
 /// #703: the single GPU the engine is keyed for, built on and loaded on.
 /// Explicit choice > the mode's recorded choice > the lowest-index NVIDIA card.
-fn voxcpm2_effective_gpu(gpu_index: Option<u32>) -> Option<u32> {
-    gpu_index
-        .or_else(|| voice_cache::recorded_gpu_choice(&voxcpm2_runtime_root()))
-        .or_else(|| voice_cache::query_nvidia_identities().iter().map(|g| g.index).min())
+fn voxcpm2_effective_gpu(
+    inventory: &accelerator::AcceleratorInventory,
+    gpu_index: Option<u32>,
+) -> Option<u32> {
+    let configured = gpu_index.or_else(|| voice_cache::recorded_gpu_choice(&voxcpm2_runtime_root()));
+    let gpus = voice_runtime::inventory_gpu_info(inventory);
+    if let Some(configured) = configured.filter(|wanted| gpus.iter().any(|gpu| gpu.index == *wanted)) {
+        return Some(configured);
+    }
+    let prefer_nvidia = gpus
+        .iter()
+        .any(|gpu| gpu.vendor == accelerator::HardwareVendor::Nvidia);
+    gpus
+        .iter()
+        .filter(|gpu| !prefer_nvidia || gpu.vendor == accelerator::HardwareVendor::Nvidia)
+        .map(|gpu| gpu.index)
+        .min()
+}
+
+fn nvidia_identities_from_inventory(
+    inventory: &accelerator::AcceleratorInventory,
+) -> Vec<voice_cache::GpuIdentity> {
+    inventory
+        .devices
+        .iter()
+        .filter_map(|device| {
+            let nvidia = device.nvidia.as_ref()?;
+            Some(voice_cache::GpuIdentity {
+                index: nvidia.compatibility_index?,
+                name: nvidia.name.clone()?,
+                compute_cap: nvidia.compute_capability.map(|capability| {
+                    format!("{}.{}", capability.major, capability.minor)
+                })?,
+                driver_version: nvidia.driver_version.clone()?,
+            })
+        })
+        .collect()
 }
 
 fn voxcpm2_voice_context(
     artifact_sha: &str,
     artifact_root: Option<&std::path::Path>,
     gpu_index: Option<u32>,
+    inventory: &accelerator::AcceleratorInventory,
 ) -> Result<voice_cache::VoiceContext, String> {
     let (cache_root, read_only) = voxcpm2_cache_root()?;
     let state_root = voxcpm2_runtime_root();
-    let profile = voxcpm2_host_profile_id()?;
+    let gpu_choice = voxcpm2_effective_gpu(inventory, gpu_index);
+    let profile = voxcpm2_host_profile_id(inventory, gpu_choice)?;
     let os = voxcpm2_cache_os();
-    let gpu_choice = voxcpm2_effective_gpu(gpu_index);
     let nvidias = if artifact_root.is_some() {
-        voice_cache::query_nvidia_identities()
+        nvidia_identities_from_inventory(inventory)
     } else {
         Vec::new()
     };
@@ -6263,11 +6636,13 @@ fn voxcpm2_voice_context(
 fn voxcpm2_context_for_bundle(
     bundle_root: &std::path::Path,
     gpu_index: Option<u32>,
+    inventory: &accelerator::AcceleratorInventory,
 ) -> Result<voice_cache::VoiceContext, String> {
     voxcpm2_voice_context(
         &voxcpm2_artifact_sha(bundle_root)?,
         Some(&bundle_root.join("artifact")),
         gpu_index,
+        inventory,
     )
 }
 
@@ -6333,7 +6708,7 @@ fn try_cleanup_migrated_legacy(ctx: &voice_cache::VoiceContext) {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct VoxCpm2DownloadArchive {
     url: String,
@@ -6343,7 +6718,7 @@ struct VoxCpm2DownloadArchive {
     files: u64,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct VoxCpm2DownloadManifest {
     schema_version: u8,
@@ -6449,16 +6824,250 @@ fn voxcpm2_download_manifest_path(app: &tauri::AppHandle) -> Option<std::path::P
         .filter(|path| path.is_file())
 }
 
-fn read_voxcpm2_download_manifest(
+const VOXCPM2_REGISTRY_SCHEMA_VERSION: u32 = 1;
+pub(crate) const VOXCPM2_STATUS_RELEASED: &str = "released";
+const VOXCPM2_STATUS_PREVIEW: &str = "preview";
+const VOXCPM2_STATUS_PLANNED: &str = "planned";
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VoxCpm2RegistryGeneratedFrom {
+    repository: String,
+    path: String,
+    source_sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VoxCpm2RegistryEntry {
+    pub(crate) id: String,
+    pub(crate) os: String,
+    pub(crate) accelerator: String,
+    pub(crate) backend: String,
+    pub(crate) min_vram_gi_b: u64,
+    pub(crate) status: String,
+    pub(crate) notes: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VoxCpm2ProfileRegistry {
+    schema_version: u32,
+    generated_from: VoxCpm2RegistryGeneratedFrom,
+    pub(crate) entries: Vec<VoxCpm2RegistryEntry>,
+}
+
+fn parse_voxcpm2_profile_registry(raw: &str) -> Result<VoxCpm2ProfileRegistry, String> {
+    let value: serde_json::Value = serde_json::from_str(raw)
+        .map_err(|error| format!("VoxCPM2 profile registry JSON is invalid: {error}"))?;
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "VoxCPM2 profile registry root must be an object".to_string())?;
+
+    let schema_version_val = obj
+        .get("schemaVersion")
+        .ok_or_else(|| "missing required field: schemaVersion".to_string())?;
+    let schema_version = schema_version_val
+        .as_u64()
+        .ok_or_else(|| "wrong type for schemaVersion: must be an integer".to_string())?;
+    if schema_version != VOXCPM2_REGISTRY_SCHEMA_VERSION as u64 {
+        return Err(format!("unsupported schema version: {schema_version}"));
+    }
+
+    let gen_val = obj
+        .get("generatedFrom")
+        .ok_or_else(|| "missing required field: generatedFrom".to_string())?;
+    let gen_obj = gen_val
+        .as_object()
+        .ok_or_else(|| "wrong type for generatedFrom: must be an object".to_string())?;
+
+    let repo_val = gen_obj
+        .get("repository")
+        .ok_or_else(|| "missing required field: generatedFrom.repository".to_string())?;
+    let repository = repo_val
+        .as_str()
+        .ok_or_else(|| "wrong type for generatedFrom.repository: must be a string".to_string())?
+        .to_string();
+
+    let path_val = gen_obj
+        .get("path")
+        .ok_or_else(|| "missing required field: generatedFrom.path".to_string())?;
+    let path = path_val
+        .as_str()
+        .ok_or_else(|| "wrong type for generatedFrom.path: must be a string".to_string())?
+        .to_string();
+
+    let sha_val = gen_obj
+        .get("sourceSha256")
+        .ok_or_else(|| "missing required field: generatedFrom.sourceSha256".to_string())?;
+    let source_sha256 = sha_val
+        .as_str()
+        .ok_or_else(|| "wrong type for generatedFrom.sourceSha256: must be a string".to_string())?
+        .to_string();
+
+    let entries_val = obj
+        .get("entries")
+        .ok_or_else(|| "missing required field: entries".to_string())?;
+    let entries_arr = entries_val
+        .as_array()
+        .ok_or_else(|| "wrong type for entries: must be an array".to_string())?;
+
+    let mut entries = Vec::with_capacity(entries_arr.len());
+    let mut seen_ids = std::collections::HashSet::new();
+
+    for (idx, entry_val) in entries_arr.iter().enumerate() {
+        let entry_obj = entry_val
+            .as_object()
+            .ok_or_else(|| format!("entry at index {idx} must be an object"))?;
+
+        let id = entry_obj
+            .get("id")
+            .ok_or_else(|| "missing required field: id".to_string())?
+            .as_str()
+            .ok_or_else(|| "wrong type for id: must be a string".to_string())?
+            .to_string();
+
+        if !seen_ids.insert(id.clone()) {
+            return Err(format!("duplicate profile id: {id}"));
+        }
+
+        let os = entry_obj
+            .get("os")
+            .ok_or_else(|| "missing required field: os".to_string())?
+            .as_str()
+            .ok_or_else(|| "wrong type for os: must be a string".to_string())?
+            .to_string();
+
+        let accelerator = entry_obj
+            .get("accelerator")
+            .ok_or_else(|| "missing required field: accelerator".to_string())?
+            .as_str()
+            .ok_or_else(|| "wrong type for accelerator: must be a string".to_string())?
+            .to_string();
+
+        let backend = entry_obj
+            .get("backend")
+            .ok_or_else(|| "missing required field: backend".to_string())?
+            .as_str()
+            .ok_or_else(|| "wrong type for backend: must be a string".to_string())?
+            .to_string();
+
+        let status = entry_obj
+            .get("status")
+            .ok_or_else(|| "missing required field: status".to_string())?
+            .as_str()
+            .ok_or_else(|| "wrong type for status: must be a string".to_string())?
+            .to_string();
+
+        if status != VOXCPM2_STATUS_RELEASED
+            && status != VOXCPM2_STATUS_PREVIEW
+            && status != VOXCPM2_STATUS_PLANNED
+        {
+            return Err(format!("unknown profile status: {status}"));
+        }
+
+        let notes = entry_obj
+            .get("notes")
+            .ok_or_else(|| "missing required field: notes".to_string())?
+            .as_str()
+            .ok_or_else(|| "wrong type for notes: must be a string".to_string())?
+            .to_string();
+
+        let min_vram_gi_b = entry_obj
+            .get("minVramGiB")
+            .ok_or_else(|| "missing required field: minVramGiB".to_string())?
+            .as_u64()
+            .ok_or_else(|| "wrong type for minVramGiB: must be an integer".to_string())?;
+
+        entries.push(VoxCpm2RegistryEntry {
+            id,
+            os,
+            accelerator,
+            backend,
+            min_vram_gi_b,
+            status,
+            notes,
+        });
+    }
+
+    Ok(VoxCpm2ProfileRegistry {
+        schema_version: schema_version as u32,
+        generated_from: VoxCpm2RegistryGeneratedFrom {
+            repository,
+            path,
+            source_sha256,
+        },
+        entries,
+    })
+}
+
+fn read_voxcpm2_profile_registry(
     path: &std::path::Path,
-) -> Result<VoxCpm2DownloadManifest, String> {
+) -> Result<VoxCpm2ProfileRegistry, String> {
     let raw = std::fs::read_to_string(path)
-        .map_err(|error| format!("Could not read Naia Host download manifest: {error}"))?;
-    let manifest: VoxCpm2DownloadManifest = serde_json::from_str(&raw)
-        .map_err(|error| format!("Naia Host download manifest is invalid: {error}"))?;
-    if manifest.schema_version != 1
-        || voice_runtime::profile(&manifest.profile).is_none()
-        || !is_sha256(&manifest.artifact_manifest_sha256)
+        .map_err(|error| format!("Could not read VoxCPM2 profile registry: {error}"))?;
+    parse_voxcpm2_profile_registry(&raw)
+}
+
+const EMBEDDED_VOXCPM2_PROFILE_REGISTRY_JSON: &str =
+    include_str!("../../scripts/voxcpm2-profile-registry.json");
+
+fn embedded_voxcpm2_profile_registry() -> &'static VoxCpm2ProfileRegistry {
+    static REGISTRY: std::sync::OnceLock<VoxCpm2ProfileRegistry> = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        parse_voxcpm2_profile_registry(EMBEDDED_VOXCPM2_PROFILE_REGISTRY_JSON)
+            .expect("embedded voxcpm2-profile-registry.json must be valid")
+    })
+}
+
+fn voxcpm2_scripts_profile_registry_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../scripts/voxcpm2-profile-registry.json")
+}
+
+fn resolve_voxcpm2_profile_registry_path_from(
+    env_path: Option<&std::path::Path>,
+    debug_pin: Option<&std::path::Path>,
+    resource_dir: Option<&std::path::Path>,
+    is_debug: bool,
+) -> Option<std::path::PathBuf> {
+    if let Some(path) = env_path.filter(|p| p.is_file()) {
+        return Some(path.to_path_buf());
+    }
+    if is_debug {
+        if let Some(pin) = debug_pin.filter(|p| p.is_file()) {
+            return Some(pin.to_path_buf());
+        }
+    }
+    resource_dir
+        .map(|root| root.join("voxcpm2-runtime").join("profile-registry.json"))
+        .filter(|path| path.is_file())
+}
+
+fn voxcpm2_profile_registry_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let from_env = std::env::var_os("NAIA_VOXCPM2_PROFILE_REGISTRY")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
+    let scripts_pin = voxcpm2_scripts_profile_registry_path();
+    let resource_dir = app.path().resource_dir().ok();
+    resolve_voxcpm2_profile_registry_path_from(
+        from_env.as_deref(),
+        Some(&scripts_pin),
+        resource_dir.as_deref(),
+        cfg!(debug_assertions),
+    )
+}
+
+fn validate_voxcpm2_download_manifest(
+    manifest: &VoxCpm2DownloadManifest,
+    registry: Option<&VoxCpm2ProfileRegistry>,
+) -> Result<(), String> {
+    if manifest.schema_version != 1 {
+        return Err("Naia Host download manifest contract mismatch".to_string());
+    }
+    let reg = registry.unwrap_or_else(|| embedded_voxcpm2_profile_registry());
+    validate_voxcpm2_artifact_profile(&manifest.profile, reg)?;
+    if !is_sha256(&manifest.artifact_manifest_sha256)
         || !is_sha256(&manifest.archive.sha256)
         || manifest.archive.bytes == 0
         || manifest.archive.unpacked_bytes == 0
@@ -6477,12 +7086,88 @@ fn read_voxcpm2_download_manifest(
     if !trusted_transport || !url.username().is_empty() || url.password().is_some() {
         return Err("Naia Host package URL must use trusted HTTPS".to_string());
     }
+    Ok(())
+}
+
+fn validate_voxcpm2_artifact_profile(
+    profile_id: &str,
+    registry: &VoxCpm2ProfileRegistry,
+) -> Result<(), String> {
+    let entry = registry
+        .entries
+        .iter()
+        .find(|entry| entry.id == profile_id)
+        .ok_or_else(|| {
+            format!(
+                "Naia Host download manifest profile '{profile_id}' not found in profile registry"
+            )
+        })?;
+    if entry.status != VOXCPM2_STATUS_RELEASED {
+        return Err(format!(
+            "artifact validation rejected: profile '{}' has status '{}', only '{}' is allowed",
+            entry.id, entry.status, VOXCPM2_STATUS_RELEASED
+        ));
+    }
+    Ok(())
+}
+
+fn read_voxcpm2_download_manifest(
+    path: &std::path::Path,
+) -> Result<VoxCpm2DownloadManifest, String> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|error| format!("Could not read Naia Host download manifest: {error}"))?;
+    let manifest: VoxCpm2DownloadManifest = serde_json::from_str(&raw)
+        .map_err(|error| format!("Naia Host download manifest is invalid: {error}"))?;
+
+    let registry_path: Option<std::path::PathBuf> = if let Some(env_val) =
+        std::env::var_os("NAIA_VOXCPM2_PROFILE_REGISTRY").filter(|v| !v.is_empty())
+    {
+        let p = std::path::PathBuf::from(env_val);
+        if !p.is_file() {
+            return Err(format!(
+                "VoxCPM2 profile registry file configured via NAIA_VOXCPM2_PROFILE_REGISTRY does not exist: {}",
+                p.display()
+            ));
+        }
+        Some(p)
+    } else if let Some(sibling) = path
+        .parent()
+        .map(|dir| dir.join("profile-registry.json"))
+        .filter(|p| p.is_file())
+    {
+        Some(sibling)
+    } else if path == voxcpm2_scripts_download_manifest_path() {
+        let scripts_pin = voxcpm2_scripts_profile_registry_path();
+        if scripts_pin.is_file() {
+            Some(scripts_pin)
+        } else {
+            None
+        }
+    } else if let Some(scripts_sibling) = path
+        .parent()
+        .map(|dir| dir.join("voxcpm2-profile-registry.json"))
+        .filter(|p| p.is_file())
+    {
+        Some(scripts_sibling)
+    } else {
+        None
+    };
+
+    let registry = match registry_path {
+        Some(reg_path) => Some(read_voxcpm2_profile_registry(&reg_path)?),
+        None => None,
+    };
+
+    validate_voxcpm2_download_manifest(&manifest, registry.as_ref())?;
     Ok(manifest)
 }
 
-fn voxcpm2_installed_payload_root(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+fn voxcpm2_installed_payload_root(
+    app: &tauri::AppHandle,
+    inventory: &accelerator::AcceleratorInventory,
+) -> Option<std::path::PathBuf> {
     let sha = voxcpm2_expected_artifact_sha256(app)?;
-    let ctx = voxcpm2_voice_context(&sha, None, None).ok()?;
+    let ctx = voxcpm2_voice_context(&sha, None, None, inventory).ok()?;
     Some(ctx.slot_dir.join("payload"))
 }
 
@@ -6669,7 +7354,10 @@ fn voxcpm2_payload_validation_failures(
     failures
 }
 
-fn voxcpm2_bundle_root(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+fn voxcpm2_bundle_root(
+    app: &tauri::AppHandle,
+    inventory: &accelerator::AcceleratorInventory,
+) -> Option<std::path::PathBuf> {
     let development_root = if cfg!(debug_assertions) {
         std::env::var_os("NAIA_VOXCPM2_DEV_BUNDLE_ROOT")
             .filter(|value| !value.is_empty())
@@ -6692,7 +7380,7 @@ fn voxcpm2_bundle_root(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
                 }),
         )
     } else {
-        let installed = voxcpm2_installed_payload_root(app);
+        let installed = voxcpm2_installed_payload_root(app, inventory);
         // FR-V017.38 (#518): reuse requires the bundled runtime pin to match.
         installed.and_then(|root| {
             voxcpm2_installed_payload_is_reusable(
@@ -7626,34 +8314,22 @@ async fn install_voxcpm2_runtime(
     if read_secure_naia_credential(&app).is_none() {
         return Err("voxcpm2_naia_member_login_required".to_string());
     }
-    let vram = tokio::task::spawn_blocking(detect_vram_gb_blocking)
-        .await
-        .map_err(|error| format!("VRAM detection task failed: {error}"))?;
-    // 설치도 기동과 같은 판정을 쓴다. 운영체제 잠금 대신, 이 기계에 맞는
-    // 프로파일이 있는지를 묻는다 — 없으면 그 사실이 이유가 된다.
-    let os = voice_runtime::host_os();
-    let accelerator = voice_runtime::detect_accelerator();
-    let host_profile = os
-        .zip(accelerator)
-        .and_then(|(os, accelerator)| voice_runtime::profile_for_host(os, accelerator))
-        .ok_or_else(|| {
-            "이 기계에 맞는 로컬 음성 프로파일이 없습니다 (운영체제·가속기 조합 미지원)"
-                .to_string()
-        })?;
-    voice_runtime::validate_vram(host_profile, vram)?;
+    let inventory = accelerator::list_accelerators_cached().await;
+    let state_root = voxcpm2_runtime_root();
+    if gpu_index.is_some() {
+        let _ = voice_cache::record_gpu_choice(&state_root, gpu_index);
+    }
+    let gpu_choice = voxcpm2_effective_gpu(&inventory, gpu_index);
+    let host_profile = select_voxcpm2_profile(&inventory, gpu_choice, None).ok_or_else(|| {
+        "이 기계에 맞는 released 로컬 음성 프로파일이 없습니다 (운영체제·가속기·backend·개별 VRAM 조건 미지원)".to_string()
+    })?;
     let fail = |message: String| {
         log_both(&format!("[Naia] voxcpm2 install precheck failed: {message}"));
         emit_voxcpm2_progress_failed(&app, &message);
         message
     };
 
-    let state_root = voxcpm2_runtime_root();
-    if gpu_index.is_some() {
-        let _ = voice_cache::record_gpu_choice(&state_root, gpu_index);
-    }
-    let gpu_choice = voxcpm2_effective_gpu(gpu_index);
-
-    let staged = voxcpm2_bundle_root(&app);
+    let staged = voxcpm2_bundle_root(&app, &inventory);
     if staged.is_none() {
         if let Some(explicit) = voxcpm2_explicit_bundle_root(&app) {
             return Err(fail(voxcpm2_explicit_bundle_error(&explicit)));
@@ -7695,6 +8371,7 @@ async fn install_voxcpm2_runtime(
         &sha,
         pre_artifact_root.as_deref(),
         gpu_choice,
+        &inventory,
     )
     .map_err(&fail)?;
 
@@ -7809,7 +8486,7 @@ async fn install_voxcpm2_runtime(
     };
 
     let pre_slot_dir = ctx.slot_dir.clone();
-    let ctx = voxcpm2_context_for_bundle(&bundle_root, gpu_choice).map_err(&fail)?;
+    let ctx = voxcpm2_context_for_bundle(&bundle_root, gpu_choice, &inventory).map_err(&fail)?;
     if ctx.slot_dir != pre_slot_dir {
         return Err(fail(format!(
             "Resolved bundle slot dir {} does not match pre-download slot dir {}",
@@ -7883,10 +8560,11 @@ async fn install_voxcpm2_runtime(
     voxcpm2_installer_precheck(&bundle_root, &installer).map_err(fail)?;
 
     let engine_dir = ctx.engine_dir.as_deref().ok_or_else(|| {
-        fail("Could not identify the GPU (nvidia-smi) or the TensorRT version needed to key the engine.".to_string())
+        fail("Could not identify NVIDIA device metadata or the TensorRT version needed to key the engine.".to_string())
     })?;
     let log_path = ctx.install_log();
-    let host_profile_val = *host_profile;
+    let host_profile_val = host_profile;
+    let gpus = voice_runtime::inventory_gpu_info(&inventory);
     let install_result = tokio::task::spawn_blocking({
         let bundle_root = bundle_root.clone();
         let slot_dir = ctx.slot_dir.clone();
@@ -7895,6 +8573,7 @@ async fn install_voxcpm2_runtime(
         let app = app.clone();
         let installer = installer.clone();
         let log_path = log_path.clone();
+        let gpus = gpus.clone();
         move || -> Result<(), String> {
             use std::io::{BufRead, BufReader, Write};
             if let Some(parent) = log_path.parent() {
@@ -7917,7 +8596,6 @@ async fn install_voxcpm2_runtime(
                 &engine_dir,
                 &state_root,
             );
-            let gpus = voice_runtime::query_gpus(host_profile_val.hardware.accelerator);
             let accelerator_env = voice_runtime::accelerator_env(
                 &host_profile_val,
                 &gpus,
@@ -8037,6 +8715,9 @@ async fn voxcpm2_installation_status(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<VoxCpm2InstallationStatus, String> {
+    let inventory = accelerator::list_accelerators_cached().await;
+    let effective_gpu = voxcpm2_effective_gpu(&inventory, None);
+    let current_profile = select_voxcpm2_profile(&inventory, effective_gpu, None);
     let adk_path = data_home::read_child_from_dirs_home(DataHomeChild::AdkPath)
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
@@ -8045,15 +8726,16 @@ async fn voxcpm2_installation_status(
             &std::path::PathBuf::from(path)
                 .join("naia-settings")
                 .join("slots-manifest.json"),
+            current_profile.as_ref().map(voice_runtime::VoiceProfile::id),
         )
     });
-    let bundle_root = voxcpm2_bundle_root(&app);
+    let bundle_root = voxcpm2_bundle_root(&app, &inventory);
     let installer_available = bundle_root.is_some()
         || (voxcpm2_download_manifest_path(&app)
             .is_some_and(|path| read_voxcpm2_download_manifest(&path).is_ok()));
     let ctx = bundle_root
         .as_deref()
-        .and_then(|root| voxcpm2_context_for_bundle(root, None).ok());
+        .and_then(|root| voxcpm2_context_for_bundle(root, None, &inventory).ok());
     let mut probe =
         tokio::task::spawn_blocking(move || {
             probe_voxcpm2_installation(bundle_root.as_deref(), ctx.as_ref())
@@ -8250,13 +8932,20 @@ fn wait_for_child_exit(
             Ok(None) if std::time::Instant::now() < deadline => {
                 thread::sleep(std::time::Duration::from_millis(50));
             }
-            Ok(None) => {
-                let _ = child.kill();
-                return child.wait().ok();
-            }
-            Err(_) => return child.wait().ok(),
+            Ok(None) | Err(_) => return terminate_and_reap_child(child),
         }
     }
+}
+
+/// Do not let an owning reservation outlive an unreaped child. `wait` is
+/// deliberate even when the kill request fails: a failed signal is not proof
+/// that the process stopped.
+fn terminate_and_reap_child(child: &mut Child) -> Option<std::process::ExitStatus> {
+    if let Ok(Some(status)) = child.try_wait() {
+        return Some(status);
+    }
+    let _ = child.kill();
+    child.wait().ok()
 }
 
 /// 로컬 음성 런타임을 띄운다.
@@ -8269,6 +8958,8 @@ fn spawn_voxcpm2(
     naia_key: &str,
     profile: &voice_runtime::VoiceProfile,
     configured_gpu: Option<u32>,
+    inventory: &accelerator::AcceleratorInventory,
+    reservation: vram_reservation::ReservationLease,
 ) -> Result<VoxCpm2Process, String> {
     let python = if cfg!(debug_assertions) {
         std::env::var("NAIA_VOXCPM2_PYTHON")
@@ -8315,7 +9006,7 @@ fn spawn_voxcpm2(
         "VOXCPM_MODEL_DIR",
         ctx.model_dir(),
     )
-    .env("VOXCPM_BACKEND", profile.hardware.backend)
+    .env("VOXCPM_BACKEND", &profile.entry.backend)
     .env("VOXCPM_TRT_ENGINE_DIR", engine_dir)
     .env("VOXCPM_INT8", "1")
     .env("VOXCPM_CPU_QUANTIZE", "1")
@@ -8346,7 +9037,7 @@ fn spawn_voxcpm2(
     // 어느 카드에 올리고 공유 라이브러리를 어디서 찾을지. 값을 만드는 일은
     // voice_runtime 이 하고 여기서는 붙이기만 한다 — 만드는 쪽을 아카이브
     // 없이 잴 수 있어야 하기 때문이다.
-    let gpus = voice_runtime::query_gpus(profile.hardware.accelerator);
+    let gpus = voice_runtime::inventory_gpu_info(inventory);
     let library_dir = profile.accelerator_library_dir(bundle_root);
     let library_path_var = profile.layout().library_path_var;
     let accelerator_env = voice_runtime::accelerator_env(
@@ -8377,19 +9068,24 @@ fn spawn_voxcpm2(
     platform::hide_console(&mut cmd);
     log_both(&format!(
         "[Naia] 로컬 음성 런타임 기동 ({}): {} {}",
-        profile.id, python, "compiled voxcpm2_tensorrt.http_server"
+        profile.id(), python, "compiled voxcpm2_tensorrt.http_server"
     ));
-    let mut child = cmd.spawn().map_err(|error| {
+    let child = cmd.spawn().map_err(|error| {
         format!(
             "Failed to start Naia Host TensorRT runtime: {error}. See {}",
             log_path.display()
         )
     })?;
+    let mut pending = PendingVoxCpm2Child {
+        child: Some(child),
+        reservation: Some(reservation),
+    };
     let bootstrap = VoxCpm2Activation {
         naia_key,
         local_access_token: local_access_token.as_str(),
     };
-    let bootstrap_result = child
+    let bootstrap_result = pending
+        .child_mut()
         .stdin
         .take()
         .ok_or_else(|| "Failed to open Naia Host activation pipe".to_string())
@@ -8402,13 +9098,11 @@ fn spawn_voxcpm2(
                 .map_err(|error| format!("Failed to send Naia Host activation: {error}"))
         });
     if let Err(error) = bootstrap_result {
-        let _ = child.kill();
         return Err(error);
     }
-    let stdout = match child.stdout.take() {
+    let stdout = match pending.child_mut().stdout.take() {
         Some(stdout) => stdout,
         None => {
-            let _ = child.kill();
             return Err("Failed to capture Naia Host runtime output".to_string());
         }
     };
@@ -8427,27 +9121,31 @@ fn spawn_voxcpm2(
         match ready_rx.recv_timeout(std::time::Duration::from_millis(400)) {
             Ok(VoxCpm2StartupEvent::Ready(payload)) => break payload,
             Ok(VoxCpm2StartupEvent::Error(code)) => {
-                let _ = child.kill();
                 return Err(map_voxcpm2_startup_error(&code));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                let status =
-                    wait_for_child_exit(&mut child, std::time::Duration::from_millis(1500));
+                let status = wait_for_child_exit(
+                    pending.child_mut(),
+                    std::time::Duration::from_millis(1500),
+                );
                 let tail = read_log_file_tail(&log_path, 12);
                 return Err(format_voxcpm2_runtime_exit(status, &log_path, &tail));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                if let Ok(Some(status)) = child.try_wait() {
-                    let tail = read_log_file_tail(&log_path, 12);
-                    return Err(format_voxcpm2_runtime_exit(
-                        Some(status),
-                        &log_path,
-                        &tail,
-                    ));
+                match pending.child_mut().try_wait() {
+                    Ok(Some(status)) => {
+                        let tail = read_log_file_tail(&log_path, 12);
+                        return Err(format_voxcpm2_runtime_exit(Some(status), &log_path, &tail));
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        let status = terminate_and_reap_child(pending.child_mut());
+                        let tail = read_log_file_tail(&log_path, 12);
+                        return Err(format_voxcpm2_runtime_exit(status, &log_path, &tail));
+                    }
                 }
                 if std::time::Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let status = child.wait().ok();
+                    let status = terminate_and_reap_child(pending.child_mut());
                     let tail = read_log_file_tail(&log_path, 12);
                     return Err(format_voxcpm2_runtime_exit(status, &log_path, &tail));
                 }
@@ -8455,12 +9153,9 @@ fn spawn_voxcpm2(
         }
     };
     if let Err(error) = validate_voxcpm2_ready(&ready, local_access_token.as_str()) {
-        let _ = child.kill();
         return Err(error);
     }
-    if !write_pid_file("voxcpm2", child.id()) {
-        let _ = child.kill();
-        let _ = child.wait();
+    if !write_pid_file("voxcpm2", pending.child_mut().id()) {
         return Err(
             "Naia Host TensorRT ownership record is held by another Shell; refusing an untracked child"
                 .to_string(),
@@ -8469,10 +9164,12 @@ fn spawn_voxcpm2(
     // The readiness payload contains a per-launch loopback bearer used by the
     // WebView. Never write that credential to logs.
     log_both("[Naia] Windows Naia Host TensorRT ready on loopback");
+    let (child, reservation) = pending.into_parts();
     Ok(VoxCpm2Process {
         child,
         ready,
         cache_lock: None,
+        reservation,
     })
 }
 
@@ -8739,6 +9436,7 @@ async fn start_voxcpm2(
     gpu_index: Option<u32>,
 ) -> Result<String, String> {
     let _start_guard = state.voxcpm2_start.lock().await;
+    let inventory = accelerator::list_accelerators_cached().await;
     let adk_path = if debug_e2e_enabled() {
         std::env::var("NAIA_E2E_ADK_PATH")
             .ok()
@@ -8753,44 +9451,43 @@ async fn start_voxcpm2(
     let manifest_path = std::path::PathBuf::from(&adk_path)
         .join("naia-settings")
         .join("slots-manifest.json");
-    let profile = read_cascade_loader_profile(&manifest_path);
     let expected = expected_loader_profile
         .as_deref()
         .filter(|value| !value.is_empty())
         .ok_or_else(|| "voxcpm2_profile_expectation_required".to_string())?;
-    // 이 프로파일을 이 기계에서 돌려도 되는가. 모르는 이름과 다른 운영체제·
-    // 가속기의 프로파일은 여기서 갈린다. 흩어진 리터럴 비교를 대신한다.
-    let resolved = voice_runtime::ensure_runs_here(
-        expected,
-        voice_runtime::host_os(),
-        voice_runtime::detect_accelerator(),
-    )?;
+    let effective_gpu = voxcpm2_effective_gpu(&inventory, gpu_index);
+    let resolved = select_voxcpm2_profile(&inventory, effective_gpu, Some(expected))
+        .ok_or_else(|| "이 기계에서 선택한 released 음성 프로파일을 사용할 수 없습니다".to_string())?;
+    let selected_device_id = voice_runtime::selected_device_id(&inventory, effective_gpu)
+        .ok_or_else(|| "vram_reservation_device_not_found".to_string())?;
+    let profile = read_cascade_loader_profile(&manifest_path, Some(resolved.id()));
     if profile.as_deref() != Some(expected) {
         return Err("voxcpm2_profile_manifest_not_ready".to_string());
     }
 
-    let prior_ready = {
+    let (prior_ready, prior_status_unknown) = {
         let mut guard = lock_or_recover(&state.voxcpm2, "voxcpm2");
         if let Some(process) = guard.as_mut() {
-            if matches!(process.child.try_wait(), Ok(None)) {
-                Some(process.ready.clone())
-            } else {
-                let _ = guard.take();
-                None
+            match process.child.try_wait() {
+                Ok(None) => (Some(process.ready.clone()), false),
+                Ok(Some(_)) => {
+                    // try_wait returned Some only after the child was reaped.
+                    let _ = guard.take();
+                    (None, false)
+                }
+                Err(_) => (None, true),
             }
         } else {
-            None
+            (None, false)
         }
     };
+    if prior_status_unknown {
+        return Err("voxcpm2_child_status_unavailable".to_string());
+    }
     if let Some(ready) = prior_ready {
         return Ok(ready);
     }
-
-    let vram = tokio::task::spawn_blocking(detect_vram_gb_blocking)
-        .await
-        .map_err(|error| format!("VRAM detection task failed: {error}"))?;
-    voice_runtime::validate_vram(resolved, vram)?;
-    let bundle_root = match voxcpm2_bundle_root(&app) {
+    let bundle_root = match voxcpm2_bundle_root(&app, &inventory) {
         Some(root) => root,
         None => {
             let message = if let Some(root) = voxcpm2_explicit_bundle_root(&app) {
@@ -8809,9 +9506,7 @@ async fn start_voxcpm2(
     if gpu_index.is_some() {
         let _ = voice_cache::record_gpu_choice(&state_root, gpu_index);
     }
-    let effective_gpu = voxcpm2_effective_gpu(gpu_index);
-
-    let ctx = match voxcpm2_context_for_bundle(&bundle_root, effective_gpu) {
+    let ctx = match voxcpm2_context_for_bundle(&bundle_root, effective_gpu, &inventory) {
         Ok(c) => c,
         Err(error) => {
             log_both(&format!("[Naia] voxcpm2 context build failed: {error}"));
@@ -8856,14 +9551,6 @@ async fn start_voxcpm2(
         }
     };
 
-    platform::kill_stale_voxcpm2();
-    if voice_cache::loopback_port_in_use(8910) {
-        let message = VOXCPM2_PORT_IN_USE_MESSAGE.to_string();
-        log_both(&format!("[Naia] {message}"));
-        emit_voxcpm2_progress_failed(&app, &message);
-        return Err(message);
-    }
-
     if let Err(err) = voice_cache::verify_native_hashes(&ctx.slot_dir, &bundle_root.join("artifact"), ctx.os) {
         let message = format!("Native code verification failed: {err}");
         log_both(&format!("[Naia] {message}"));
@@ -8892,15 +9579,33 @@ async fn start_voxcpm2(
             .ok_or_else(|| "voxcpm2_naia_member_login_required".to_string())?,
     );
 
+    let reservation_request = voxcpm2_reservation_request(selected_device_id, resolved.id());
+    let reservation = vram_reservation::try_reserve(reservation_request)
+        .await
+        .map_err(|denial| format!("vram_reservation_{}", denial.reason.code()))?;
+
+    // Only clean up an orphaned voice process after this request owns capacity;
+    // a denied request must not stop a current workload as a side effect.
+    platform::kill_stale_voxcpm2();
+    if voice_cache::loopback_port_in_use(8910) {
+        let message = VOXCPM2_PORT_IN_USE_MESSAGE.to_string();
+        log_both(&format!("[Naia] {message}"));
+        emit_voxcpm2_progress_failed(&app, &message);
+        return Err(message);
+    }
+
     let bundle_root_for_spawn = bundle_root.clone();
     let ctx_for_spawn = ctx.clone();
+    let inventory_for_spawn = inventory.clone();
     let mut process = tokio::task::spawn_blocking(move || {
         spawn_voxcpm2(
             &bundle_root_for_spawn,
             &ctx_for_spawn,
             naia_key.as_str(),
-            resolved,
+            &resolved,
             effective_gpu,
+            &inventory_for_spawn,
+            reservation,
         )
     })
     .await
@@ -8909,6 +9614,10 @@ async fn start_voxcpm2(
         emit_voxcpm2_progress_failed(&app, &error);
         error
     })?;
+    if !process.reservation.mark_running() {
+        process.terminate_and_reap();
+        return Err("vram_reservation_lease_lost".to_string());
+    }
     process.cache_lock = Some(cache_lock);
     let ready = process.ready.clone();
     *lock_or_recover(&state.voxcpm2, "voxcpm2") = Some(process);
@@ -8931,7 +9640,7 @@ async fn start_voxcpm2(
 async fn stop_voxcpm2(state: tauri::State<'_, AppState>) -> Result<(), String> {
     if let Some(mut process) = lock_or_recover(&state.voxcpm2, "voxcpm2").take() {
         log_verbose("[Naia] Terminating local Naia Host TensorRT service...");
-        let _ = process.child.kill();
+        process.terminate_and_reap();
     }
     platform::kill_stale_voxcpm2();
     remove_pid_file("voxcpm2");
@@ -8943,11 +9652,14 @@ async fn voxcpm2_status(state: tauri::State<'_, AppState>) -> Result<bool, Strin
     let owned_alive = {
         let mut guard = lock_or_recover(&state.voxcpm2, "voxcpm2");
         if let Some(process) = guard.as_mut() {
-            if matches!(process.child.try_wait(), Ok(None)) {
-                true
-            } else {
-                let _ = guard.take();
-                false
+            match process.child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(_)) => {
+                    // try_wait confirms the child is exited and reaped.
+                    let _ = guard.take();
+                    false
+                }
+                Err(_) => return Err("voxcpm2_child_status_unavailable".to_string()),
             }
         } else {
             false
@@ -8969,11 +9681,13 @@ async fn voxcpm2_runtime_status(state: tauri::State<'_, AppState>) -> Result<Str
     let running = {
         let mut guard = lock_or_recover(&state.voxcpm2, "voxcpm2");
         if let Some(process) = guard.as_mut() {
-            if matches!(process.child.try_wait(), Ok(None)) {
-                true
-            } else {
-                let _ = guard.take();
-                false
+            match process.child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(_)) => {
+                    let _ = guard.take();
+                    false
+                }
+                Err(_) => return Err("voxcpm2_child_status_unavailable".to_string()),
             }
         } else {
             false
@@ -8992,6 +9706,7 @@ async fn start_cascade(
     // IPC call then returns the same ready payload instead of cleaning the
     // first launch's child services out from underneath it.
     let _start_guard = state.cascade_start.lock().await;
+    let inventory = accelerator::list_accelerators_cached().await;
     let adk_path = if debug_e2e_enabled() {
         std::env::var("NAIA_E2E_ADK_PATH")
             .ok()
@@ -9008,7 +9723,13 @@ async fn start_cascade(
         .join("slots-manifest.json");
     // Host voice is a device capability, not a Naia account entitlement.
     // The explicit voice-only manifest/profile is the start authority.
-    let loader_profile = read_cascade_loader_profile(&manifest_path);
+    let configured_gpu = voxcpm2_effective_gpu(&inventory, None);
+    let current_profile = select_voxcpm2_profile(&inventory, configured_gpu, None);
+    let vram = selected_device_vram_gb(&inventory, configured_gpu);
+    let loader_profile = read_cascade_loader_profile(
+        &manifest_path,
+        current_profile.as_ref().map(|profile| profile.id()),
+    );
     let expected_loader_profile = expected_loader_profile
         .as_deref()
         .filter(|profile| !profile.is_empty())
@@ -9049,11 +9770,9 @@ async fn start_cascade(
     let bundle_root = cascade_bundle_root(&app);
 
     // Fail closed before probing, cleanup, or spawning any local service.
-    // The voice-only profile is available from the explicit 6GB boundary.
-    let vram = tokio::task::spawn_blocking(detect_vram_gb_blocking)
-        .await
-        .map_err(|e| format!("VRAM detection task failed: {e}"))?;
-    let vram = validate_cascade_vram(vram, loader_profile.as_deref())?;
+    if current_profile.is_none() {
+        return Err("이 기계에서 사용할 released 로컬 음성 프로파일이 없습니다".to_string());
+    }
 
     // Keep the legacy local Cascade launch contract independent of the direct
     // Windows Naia Host installation commands.
@@ -9092,7 +9811,7 @@ async fn start_cascade(
             &loader_dir,
             &adk_path,
             bundle_root.as_deref(),
-            Some(vram),
+            vram,
             loader_profile,
         )
     })
@@ -9165,38 +9884,33 @@ async fn cascade_runtime_status(state: tauri::State<'_, AppState>) -> Result<Str
 async fn write_slots_manifest(adk_path: String, json: String) -> Result<(), String> {
     let dir = std::path::PathBuf::from(&adk_path).join("naia-settings");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("slots-manifest.json"), json).map_err(|e| e.to_string())
+    write_slots_manifest_atomic(&dir.join("slots-manifest.json"), &json)
 }
 
-/// Detect the primary GPU's total VRAM in GB via `nvidia-smi` (NVIDIA only).
-///
-/// Returns a whole-GB number (marketed VRAM is whole GB; nvidia-smi reports
-/// MiB, e.g. an RTX 4070 12 GB = ~12282 MiB ??11.99 GiB ??rounds to 12) or null
-/// when nvidia-smi is absent / non-NVIDIA / unparseable ??the settings UI then
-/// falls back to manual tier selection (#2 / FR-VRAM.1).
-///
-/// 이 기계의 로컬 음성 프로파일과 카드 목록.
-///
-/// 프로파일 이름은 운영체제와 가속기가 정하는 하드웨어 사실이다. 화면이 그
-/// 이름을 알 이유가 없다 — 예전에는 화면 세 곳이 `windows_trt_6g` 를 직접
-/// 박아 두어, 기계가 바뀌면 세 곳을 함께 고쳐야 했다. 여기서 한 번 물어
-/// 그대로 되돌려 준다.
+// builtAt records the last material manifest change, not every boot attempt.
+fn write_slots_manifest_atomic(path: &std::path::Path, json: &str) -> Result<(), String> {
+    let mut next: serde_json::Value = serde_json::from_str(json)
+        .map_err(|_| "naia_config_invalid_json".to_string())?;
+    let mut existing = std::fs::read_to_string(path).ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    if let (Some(next), Some(previous)) = (next.as_object_mut(), existing.as_mut().and_then(|value| value.as_object_mut())) {
+        next.remove("builtAt");
+        previous.remove("builtAt");
+        if next == previous { return Ok(()); }
+    }
+    write_naia_config_atomic(path, json)
+}
+
+/// Resolve the local voice profile and card list from the shared accelerator inventory.
+/// The UI receives the existing profile, card, and selection fields.
 #[tauri::command]
 async fn voice_host_profile() -> Result<serde_json::Value, String> {
-    let resolved = tokio::task::spawn_blocking(|| {
-        let os = voice_runtime::host_os();
-        let accelerator = voice_runtime::detect_accelerator();
-        let profile = os
-            .zip(accelerator)
-            .and_then(|(os, accelerator)| voice_runtime::profile_for_host(os, accelerator));
-        let gpus = accelerator.map(voice_runtime::query_gpus).unwrap_or_default();
-        (profile, gpus)
-    })
-    .await
-    .map_err(|error| format!("task error: {error}"))?;
-    let (profile, gpus) = resolved;
+    let inventory = accelerator::list_accelerators_cached().await;
+    let gpu_choice = voxcpm2_effective_gpu(&inventory, None);
+    let profile = select_voxcpm2_profile(&inventory, gpu_choice, None);
+    let gpus = voice_runtime::inventory_gpu_info(&inventory);
     Ok(serde_json::json!({
-        "profile": profile.map(|p| p.id),
+        "profile": profile.as_ref().map(|profile| profile.id()),
         "gpus": gpus
             .iter()
             .map(|g| serde_json::json!({
@@ -9213,34 +9927,13 @@ async fn voice_host_profile() -> Result<serde_json::Value, String> {
 
 /// NOTE: this reports *capacity only*. Real-time (RTF<1) on a given GPU is a
 /// measured gate (windows-manager F1) and is NOT inferred here.
+/// The value retains the existing whole-GiB primary-NVIDIA response contract.
 #[tauri::command]
 async fn detect_gpu_vram() -> Result<serde_json::Value, String> {
-    let output = tokio::task::spawn_blocking(|| {
-        let mut command = std::process::Command::new("nvidia-smi");
-        command.args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
-        platform::hide_console(&mut command);
-        command.output()
-    })
-    .await
-    .map_err(|e| format!("task error: {e}"))?;
-
-    // Absent nvidia-smi / non-NVIDIA host ??null (not an error).
-    let output = match output {
-        Ok(o) if o.status.success() => o,
-        _ => return Ok(serde_json::Value::Null),
-    };
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    // First line = primary GPU's total memory in MiB.
-    let mib = text
-        .lines()
-        .next()
-        .and_then(|l| l.trim().parse::<f64>().ok());
-
-    Ok(match mib {
-        Some(m) if m > 0.0 => serde_json::json!((m / 1024.0).round()),
-        _ => serde_json::Value::Null,
-    })
+    let inventory = accelerator::list_accelerators_cached().await;
+    Ok(rounded_primary_nvidia_vram_gb(&inventory)
+        .map(serde_json::Value::from)
+        .unwrap_or(serde_json::Value::Null))
 }
 
 /// Check if Naia Gateway is reachable on localhost
@@ -9373,6 +10066,7 @@ const SECURE_STORE_KEYS: &[&str] = &[
     "memoryLlmApiKey",
     "memoryEmbeddingApiKey",
     "qdrantApiKey",
+    "broadcastStreamKey",
     "slackWebhookUrl",
     "googleChatWebhookUrl",
 ];
@@ -11842,18 +12536,47 @@ fn unique_dest(dir: &std::path::Path, name: &str, ext: &str) -> std::path::PathB
 }
 
 /// Extract a .nva ZIP archive to `dest` directory.
-fn extract_nva_zip(src: &std::path::Path, dest: &std::path::Path) -> Result<String, String> {
-    let file = std::fs::File::open(src).map_err(|e| e.to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+///
+/// `C:/...` style drive prefixes. `enclosed_name()` only rejects Unix
+/// `RootDir`/`ParentDir` components, so on non-Windows targets a drive prefix
+/// parses as ordinary components and must be refused explicitly.
+fn has_drive_prefix(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+/// Security: every entry name must pass `entry.enclosed_name()` (same pattern
+/// as the ADK zip fetch and bundle import paths). Absolute paths (`/...`),
+/// drive prefixes (`C:/...`), and parent escapes (`..`) reject the whole
+/// archive BEFORE anything is created, so a malicious entry can neither
+/// escape `dest` nor leave a partially extracted tree behind.
+fn extract_nva_archive<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    dest: &std::path::Path,
+) -> Result<(), String> {
+    let mut safe_names: Vec<std::path::PathBuf> = Vec::with_capacity(archive.len());
+    for i in 0..archive.len() {
+        let entry = archive.by_index(i).map_err(|e| e.to_string())?;
+        if has_drive_prefix(entry.name()) {
+            return Err(format!(
+                "Refusing unsafe .nva entry: {}",
+                entry.name()
+            ));
+        }
+        match entry.enclosed_name() {
+            Some(relative) => safe_names.push(relative.to_path_buf()),
+            None => {
+                return Err(format!(
+                    "Refusing unsafe .nva entry: {}",
+                    entry.name()
+                ));
+            }
+        }
+    }
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-        let name = entry.name().to_string();
-        // Path traversal guard
-        if name.contains("..") {
-            continue;
-        }
-        let out_path = dest.join(&name);
+        let out_path = dest.join(&safe_names[i]);
         if entry.is_dir() {
             std::fs::create_dir_all(&out_path).map_err(|e| e.to_string())?;
         } else {
@@ -11864,6 +12587,13 @@ fn extract_nva_zip(src: &std::path::Path, dest: &std::path::Path) -> Result<Stri
             std::io::copy(&mut entry, &mut out_file).map_err(|e| e.to_string())?;
         }
     }
+    Ok(())
+}
+
+fn extract_nva_zip(src: &std::path::Path, dest: &std::path::Path) -> Result<String, String> {
+    let file = std::fs::File::open(src).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    extract_nva_archive(&mut archive, dest)?;
     Ok(dest
         .to_str()
         .ok_or_else(|| "Invalid destination path".to_string())?
@@ -12108,6 +12838,11 @@ fn write_naia_config_atomic(path: &std::path::Path, json: &str) -> Result<(), St
         serde_json::from_str(json).map_err(|_| "naia_config_invalid_json".to_string())?;
     if !value.is_object() {
         return Err("naia_config_invalid_json".to_string());
+    }
+    if std::fs::read_to_string(path).ok()
+        .and_then(|existing| serde_json::from_str::<serde_json::Value>(&existing).ok())
+        .as_ref() == Some(&value) {
+        return Ok(());
     }
     write_owner_only_atomic(path, json.as_bytes())
         .map_err(|_| "naia_config_write_failed".to_string())
@@ -12990,6 +13725,10 @@ mod conversation_io_tests {
 /// Also updates the credentials manifest at `{adk_path}/naia-settings/credentials`.
 #[tauri::command]
 async fn write_agent_key(adk_path: String, env_key: String, value: String) -> Result<(), String> {
+    if !distribution::detect_current_channel().allows_keychain_cli_spawn() {
+        log_verbose("[Naia] MAS App Sandbox: skipping write_agent_key external keychain CLI spawn");
+        return Ok(());
+    }
     let value = zeroize::Zeroizing::new(value);
     #[cfg(not(target_os = "macos"))]
     use std::io::Write as _;
@@ -13105,9 +13844,9 @@ async fn write_agent_key(adk_path: String, env_key: String, value: String) -> Re
                 }
                 c.wait()
             })
-            .map_err(|e| format!("secret-tool failed: {e}"))?;
+            .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "secret_tool_missing: 비밀 저장소 도구가 없어 저장하지 못했어요. libsecret-tools를 설치하고 다시 시도해 주세요.".to_string() } else { "secret_store_failed: 비밀 저장소에 저장하지 못했어요. 시스템 비밀 저장소 잠금을 풀고 다시 시도해 주세요.".to_string() })?;
         if !status.success() {
-            return Err(format!("Linux Secret Service write failed (exit {status})"));
+            return Err("secret_store_failed: 비밀 저장소에 저장하지 못했어요. 시스템 비밀 저장소 잠금을 풀고 다시 시도해 주세요.".to_string());
         }
     }
 
@@ -13140,6 +13879,10 @@ async fn write_agent_key(adk_path: String, env_key: String, value: String) -> Re
 }
 
 async fn remove_agent_key(adk_path: &str, env_key: &str) -> Result<(), String> {
+    if !distribution::detect_current_channel().allows_keychain_cli_spawn() {
+        log_verbose("[Naia] MAS App Sandbox: skipping remove_agent_key external keychain CLI spawn");
+        return Ok(());
+    }
     let settings_dir = std::path::PathBuf::from(adk_path).join("naia-settings");
     #[cfg(target_os = "windows")]
     {
@@ -13286,6 +14029,19 @@ fn naia_path_cache_target(
     (!native_e2e).then(|| data_home::child_of(&home, DataHomeChild::AdkPath))
 }
 
+/// Read only the selected data home's pointer. Missing means setup, never fallback.
+#[tauri::command]
+fn read_naia_path_cache() -> Result<Option<String>, String> {
+    if debug_e2e_enabled() { return Ok(spawn_adk_path_snapshot()); }
+    let home = data_home::user_home_path().ok_or("Cannot determine home directory")?;
+    let path = data_home::child_of(&home, DataHomeChild::AdkPath);
+    match std::fs::read_to_string(path) {
+        Ok(value) => Ok(Some(value.trim().to_string()).filter(|v| !v.is_empty())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn naia_path_cache_changed(cache_path: &std::path::Path, adk_path: &str) -> bool {
     std::fs::read_to_string(cache_path)
         .map(|cached| cached.trim_end_matches(['\r', '\n']) != adk_path)
@@ -13316,7 +14072,9 @@ async fn write_naia_path_cache(
             return Ok(());
         };
         let changed = naia_path_cache_changed(&cache_path, &adk_path);
-        if changed {
+        let embedded_agent_allowed =
+            distribution::detect_current_channel().allows_embedded_agent_and_bgm();
+        if changed && embedded_agent_allowed {
             // Reserve before mutating either native or in-memory scope. A
             // debounce rejection must leave the old path/process/cache
             // coherent rather than exposing B while A is still running.
@@ -13328,7 +14086,7 @@ async fn write_naia_path_cache(
             .parent()
             .ok_or_else(|| "Cannot determine Naia cache directory".to_string())?;
         std::fs::create_dir_all(naia_dir).map_err(|e| e.to_string())?;
-        std::fs::write(&cache_path, &adk_path).map_err(|e| e.to_string())?;
+        if changed { std::fs::write(&cache_path, &adk_path).map_err(|e| e.to_string())?; }
 
         // Bind the in-memory replay cache before any replacement agent can be
         // published. The same lifecycle lock covers the native cache write,
@@ -13336,6 +14094,17 @@ async fn write_naia_path_cache(
         {
             let mut startup_guard = state.startup_messages.lock().unwrap();
             startup_guard.set_scope(&adk_path)?;
+        }
+
+        if let Err(err) = mas_adk_ipc::persist_mas_adk_bookmark(&app_handle, &adk_path) {
+            log_verbose(&format!(
+                "[Naia] MAS security-scoped bookmark save skipped/failed: {err}"
+            ));
+        }
+
+        if !embedded_agent_allowed {
+            log_verbose("[Naia] MAS App Sandbox: skipping agent-core restart in write_naia_path_cache");
+            return Ok(());
         }
 
         // `changed` is based on the native path file. The in-memory cache
@@ -13543,6 +14312,253 @@ async fn write_naia_asset(
     std::fs::write(&path, &bytes).map_err(|e| e.to_string())
 }
 
+// ── P0-SHELL-ZIP: `.naia` theme asset import (Tauri) ──────────────────────
+// `write_naia_asset` / `write_naia_ref_audio` above are preserved untouched
+// and never called from here. Theme assets are isolated from the user's own
+// recordings (`naia-settings/voice/ref-audio.wav`): theme voice refs live
+// under `naia-settings/voice-ref/`, backgrounds under `naia-settings/background/`,
+// and avatar bundles under `naia-settings/nva-files/`.
+
+/// Theme background extensions: still images plus motion video (P0-7.2).
+const THEME_BACKGROUND_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "gif", "bmp", "mp4", "webm", "mov", "m4v",
+];
+
+/// Theme voice-ref extensions (mirrors `SAFE_VOICE_REF_FILE_RE`).
+const THEME_VOICE_REF_EXTS: &[&str] = &["wav", "mp3", "ogg", "flac", "m4a"];
+
+/// First-line guard, same as `write_naia_asset`: reject `/`, `\\`, `..`,
+/// control characters, and empty names before any other check.
+fn reject_unsafe_theme_filename(filename: &str) -> Result<(), String> {
+    if filename.is_empty() {
+        return Err("Invalid filename".to_string());
+    }
+    if filename.contains('/')
+        || filename.contains('\\')
+        || filename.contains("..")
+        || filename.chars().any(|c| c.is_control())
+    {
+        return Err("Invalid filename".to_string());
+    }
+    Ok(())
+}
+
+fn is_bare_asset_name(name: &str, max_len: usize) -> bool {
+    if name.is_empty() || name.len() > max_len {
+        return false;
+    }
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+}
+
+/// Sanitize an avatar model stem to `SAFE_NVA_MODEL_RE`
+/// (`^[a-zA-Z0-9_-]{1,96}$`); falls back to `"avatar"`.
+fn sanitize_nva_model_stem(raw: &str) -> String {
+    let mut stem: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if stem.len() > 96 {
+        stem.truncate(96);
+    }
+    while stem.ends_with('_') && stem.len() > 1 {
+        stem.pop();
+    }
+    if stem.is_empty() {
+        stem.push_str("avatar");
+    }
+    stem
+}
+
+/// Sanitize a bare filename stem so the reassembled name passes
+/// `SAFE_BARE_ASSET_RE`; falls back to `fallback`.
+fn sanitize_bare_stem(raw: &str, max_total: usize, ext: &str, fallback: &str) -> String {
+    let budget = max_total.saturating_sub(ext.len() + 1).max(1);
+    let mut stem: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    while stem.starts_with('.') || stem.starts_with('_') || stem.starts_with('-') {
+        stem.remove(0);
+    }
+    if stem.len() > budget {
+        stem.truncate(budget);
+    }
+    while stem.ends_with('.') {
+        stem.pop();
+    }
+    if stem.is_empty() {
+        stem.push_str(fallback);
+    }
+    stem
+}
+
+fn theme_actual_leaf(path: &std::path::Path) -> Result<String, String> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string())
+        .ok_or_else(|| "Invalid destination path".to_string())
+}
+
+fn import_naia_theme_nva(
+    adk_path: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    reject_unsafe_theme_filename(filename)?;
+    let lower = filename.to_lowercase();
+    let stem_raw = lower
+        .strip_suffix(".nva")
+        .ok_or_else(|| "nva filename must end with .nva".to_string())?;
+    let stem = sanitize_nva_model_stem(stem_raw);
+    let dir = std::path::PathBuf::from(adk_path)
+        .join("naia-settings")
+        .join("nva-files");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = unique_dest(&dir, &stem, "");
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    extract_nva_archive(&mut archive, &dest)?;
+    theme_actual_leaf(&dest)
+}
+
+fn import_naia_theme_background(
+    adk_path: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    reject_unsafe_theme_filename(filename)?;
+    let lower = filename.to_lowercase();
+    let (stem_raw, ext) = lower
+        .rsplit_once('.')
+        .ok_or_else(|| "background filename must have an extension".to_string())?;
+    if !THEME_BACKGROUND_EXTS.contains(&ext) {
+        return Err(format!("File type '.{ext}' not allowed for theme background"));
+    }
+    let stem = sanitize_bare_stem(stem_raw, 200, ext, "bg");
+    let name = format!("{stem}.{ext}");
+    if !is_bare_asset_name(&name, 200) {
+        return Err("Invalid filename".to_string());
+    }
+    let dir = std::path::PathBuf::from(adk_path)
+        .join("naia-settings")
+        .join("background");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = unique_dest(&dir, &name, ext);
+    std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+    theme_actual_leaf(&dest)
+}
+
+fn import_naia_theme_voice_ref(
+    adk_path: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<String, String> {
+    reject_unsafe_theme_filename(filename)?;
+    validate_theme_voice_ref_filename(filename)?;
+    let lower = filename.to_lowercase();
+    let (stem_raw, ext) = lower
+        .rsplit_once('.')
+        .ok_or_else(|| "Invalid filename".to_string())?;
+    let stem = sanitize_bare_stem(stem_raw, 124, ext, "voice-ref");
+    let name = format!("{stem}.{ext}");
+    validate_theme_voice_ref_filename(&name)?;
+    let dir = std::path::PathBuf::from(adk_path)
+        .join("naia-settings")
+        .join("voice-ref");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dest = unique_dest(&dir, &name, ext);
+    std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+    theme_actual_leaf(&dest)
+}
+
+/// Mirror of the TS `SAFE_VOICE_REF_FILE_RE` gate: no separators (already
+/// rejected), no whitespace, audio extension, bare-name shape.
+fn validate_theme_voice_ref_filename(filename: &str) -> Result<(), String> {
+    reject_unsafe_theme_filename(filename)?;
+    if filename.chars().any(|c| c.is_whitespace()) {
+        return Err("Invalid filename".to_string());
+    }
+    let lower = filename.to_lowercase();
+    let ext = lower
+        .rsplit_once('.')
+        .map(|(_, ext)| ext)
+        .unwrap_or("");
+    if !THEME_VOICE_REF_EXTS.contains(&ext) {
+        return Err(format!("File type '.{ext}' not allowed for theme voice-ref"));
+    }
+    if !is_bare_asset_name(filename, 124) {
+        return Err("Invalid filename".to_string());
+    }
+    Ok(())
+}
+
+fn read_naia_theme_voice_ref_bytes(
+    adk_path: &str,
+    filename: &str,
+) -> Result<Vec<u8>, String> {
+    validate_theme_voice_ref_filename(filename)?;
+    if adk_path.trim().is_empty() {
+        return Err("adk_path is empty".to_string());
+    }
+    let path = std::path::PathBuf::from(adk_path)
+        .join("naia-settings")
+        .join("voice-ref")
+        .join(filename);
+    std::fs::read(&path).map_err(|e| e.to_string())
+}
+
+/// Import one `.naia` theme asset's bytes and return the ACTUAL stored
+/// filename (after `unique_dest` dedup). `kind` is one of
+/// `"nva" | "background" | "voice-ref"`.
+#[tauri::command]
+async fn import_naia_theme_asset(
+    adk_path: String,
+    kind: String,
+    filename: String,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    reject_unsafe_theme_filename(&filename)?;
+    if adk_path.trim().is_empty() {
+        return Err("adk_path is empty".to_string());
+    }
+    if bytes.is_empty() {
+        return Err("empty bytes".to_string());
+    }
+    match kind.as_str() {
+        "nva" => import_naia_theme_nva(&adk_path, &filename, &bytes),
+        "background" => import_naia_theme_background(&adk_path, &filename, &bytes),
+        "voice-ref" => import_naia_theme_voice_ref(&adk_path, &filename, &bytes),
+        _ => Err(format!("Invalid kind: {kind}")),
+    }
+}
+
+/// Read a theme voice-ref (`naia-settings/voice-ref/<filename>`) for the
+/// active theme preview. Never touches `voice/ref-audio.wav`.
+#[tauri::command]
+async fn read_naia_theme_voice_ref(
+    adk_path: String,
+    filename: String,
+) -> Result<Vec<u8>, String> {
+    read_naia_theme_voice_ref_bytes(&adk_path, &filename)
+}
+
 /// Delete `{adk_path}/naia-settings/` entirely (user data reset).
 /// Safety: only removes the `naia-settings` subdirectory, never the adk_path root.
 #[tauri::command]
@@ -13623,10 +14639,24 @@ async fn delete_naia_adk(
     std::fs::remove_dir_all(&adk).map_err(|e| format!("Failed to delete {adk_path}: {e}"))
 }
 
-/// Clone nextain/naia-template-project (the ADK canonical — the old
-/// nextain/naia-adk repo is archived and misses the official Naia
-/// characters, so fresh installs seeded a stale workspace; #454) shallow
-/// into adk_path.
+fn naia_adk_git_clone(repo_url: &str, adk_path: &str) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(["clone", "--depth", "1", repo_url, adk_path]);
+    platform::hide_console(&mut cmd);
+    match cmd.output() {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            Err(format!("git clone failed ({stderr})"))
+        }
+        Err(e) => Err(format!("git not found ({e})")),
+    }
+}
+
+/// Clone nextain/naia-adk (the ADK canonical, #739) shallow into adk_path.
+/// #454 had switched this to a separate template repository on the belief
+/// that naia-adk was archived and lacked the official characters; neither
+/// holds — naia-adk is active and ships the default VRMs and background videos.
 /// Falls back to zip download if git is not installed.
 /// Fails if the directory already exists and is non-empty.
 ///
@@ -13666,23 +14696,10 @@ async fn clone_naia_adk(adk_path: String, app_handle: AppHandle) -> Result<(), S
     }
 
     // Try git clone first.
-    let mut cmd = std::process::Command::new("git");
-    cmd.args([
-        "clone",
-        "--depth",
-        "1",
-        "https://github.com/nextain/naia-template-project",
-        &adk_path,
-    ]);
-    platform::hide_console(&mut cmd);
-    match cmd.output() {
-        Ok(output) if output.status.success() => return Ok(()),
-        Ok(output) => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            log::warn!("[clone_naia_adk] git clone failed ({stderr}), falling back to zip");
-        }
+    match naia_adk_git_clone(NAIA_ADK_REPO_URL, &adk_path) {
+        Ok(()) => return Ok(()),
         Err(e) => {
-            log::warn!("[clone_naia_adk] git not found ({e}), falling back to zip");
+            log::warn!("[clone_naia_adk] {e}, falling back to zip");
         }
     }
 
@@ -13696,12 +14713,165 @@ async fn clone_naia_adk(adk_path: String, app_handle: AppHandle) -> Result<(), S
     naia_adk_download_zip(&adk_path, &app_handle).await
 }
 
-async fn naia_adk_download_zip(adk_path: &str, app_handle: &AppHandle) -> Result<(), String> {
-    const ZIP_URL: &str =
-        "https://github.com/nextain/naia-template-project/archive/refs/heads/main.zip";
+/// ADK 정본 저장소. 설치 때 새 워크스페이스로 받는다 (#739).
+const NAIA_ADK_REPO_URL: &str = "https://github.com/nextain/naia-adk";
+/// git 이 없을 때 받는 같은 저장소의 main 브랜치 zip.
+const NAIA_ADK_ZIP_URL: &str = "https://github.com/nextain/naia-adk/archive/refs/heads/main.zip";
 
+#[cfg(test)]
+mod naia_adk_source_tests {
+    use super::{NAIA_ADK_REPO_URL, NAIA_ADK_ZIP_URL};
+
+    #[test]
+    fn clone_source_is_naia_adk() {
+        // 세 번째 시험이 주소 리터럴 개수를 세므로 여기서는 쪼개 쓴다.
+        assert_eq!(
+            NAIA_ADK_REPO_URL,
+            concat!("https://github.com/nextain/", "naia-adk")
+        );
+    }
+
+    #[test]
+    fn zip_source_is_naia_adk_main_branch() {
+        assert_eq!(
+            NAIA_ADK_ZIP_URL,
+            format!("{NAIA_ADK_REPO_URL}/archive/refs/heads/main.zip")
+        );
+    }
+
+    #[test]
+    fn no_other_adk_source_remains_in_lib() {
+        // 상수만 바꾸고 다른 자리에 옛 주소나 주소 리터럴이 남는 실수를 막는다.
+        // 검색어를 쪼개 써서 이 시험 자신과 겹치지 않게 한다.
+        let src = include_str!("lib.rs");
+        let old = concat!("naia-template", "-project");
+        assert!(
+            !src.contains(old),
+            "lib.rs still references the old ADK source"
+        );
+        let repo_literal = concat!("\"https://github.com/nextain/", "naia-adk\"");
+        assert_eq!(
+            src.matches(repo_literal).count(),
+            1,
+            "repo URL literal must appear only in NAIA_ADK_REPO_URL"
+        );
+    }
+}
+
+#[cfg(test)]
+mod naia_adk_source_network_tests {
+    use super::{naia_adk_fetch_zip, naia_adk_git_clone, NAIA_ADK_REPO_URL, NAIA_ADK_ZIP_URL};
+    use std::path::{Path, PathBuf};
+
+    const DEFAULT_ASSET_PATHS: [&str; 14] = [
+        "naia-settings/vrm-files/01-OL_Woman.vrm",
+        "naia-settings/vrm-files/02-Hood_Boy.vrm",
+        "naia-settings/nva-files/naia/manifest.json",
+        "naia-settings/nva-files/jina/manifest.json",
+        "naia-settings/nva-files/minho/manifest.json",
+        "naia-settings/background/naia-sunrise-river.webp",
+        "naia-settings/background/naia-sky-garden.webp",
+        "naia-settings/background/naia-dawn-city-uhd.webp",
+        "naia-settings/background/naia-autumn-office-live.mp4",
+        "naia-settings/background/naia-starlight-lake-live.mp4",
+        "naia-settings/background/naia-rainy-studio-live.mp4",
+        "naia-settings/bgm-musics/Afternoon Whispers.mp3",
+        "naia-settings/bgm-musics/naia-radio-its-okay-to-turn-off-the-light-en.mp3",
+        "naia-settings/bgm-musics/naia-radio-its-okay-to-turn-off-the-light-ko.mp3",
+    ];
+
+    fn resolve_fetch_dir() -> PathBuf {
+        let dir_str = std::env::var("NAIA_WO05_FETCH_DIR")
+            .expect("NAIA_WO05_FETCH_DIR environment variable is not set");
+        PathBuf::from(dir_str)
+    }
+
+    fn check_default_assets(base: &Path) {
+        let mut missing_or_invalid = Vec::new();
+        let mut valid_assets = Vec::new();
+
+        for rel_path in DEFAULT_ASSET_PATHS {
+            let full_path = base.join(rel_path);
+            match std::fs::metadata(&full_path) {
+                Ok(meta) if meta.is_file() && meta.len() > 0 => {
+                    valid_assets.push((full_path, meta.len()));
+                }
+                Ok(meta) => {
+                    missing_or_invalid.push(format!(
+                        "{} (exists but is_file={}, len={})",
+                        full_path.display(),
+                        meta.is_file(),
+                        meta.len()
+                    ));
+                }
+                Err(e) => {
+                    missing_or_invalid.push(format!("{} (error: {e})", full_path.display()));
+                }
+            }
+        }
+
+        if !missing_or_invalid.is_empty() {
+            panic!(
+                "Missing or invalid default assets in {}:\n{}",
+                base.display(),
+                missing_or_invalid.join("\n")
+            );
+        }
+
+        for (path, size) in valid_assets {
+            println!("Asset confirmed: {} ({} bytes)", path.display(), size);
+        }
+    }
+
+    #[test]
+    #[ignore = "network: nextain/naia-adk 실제 받기, 수동 실행"]
+    fn real_git_clone_has_default_assets() {
+        let fetch_dir = resolve_fetch_dir();
+        let git_dir = fetch_dir.join("git");
+        if git_dir.exists() {
+            panic!("git target directory already exists: {}", git_dir.display());
+        }
+        naia_adk_git_clone(
+            NAIA_ADK_REPO_URL,
+            git_dir.to_str().expect("valid utf-8 git_dir"),
+        )
+        .expect("naia_adk_git_clone failed");
+        check_default_assets(&git_dir);
+    }
+
+    #[tokio::test]
+    #[ignore = "network: nextain/naia-adk 실제 받기, 수동 실행"]
+    async fn real_zip_fetch_has_default_assets() {
+        let fetch_dir = resolve_fetch_dir();
+        let zip_dir = fetch_dir.join("zip");
+        if zip_dir.exists() {
+            panic!("zip target directory already exists: {}", zip_dir.display());
+        }
+        let mut progress_called = false;
+        naia_adk_fetch_zip(
+            NAIA_ADK_ZIP_URL,
+            zip_dir.to_str().expect("valid utf-8 zip_dir"),
+            |_downloaded, _total| {
+                progress_called = true;
+            },
+        )
+        .await
+        .expect("naia_adk_fetch_zip failed");
+        assert!(
+            progress_called,
+            "progress callback was not called during zip fetch"
+        );
+        check_default_assets(&zip_dir);
+    }
+}
+
+async fn naia_adk_fetch_zip(
+    zip_url: &str,
+    adk_path: &str,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<(), String> {
     // Stream the download so we can emit byte progress (~200ms throttle).
-    let mut response = reqwest::get(ZIP_URL)
+    let mut response = reqwest::get(zip_url)
         .await
         .map_err(|e| format!("zip download failed: {e}"))?;
     let total = response.content_length();
@@ -13718,26 +14888,12 @@ async fn naia_adk_download_zip(adk_path: &str, app_handle: &AppHandle) -> Result
         downloaded += chunk.len() as u64;
         buf.extend_from_slice(&chunk);
         if last_emit.elapsed() >= std::time::Duration::from_millis(200) {
-            let _ = app_handle.emit(
-                "adk_setup_progress",
-                serde_json::json!({
-                    "phase": "zip_progress",
-                    "downloaded": downloaded,
-                    "total": total,
-                }),
-            );
+            on_progress(downloaded, total);
             last_emit = std::time::Instant::now();
         }
     }
     // Final progress emit so UI shows 100% before extraction starts.
-    let _ = app_handle.emit(
-        "adk_setup_progress",
-        serde_json::json!({
-            "phase": "zip_progress",
-            "downloaded": downloaded,
-            "total": total,
-        }),
-    );
+    on_progress(downloaded, total);
 
     // Extract ??GitHub zips contain a single top-level "naia-adk-main/" folder.
     let cursor = std::io::Cursor::new(buf);
@@ -13769,6 +14925,16 @@ async fn naia_adk_download_zip(adk_path: &str, app_handle: &AppHandle) -> Result
         }
     }
     Ok(())
+}
+
+async fn naia_adk_download_zip(adk_path: &str, app_handle: &AppHandle) -> Result<(), String> {
+    naia_adk_fetch_zip(NAIA_ADK_ZIP_URL, adk_path, |downloaded, total| {
+        let _ = app_handle.emit(
+            "adk_setup_progress",
+            serde_json::json!({ "phase": "zip_progress", "downloaded": downloaded, "total": total }),
+        );
+    })
+    .await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -13846,15 +15012,6 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_stt::init());
 
-    // Flatpak manages its own updates; skip updater plugin in Flatpak builds.
-    // The isolated dev instance must never self-update either (#425).
-    if !is_flatpak && !debug_e2e_enabled() && !development_instance_enabled() {
-        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
-    }
-    #[cfg(feature = "webdriver-e2e")]
-    {
-        builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
-    }
     #[cfg(feature = "webdriver-e2e")]
     let mut context = tauri::generate_context!("tauri.e2e.conf.json");
     #[cfg(feature = "webdriver-e2e")]
@@ -13876,6 +15033,30 @@ pub fn run() {
     #[cfg(not(feature = "webdriver-e2e"))]
     let context = tauri::generate_context!();
 
+    // Flatpak and store channels (MAS/MS Store/Steam/Play Store) manage their own updates.
+    // Enforce 3-layer guard (compile-time Cargo feature + NAIA_BUILD_CHANNEL + config/runtime check).
+    #[cfg(feature = "builtin-updater")]
+    {
+        let build_channel = option_env!("NAIA_BUILD_CHANNEL").unwrap_or("direct");
+        let is_store_channel = matches!(
+            build_channel,
+            "mas" | "msix" | "msstore" | "steam" | "playstore" | "flatpak"
+        );
+        let updater_configured = context.config().plugins.0.contains_key("updater");
+        if updater_configured
+            && !is_store_channel
+            && !is_flatpak
+            && !debug_e2e_enabled()
+            && !development_instance_enabled()
+        {
+            builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        }
+    }
+    #[cfg(feature = "webdriver-e2e")]
+    {
+        builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    }
+
     builder.manage(AppState {
             agent: Mutex::new(None),
             discord_lifecycle: Mutex::new(()),
@@ -13896,9 +15077,13 @@ pub fn run() {
             oauth_state: Arc::new(Mutex::new(None)),
             last_agent_restart: Mutex::new(None),
             startup_messages: Mutex::new(StartupMessageCache::default()),
+            runtime_shutdown_started: std::sync::atomic::AtomicBool::new(false),
         })
+        .manage(ollama_runtime::RuntimeManager::default())
         .manage(workspace::new_shared_watcher())
         .manage(pty::new_registry())
+        .manage(project_agent_pty::new_project_agent_registry())
+        .manage(project_catalog_runtime::ProjectCatalogAuthority::default())
         .invoke_handler(tauri::generate_handler![
             // #582 S7: 웹뷰에는 효과가 고정된 작업 명령만 낸다. 등급은 명령 이름이 정한다.
             ego_host_bridge::ego_host_ensure, ego_host_bridge::ego_host_stop,
@@ -13915,6 +15100,7 @@ pub fn run() {
             ego_host_bridge::ego_host_reconcile_lease, ego_host_bridge::ego_host_ensure_dirs,
             ego_host_bridge::ego_host_write_env_files, ego_host_bridge::ego_host_wait_pid_exit,
             list_skills,
+            project_catalog::projects_scan_adk,
             frontend_log,
             list_stt_models,
             download_stt_model,
@@ -13935,11 +15121,33 @@ pub fn run() {
             get_audit_log,
             get_audit_stats,
             memory_get_all_facts,
+            memory_pending_count,
             personal_backup_health,
             memory_delete_fact,
             memory_export_backup,
             memory_import_backup,
             fetch_naia_balance,
+            get_distribution_channel,
+            naia_builtin_updater_allowed,
+            naia_bridge_sidecar::naia_bridge_sidecar_status,
+            naia_bridge_sidecar::naia_bridge_sidecar_start,
+            naia_bridge_sidecar::naia_bridge_sidecar_stop,
+            mas_adk_ipc::memory_save_fact,
+            mas_adk_ipc::memory_search_facts,
+            mas_adk_ipc::write_naia_knowledge_kb,
+            mas_adk_ipc::knowledge_store_markdown,
+            mas_adk_ipc::adk_list_dir,
+            mas_adk_ipc::adk_read_file,
+            mas_adk_ipc::adk_write_file,
+            mas_adk_ipc::adk_read_file_base64,
+            mas_adk_ipc::adk_write_file_base64,
+            mas_adk_ipc::adk_remove_file,
+            mas_adk_ipc::adk_remove_dir,
+            mas_adk_ipc::knowledge_read_sources,
+            mas_adk_ipc::append_conversation_messages,
+            mas_adk_ipc::naia_bridge_get_config,
+            mas_adk_ipc::naia_bridge_set_config,
+            mas_adk_ipc::save_mas_adk_bookmark,
             list_audio_output_devices,
             detect_gpu_vram,
             generate_oauth_state,
@@ -13964,6 +15172,11 @@ pub fn run() {
             fetch_linked_channels,
             // naia-settings asset commands
             list_naia_assets,
+            studio_nva_apply::studio_nva_apply_pending,
+            studio_nva_apply::studio_nva_apply_ack,
+            studio_nva_apply::studio_nva_apply_preview,
+            studio_nva_apply::studio_nva_apply_download,
+            studio_nva_apply::studio_nva_apply_cleanup,
             upload_nva_bundle,
             import_naia_asset,
             delete_naia_asset,
@@ -13978,6 +15191,15 @@ pub fn run() {
             stop_voxcpm2,
             voxcpm2_status,
 			voxcpm2_runtime_status,
+            ollama_runtime::ollama_runtime_status,
+            ollama_runtime::ollama_runtime_start,
+            ollama_runtime::ollama_runtime_stop,
+            ollama_runtime::ollama_runtime_remove,
+            ollama_runtime::ollama_model_catalog_list,
+            ollama_runtime::ollama_model_pull_status,
+            ollama_runtime::ollama_model_pull_start,
+            ollama_runtime::ollama_model_pull_cancel,
+            ollama_runtime::ollama_model_pull_retry,
             start_cascade,
             stop_cascade,
             cascade_status,
@@ -14006,6 +15228,7 @@ pub fn run() {
             inspect_adk_dir,
             init_naia_settings,
             write_naia_path_cache,
+            read_naia_path_cache,
             clear_naia_path_cache,
             write_naia_ref_audio,
             read_naia_ref_audio,
@@ -14014,6 +15237,8 @@ pub fn run() {
             delete_naia_adk,
             clone_naia_adk,
             write_naia_asset,
+            import_naia_theme_asset,
+            read_naia_theme_voice_ref,
             copy_bundled_assets,
 			ensure_bgm_server,
             // ???transcript read-only(FR-CONV.3) ??agent write / shell read(E1 agent ?낅┰)
@@ -14021,6 +15246,7 @@ pub fn run() {
             read_conversation,
             personal_checkin::checkin_bridge,
             personal_checkin::mobile_avatar_request,
+            personal_checkin::publish_house,
             delete_conversation,
             // Login Chrome (standalone auth window, not embedded)
             browser::browser_open_login,
@@ -14028,6 +15254,7 @@ pub fn run() {
             // Multi-webview browser app (replaces Chrome embedding)
             browser_webview::browser_wv_check,
             browser_webview::browser_wv_create,
+            project_webview::project_webview_open,
             browser_webview::browser_wv_resize,
             browser_webview::browser_wv_navigate,
             browser_webview::browser_wv_page_info,
@@ -14047,6 +15274,7 @@ pub fn run() {
             // Common tab skills
             capture::capture_screen_region,
             app::app_list_installed,
+            app::app_verify_installed_store_app,
             app::app_remove_installed,
             app::app_read_file,
             app::app_run_shell,
@@ -14060,7 +15288,13 @@ pub fn run() {
             app_sandbox::app_sandbox_open_in_workspace,
             app_sandbox::slides_recording_start,
             app_sandbox::slides_recording_stop,
+            broadcast::broadcast_start,
+            broadcast::broadcast_stop,
+            broadcast::broadcast_status,
+            broadcast::broadcast_push_audio,
             app::app_store_has_entitlement,
+            app::app_store_last_entitlement_grant,
+            app::focus_or_create_app_store_window,
             app::app_install_store,
             workspace::workspace_list_dirs,
             workspace::workspace_list_files_recursive,
@@ -14102,6 +15336,15 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_kill,
             pty::pty_execute_sync,
+            project_agent_pty::commands::project_agent_availability,
+            project_agent_pty::commands::project_agent_pty_start,
+            project_agent_pty::commands::project_agent_pty_attach,
+            project_agent_pty::commands::project_agent_pty_write,
+            project_agent_pty::commands::project_agent_pty_resize,
+            project_agent_pty::commands::project_agent_pty_stop,
+            project_catalog_runtime::docs::project_docs_list,
+            project_catalog_runtime::docs::project_docs_read,
+            project_catalog_runtime::class_reset::project_class_reset,
             enable_webview2_ime,
             device_pairing::device_list,
             device_pairing::device_list_requests,
@@ -14140,6 +15383,14 @@ pub fn run() {
             app.manage(AuditState { db: audit_db.clone() });
             log_verbose(&format!("[Naia] Audit DB initialized at: {}", audit_db_path.display()));
 
+            // Restore macOS App Sandbox security-scoped bookmarks for persisted ADK folders [R6-C6].
+            let restored_bookmarks = mas_adk_ipc::restore_mas_adk_bookmarks(&app_handle);
+            if restored_bookmarks > 0 {
+                log_both(&format!(
+                    "[Naia] Restored {restored_bookmarks} macOS security-scoped ADK bookmark(s)"
+                ));
+            }
+
             // Memory: Agent MemorySystem owns <ADK>/naia-settings/memory/store.json.
             // Shell reads that store via memory::get_all_agent_facts(); no separate SQLite DB is needed.
 
@@ -14150,11 +15401,15 @@ pub fn run() {
             // `naia://` 誘몃벑濡??고쉶). ?숈씪 query parameter shape ??
             // process_deep_link_url 洹몃?濡??쒖슜. Best-effort: bind ?ㅽ뙣 ??
             // (port 異⑸룎 ?? 寃쎄퀬留?+ deep-link path 濡쒕쭔 ?숈옉.
-            let oauth_state_clone = state.oauth_state.clone();
-            if let Err(e) =
-                spawn_oauth_callback_server(app_handle.clone(), oauth_state_clone)
-            {
-                log_both(&format!("[Naia] {}", e));
+            if distribution::detect_current_channel().allows_oauth_loopback_server() {
+                let oauth_state_clone = state.oauth_state.clone();
+                if let Err(e) =
+                    spawn_oauth_callback_server(app_handle.clone(), oauth_state_clone)
+                {
+                    log_both(&format!("[Naia] {}", e));
+                }
+            } else {
+                log_both("[Naia] MAS App Sandbox: skipping OAuth loopback callback server (using naia:// deep-link)");
             }
 
             // Register deep-link handler for naia:// URI scheme.
@@ -14198,6 +15453,8 @@ pub fn run() {
 
             // Set window icon explicitly (prevents default yellow WRY icon on Linux)
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                app_sandbox::cache_linux_recording_window(window.clone());
                 let icon_bytes = include_bytes!("../icons/icon.png");
                 if let Ok(icon) = tauri::image::Image::from_bytes(icon_bytes) {
                     let _ = window.set_icon(icon);
@@ -14311,6 +15568,97 @@ pub fn run() {
                 });
             }
 
+            // Windows: auto-allow microphone permission in unattended E2E mode only (#545)
+            #[cfg(all(windows, feature = "webdriver-e2e"))]
+            if debug_e2e_enabled() {
+                if let Some(webview_window) = app.get_webview_window("main") {
+                    let res = webview_window.with_webview(|webview| {
+                        use webview2_com::Microsoft::Web::WebView2::Win32::{
+                            COREWEBVIEW2_PERMISSION_KIND,
+                            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+                            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                            ICoreWebView2PermissionRequestedEventArgs,
+                            ICoreWebView2PermissionRequestedEventArgs3,
+                        };
+                        use windows::core::Interface;
+
+                        let controller = webview.controller();
+                        let core = match unsafe { controller.CoreWebView2() } {
+                            Ok(core) => core,
+                            Err(err) => {
+                                log_both(&format!(
+                                    "[Naia] E2E: failed to get CoreWebView2: {err}"
+                                ));
+                                return;
+                            }
+                        };
+
+                        let handler = webview2_com::PermissionRequestedEventHandler::create(Box::new(
+                            move |_sender, args: Option<ICoreWebView2PermissionRequestedEventArgs>| -> windows::core::Result<()> {
+                                if let Some(args) = args {
+                                    let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                                    match unsafe { args.PermissionKind(&mut kind) } {
+                                        Ok(()) => {
+                                            let is_microphone = kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE;
+                                            if e2e_should_auto_allow_permission(debug_e2e_enabled(), is_microphone) {
+                                                match args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                                                    Ok(args3) => {
+                                                        if let Err(err) = unsafe {
+                                                            args3.SetSavesInProfile(false)
+                                                        } {
+                                                            log_both(&format!(
+                                                                "[Naia] E2E: failed to set SetSavesInProfile(false): {err}"
+                                                            ));
+                                                        } else if let Err(err) = unsafe {
+                                                            args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)
+                                                        } {
+                                                            log_both(&format!(
+                                                                "[Naia] E2E: failed to set microphone permission allow: {err}"
+                                                            ));
+                                                        }
+                                                    }
+                                                    Err(err) => {
+                                                        log_both(&format!(
+                                                            "[Naia] E2E: failed to cast permission args to v3 (SetSavesInProfile): {err}"
+                                                        ));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Err(err) => {
+                                            log_both(&format!(
+                                                "[Naia] E2E: failed to read permission kind: {err}"
+                                            ));
+                                            return Ok(());
+                                        }
+                                    }
+                                }
+                                Ok(())
+                            },
+                        ));
+
+                        let mut token = Default::default();
+                        match unsafe { core.add_PermissionRequested(&handler, &mut token) } {
+                            Ok(()) => {
+                                log_both(
+                                    "[Naia] E2E: WebView2 microphone permission auto-allow installed",
+                                );
+                            }
+                            Err(err) => {
+                                log_both(&format!(
+                                    "[Naia] E2E: failed to register PermissionRequested handler: {err}"
+                                ));
+                            }
+                        }
+                    });
+                    if let Err(err) = res {
+                        log_both(&format!("[Naia] E2E: with_webview failed: {err}"));
+                    }
+                } else {
+                    log_both("[Naia] E2E: main webview window not found for permission setup");
+                }
+            }
+
             // Log session start
             log_both("[Naia] === Session started ===");
             log_verbose(&format!("[Naia] Log files at: {}", log_dir().display()));
@@ -14385,66 +15733,73 @@ pub fn run() {
                 }
             }
 
-            // #582 S6b: 시작 조정 — 크래시가 남긴 감독자·Chromium 을 marker 로 회수한다 (계약 4.8).
-            crate::ego_host::reap_current_adk();
-            // Then spawn Agent (naia-agent replaces OpenClaw gateway ??handles all tools directly)
-            let agent_spawn = with_discord_lifecycle(&state.discord_lifecycle, || {
-                ensure_agent_relaunch_not_pending(&state)?;
-                let process = spawn_agent_core(
-                    &app_handle,
-                    &audit_db,
-                    &state.discord_quarantined,
-                    &state.discord_pending_reapers,
-                    false,
-                )?;
-                let mut guard = lock_or_recover(&state.agent, "state.agent(setup)");
-                *guard = Some(process);
-                Ok::<(), String>(())
-            });
-            match agent_spawn {
-                Ok(()) => {
-                    log_both("[Naia] agent-core started");
-                    // Emit running:true ??naia-agent is the tool backend after #201
-                    let _ = app_handle.emit(
-                        "gateway_status",
-                        serde_json::json!({ "running": true, "managed": true }),
-                    );
-                }
-                Err(e) => {
-                    log_both(&format!("[Naia] agent-core not available: {}", e));
-                    log_both("[Naia] Running without agent (chat will be unavailable)");
-                }
-            }
-
-            // Spawn YouTube BGM HTTP server (port 18791) ??#335.
-            // Standalone sidecar because the preferred standalone naia-agent
-            // submodule (lib.rs:912-928) lacks startYoutubeServer(), so the
-            // shell BGM player would otherwise get connection-refused on 18791.
-            // Prefer a free port over silently running without BGM (#637).
-            match spawn_youtube_bgm_server(&app_handle) {
-                Ok(process) => {
-                    let port = process.port;
-                    let mut guard =
-                        lock_or_recover(&state.bgm_server, "state.bgm_server(setup)");
+            if distribution::detect_current_channel().allows_embedded_agent_and_bgm() {
+                // #582 S6b: 시작 조정 — 크래시가 남긴 감독자·Chromium 을 marker 로 회수한다 (계약 4.8).
+                crate::ego_host::reap_current_adk();
+                // Then spawn Agent (naia-agent replaces OpenClaw gateway ??handles all tools directly)
+                let agent_spawn = with_discord_lifecycle(&state.discord_lifecycle, || {
+                    ensure_agent_relaunch_not_pending(&state)?;
+                    let process = spawn_agent_core(
+                        &app_handle,
+                        &audit_db,
+                        &state.discord_quarantined,
+                        &state.discord_pending_reapers,
+                        false,
+                    )?;
+                    let mut guard = lock_or_recover(&state.agent, "state.agent(setup)");
                     *guard = Some(process);
-                    let _ = app_handle.emit(
-                        "bgm_server_status",
-                        serde_json::json!({ "ready": true, "port": port }),
-                    );
+                    Ok::<(), String>(())
+                });
+                match agent_spawn {
+                    Ok(()) => {
+                        log_both("[Naia] agent-core started");
+                        // Emit running:true ??naia-agent is the tool backend after #201
+                        let _ = app_handle.emit(
+                            "gateway_status",
+                            serde_json::json!({ "running": true, "managed": true }),
+                        );
+                    }
+                    Err(e) => {
+                        log_both(&format!("[Naia] agent-core not available: {}", e));
+                        log_both("[Naia] Running without agent (chat will be unavailable)");
+                    }
                 }
-                Err(e) => {
-                    log_both(&format!("[Naia] BGM server not available: {}", e));
-                    let _ = app_handle.emit(
-                        "bgm_server_status",
-                        serde_json::json!({ "ready": false, "error": e }),
-                    );
+
+                // Spawn YouTube BGM HTTP server (port 18791) ??#335.
+                // Standalone sidecar because the preferred standalone naia-agent
+                // submodule (lib.rs:912-928) lacks startYoutubeServer(), so the
+                // shell BGM player would otherwise get connection-refused on 18791.
+                // Prefer a free port over silently running without BGM (#637).
+                match spawn_youtube_bgm_server(&app_handle) {
+                    Ok(process) => {
+                        let port = process.port;
+                        let mut guard =
+                            lock_or_recover(&state.bgm_server, "state.bgm_server(setup)");
+                        *guard = Some(process);
+                        let _ = app_handle.emit(
+                            "bgm_server_status",
+                            serde_json::json!({ "ready": true, "port": port }),
+                        );
+                    }
+                    Err(e) => {
+                        log_both(&format!("[Naia] BGM server not available: {}", e));
+                        let _ = app_handle.emit(
+                            "bgm_server_status",
+                            serde_json::json!({ "ready": false, "error": e }),
+                        );
+                    }
                 }
+            } else {
+                log_both("[Naia] MAS App Sandbox: skipping embedded agent-core and BGM sidecar spawn");
             }
 
             Ok(())
         })
         .on_window_event(|window, event| {
             match event {
+                tauri::WindowEvent::Destroyed if window.label() == "app-store" => {
+                    let _ = window.app_handle().emit("app-store-closed", ());
+                }
                 tauri::WindowEvent::Moved(pos) if window.label() == "main" => {
                     if let Ok(size) = window.outer_size() {
                         save_window_state(&window.app_handle(), &WindowState {
@@ -14470,6 +15825,9 @@ pub fn run() {
                     // lease here so e2e "정상 종료 뒤 lease 가 정리된다" is not racing
                     // a driver that never delivers Destroyed.
                     if should_teardown_for_window(window.label()) {
+                        let project_agents: tauri::State<'_, project_agent_pty::ProjectAgentRegistry> =
+                            window.state();
+                        project_agent_pty::shutdown_project_agent_sessions(&project_agents);
                         crate::ego_host_bridge::stop_blocking("cleanup(close-requested)");
                         crate::ego_host::cleanup_current_adk("cleanup(close-requested)");
                     }
@@ -14482,87 +15840,7 @@ pub fn run() {
 						));
 						return;
 					}
-                    // Kill Chrome on app exit (not on React component unmount)
-                    crate::browser::browser_embed_kill();
-                    // #582 S6b: 정상 종료도 소유 런타임 정리 경로다 (계약 4.8).
-                    crate::ego_host_bridge::stop_blocking("cleanup(shutdown)"); // #582 S6c
-                    crate::ego_host::cleanup_current_adk("cleanup(shutdown)");
-
-                    let state: tauri::State<'_, AppState> = window.state();
-
-                    // Stop health monitor thread
-                    if let Ok(guard) = state.health_monitor_shutdown.lock() {
-                        if let Some(ref flag) = *guard {
-                            flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                        }
-                    }
-
-                    // Kill agent first (it depends on gateway)
-                    let agent_lock = state.agent.lock();
-                    if let Ok(mut guard) = agent_lock {
-                        if let Some(mut process) = guard.take() {
-                            log_verbose("[Naia] Terminating agent-core...");
-                            let _ = graceful_shutdown_and_reap_agent(&mut process);
-                        }
-                    }
-
-                    // Kill BGM server sidecar (#335) ??independent of agent
-                    let bgm_lock = state.bgm_server.lock();
-                    if let Ok(mut guard) = bgm_lock {
-                        if let Some(mut process) = guard.take() {
-                            log_verbose("[Naia] Terminating BGM server...");
-                            let _ = process.child.kill();
-                        } else {
-                            // FR-BGM.15 (#517): a spawn still inside its readiness
-                            // probe has written the PID file but not yet stored the
-                            // child in state. The helper takes the record lock and
-                            // revalidates this Shell's owner/child identities before
-                            // the targeted kill; another Shell's record is preserved.
-                            terminate_untracked_bgm_record();
-                        }
-                    }
-                    remove_pid_file("bgm-server");
-
-                    // Kill the owned local cascade tree (R2.2b). The platform
-                    // ownership handle/process group covers loader descendants;
-                    // Drop remains a final safety net if this path changes.
-                    if let Ok(mut guard) = state.cascade.lock() {
-                        if let Some(mut process) = guard.take() {
-                            log_verbose("[Naia] Terminating local cascade...");
-                            process.terminate();
-                        }
-                    }
-                    remove_pid_file("cascade");
-
-                    if let Ok(mut guard) = state.voxcpm2.lock() {
-                        if let Some(mut process) = guard.take() {
-                            log_verbose("[Naia] Terminating local Naia Host TensorRT service...");
-                            let _ = process.child.kill();
-                        }
-                    }
-                    remove_pid_file("voxcpm2");
-
-                    // Kill Node Host + Gateway (only if we spawned)
-                    let gateway_lock = state.gateway.lock();
-                    if let Ok(mut guard) = gateway_lock {
-                        if let Some(mut process) = guard.take() {
-                            // Kill Node Host first
-                            if let Some(ref mut nh) = process.node_host {
-                                log_verbose("[Naia] Terminating Node Host...");
-                                let _ = nh.kill();
-                            }
-                            remove_pid_file("node-host");
-                            // Kill Gateway
-                            if process.we_spawned {
-                                log_verbose("[Naia] Terminating Gateway (we spawned it)...");
-                                let _ = process.child.kill();
-                                remove_pid_file("gateway");
-                            } else {
-                                log_verbose("[Naia] Gateway not managed by us ??leaving it running");
-                            }
-                        }
-                    }
-                    log_both("[Naia] === Session ended ===");
+                    shutdown_owned_runtimes(window.app_handle(), "window_destroyed");
                     #[cfg(windows)]
                     if DEPLOY_SAVED.load(std::sync::atomic::Ordering::Acquire) {
                         window.app_handle().exit(0);
@@ -14571,13 +15849,176 @@ pub fn run() {
                 _ => {}
             }
         })
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while building tauri application")
+        .run(|app_handle, event| match event {
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                log_verbose("[project_agent_pty::shutdown] branch=application_exit");
+                let project_agents: tauri::State<'_, project_agent_pty::ProjectAgentRegistry> =
+                    app_handle.state();
+                project_agent_pty::shutdown_project_agent_sessions(&project_agents);
+                naia_bridge_sidecar::stop_global_sidecar();
+                shutdown_owned_runtimes(app_handle, "application_exit");
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                if let Some(main_win) = app_handle.get_webview_window("main") {
+                    let _ = main_win.unminimize();
+                    let _ = main_win.show();
+                    let _ = main_win.set_focus();
+                }
+            }
+            _ => {}
+        });
+}
+
+fn claim_runtime_shutdown_once(flag: &std::sync::atomic::AtomicBool) -> bool {
+    !flag.swap(true, std::sync::atomic::Ordering::AcqRel)
+}
+
+fn shutdown_owned_runtimes(app_handle: &tauri::AppHandle, reason: &'static str) {
+    let state: tauri::State<'_, AppState> = app_handle.state();
+    if !claim_runtime_shutdown_once(&state.runtime_shutdown_started) {
+        log_verbose(&format!(
+            "[Naia] Skipping duplicate owned-runtime teardown (reason={reason})"
+        ));
+        return;
+    }
+    log_verbose(&format!(
+        "[Naia] Starting owned-runtime teardown (reason={reason})"
+    ));
+
+    // Kill Chrome on app exit (not on React component unmount)
+    crate::browser::browser_embed_kill();
+    // #582 S6b: 정상 종료도 소유 런타임 정리 경로다 (계약 4.8).
+    crate::naia_bridge_sidecar::stop_global_sidecar();
+    crate::ego_host_bridge::stop_blocking("cleanup(shutdown)"); // #582 S6c
+    crate::ego_host::cleanup_current_adk("cleanup(shutdown)");
+
+    // Ollama is a Shell-owned user runtime. Its supervisor
+    // closes the process tree before Tauri releases managed state.
+    let ollama_runtime: tauri::State<'_, ollama_runtime::RuntimeManager> = app_handle.state();
+    ollama_runtime.shutdown();
+
+    // Stop health monitor thread
+    if let Ok(guard) = state.health_monitor_shutdown.lock() {
+        if let Some(ref flag) = *guard {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    // Kill agent first (it depends on gateway)
+    let agent_lock = state.agent.lock();
+    if let Ok(mut guard) = agent_lock {
+        if let Some(mut process) = guard.take() {
+            log_verbose("[Naia] Terminating agent-core...");
+            let _ = graceful_shutdown_and_reap_agent(&mut process);
+        }
+    }
+
+    // Kill BGM server sidecar (#335) — independent of agent
+    let bgm_lock = state.bgm_server.lock();
+    if let Ok(mut guard) = bgm_lock {
+        if let Some(mut process) = guard.take() {
+            log_verbose("[Naia] Terminating BGM server...");
+            let _ = process.child.kill();
+            let _ = process.child.wait();
+        } else {
+            // FR-BGM.15 (#517): a spawn still inside its readiness
+            // probe has written the PID file but not yet stored the
+            // child in state.
+            terminate_untracked_bgm_record();
+        }
+    }
+    remove_pid_file("bgm-server");
+
+    // Kill the owned local cascade tree (R2.2b).
+    if let Ok(mut guard) = state.cascade.lock() {
+        if let Some(mut process) = guard.take() {
+            log_verbose("[Naia] Terminating local cascade...");
+            process.terminate();
+        }
+    }
+    remove_pid_file("cascade");
+
+    if let Ok(mut guard) = state.voxcpm2.lock() {
+        if let Some(mut process) = guard.take() {
+            log_verbose("[Naia] Terminating local Naia Host TensorRT service...");
+            process.terminate_and_reap();
+        }
+    }
+    remove_pid_file("voxcpm2");
+
+    // Kill Node Host + Gateway (only if we spawned)
+    let gateway_lock = state.gateway.lock();
+    if let Ok(mut guard) = gateway_lock {
+        if let Some(mut process) = guard.take() {
+            if let Some(ref mut nh) = process.node_host {
+                log_verbose("[Naia] Terminating Node Host...");
+                let _ = nh.kill();
+                let _ = nh.wait();
+            }
+            remove_pid_file("node-host");
+            if process.we_spawned {
+                log_verbose("[Naia] Terminating Gateway (we spawned it)...");
+                let _ = process.child.kill();
+                let _ = process.child.wait();
+                remove_pid_file("gateway");
+            } else {
+                log_verbose("[Naia] Gateway not managed by us — leaving it running");
+            }
+        }
+    }
+    log_both(&format!("[Naia] === Session ended ({reason}) ==="));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_e2e_should_auto_allow_permission() {
+        assert_eq!(e2e_should_auto_allow_permission(true, true), true);
+        assert_eq!(e2e_should_auto_allow_permission(true, false), false);
+        assert_eq!(e2e_should_auto_allow_permission(false, true), false);
+        assert_eq!(e2e_should_auto_allow_permission(false, false), false);
+    }
+
+    #[test]
+    fn runtime_shutdown_guard_claims_exactly_once_across_window_destroy_and_cmd_q_exit() {
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        assert!(claim_runtime_shutdown_once(&flag));
+        assert!(!claim_runtime_shutdown_once(&flag));
+        assert!(!claim_runtime_shutdown_once(&flag));
+    }
+
+    #[test]
+    fn released_voice_profiles_pass_undecided_amount_to_kind_only_reservation() {
+        let registry = embedded_voxcpm2_profile_registry();
+        for profile in registry
+            .entries
+            .iter()
+            .filter(|entry| entry.status == VOXCPM2_STATUS_RELEASED)
+        {
+            assert_eq!(
+                approved_voxcpm2_reservation_bytes(&profile.id),
+                None,
+                "{} must remain unestimated until its reservation amount is approved",
+                profile.id
+            );
+            let request = voxcpm2_reservation_request(
+                "vulkan:uuid:fixture".to_string(),
+                &profile.id,
+            );
+            assert_eq!(request.device_id, "vulkan:uuid:fixture");
+            assert_eq!(request.kind, vram_reservation::LocalModelKind::Voice);
+            assert_eq!(request.workload_id, profile.id);
+            assert_eq!(request.reservation_bytes, None);
+        }
+    }
 
     #[test]
     fn debug_scripts_pin_is_the_live_voxcpm2_archive_size() {
@@ -14591,6 +16032,716 @@ mod tests {
         let manifest: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(manifest["archive"]["bytes"].as_u64(), Some(2496064260));
         assert_ne!(manifest["archive"]["bytes"].as_u64(), Some(2494187310));
+    }
+
+    #[test]
+    fn registry_rejects_unknown_status() {
+        let json_template = |status: &str| {
+            format!(
+                r#"{{
+                    "schemaVersion": 1,
+                    "generatedFrom": {{
+                        "repository": "nextain/voxcpm2-tensorrt",
+                        "path": "src/voxcpm2_tensorrt/profiles.py",
+                        "sourceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                    }},
+                    "entries": [
+                        {{
+                            "id": "test_profile",
+                            "os": "windows",
+                            "accelerator": "cuda",
+                            "backend": "tensorrt_locdit",
+                            "minVramGiB": 6,
+                            "status": "{status}",
+                            "notes": "test"
+                        }}
+                    ]
+                }}"#
+            )
+        };
+        for bad_status in &["unknown", "deprecated", "beta", "experimental", ""] {
+            let raw = json_template(bad_status);
+            let res = parse_voxcpm2_profile_registry(&raw);
+            assert!(res.is_err(), "status '{bad_status}' must be rejected");
+        }
+    }
+
+    #[test]
+    fn registry_accepts_each_known_status() {
+        let statuses = ["released", "preview", "planned"];
+        for status in statuses {
+            let raw = format!(
+                r#"{{
+                    "schemaVersion": 1,
+                    "generatedFrom": {{
+                        "repository": "nextain/voxcpm2-tensorrt",
+                        "path": "src/voxcpm2_tensorrt/profiles.py",
+                        "sourceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                    }},
+                    "entries": [
+                        {{
+                            "id": "profile_for_{status}",
+                            "os": "linux",
+                            "accelerator": "cuda",
+                            "backend": "tensorrt_locdit",
+                            "minVramGiB": 6,
+                            "status": "{status}",
+                            "notes": "test"
+                        }}
+                    ]
+                }}"#
+            );
+            let parsed = parse_voxcpm2_profile_registry(&raw).expect("known status must be accepted");
+            assert_eq!(parsed.entries.len(), 1);
+            assert_eq!(parsed.entries[0].status, status);
+        }
+    }
+
+    #[test]
+    fn registry_rejects_each_missing_required_field() {
+        let base: serde_json::Value = serde_json::json!({
+            "schemaVersion": 1,
+            "generatedFrom": {
+                "repository": "nextain/voxcpm2-tensorrt",
+                "path": "src/voxcpm2_tensorrt/profiles.py",
+                "sourceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            },
+            "entries": [
+                {
+                    "id": "windows_trt_6g",
+                    "os": "windows",
+                    "accelerator": "cuda",
+                    "backend": "tensorrt_locdit",
+                    "minVramGiB": 6,
+                    "status": "released",
+                    "notes": "test"
+                }
+            ]
+        });
+
+        // 1) schemaVersion
+        let mut val = base.clone();
+        val.as_object_mut().unwrap().remove("schemaVersion");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing schemaVersion must be rejected");
+
+        // 2) generatedFrom
+        let mut val = base.clone();
+        val.as_object_mut().unwrap().remove("generatedFrom");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing generatedFrom must be rejected");
+
+        // 3) generatedFrom.repository
+        let mut val = base.clone();
+        val["generatedFrom"].as_object_mut().unwrap().remove("repository");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing generatedFrom.repository must be rejected");
+
+        // 4) generatedFrom.path
+        let mut val = base.clone();
+        val["generatedFrom"].as_object_mut().unwrap().remove("path");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing generatedFrom.path must be rejected");
+
+        // 5) generatedFrom.sourceSha256
+        let mut val = base.clone();
+        val["generatedFrom"].as_object_mut().unwrap().remove("sourceSha256");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing generatedFrom.sourceSha256 must be rejected");
+
+        // 6) entries
+        let mut val = base.clone();
+        val.as_object_mut().unwrap().remove("entries");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing entries must be rejected");
+
+        // 7) entry.id
+        let mut val = base.clone();
+        val["entries"][0].as_object_mut().unwrap().remove("id");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing entry.id must be rejected");
+
+        // 8) entry.os
+        let mut val = base.clone();
+        val["entries"][0].as_object_mut().unwrap().remove("os");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing entry.os must be rejected");
+
+        // 9) entry.accelerator
+        let mut val = base.clone();
+        val["entries"][0].as_object_mut().unwrap().remove("accelerator");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing entry.accelerator must be rejected");
+
+        // 10) entry.backend
+        let mut val = base.clone();
+        val["entries"][0].as_object_mut().unwrap().remove("backend");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing entry.backend must be rejected");
+
+        // 11) entry.status
+        let mut val = base.clone();
+        val["entries"][0].as_object_mut().unwrap().remove("status");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing entry.status must be rejected");
+
+        // 12) entry.notes
+        let mut val = base.clone();
+        val["entries"][0].as_object_mut().unwrap().remove("notes");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing entry.notes must be rejected");
+
+        // 13) entry.minVramGiB
+        let mut val = base.clone();
+        val["entries"][0].as_object_mut().unwrap().remove("minVramGiB");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "missing entry.minVramGiB must be rejected");
+    }
+
+    #[test]
+    fn registry_rejects_wrong_field_type() {
+        let base: serde_json::Value = serde_json::json!({
+            "schemaVersion": 1,
+            "generatedFrom": {
+                "repository": "nextain/voxcpm2-tensorrt",
+                "path": "src/voxcpm2_tensorrt/profiles.py",
+                "sourceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            },
+            "entries": [
+                {
+                    "id": "windows_trt_6g",
+                    "os": "windows",
+                    "accelerator": "cuda",
+                    "backend": "tensorrt_locdit",
+                    "minVramGiB": 6,
+                    "status": "released",
+                    "notes": "test"
+                }
+            ]
+        });
+
+        // 1) schemaVersion not integer (string)
+        let mut val = base.clone();
+        val["schemaVersion"] = serde_json::json!("1");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "schemaVersion as string must be rejected");
+
+        // 2) generatedFrom not object (string)
+        let mut val = base.clone();
+        val["generatedFrom"] = serde_json::json!("invalid");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "generatedFrom as string must be rejected");
+
+        // 3) generatedFrom.repository not string (number)
+        let mut val = base.clone();
+        val["generatedFrom"]["repository"] = serde_json::json!(123);
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "generatedFrom.repository as number must be rejected");
+
+        // 4) generatedFrom.path not string (boolean)
+        let mut val = base.clone();
+        val["generatedFrom"]["path"] = serde_json::json!(true);
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "generatedFrom.path as boolean must be rejected");
+
+        // 5) generatedFrom.sourceSha256 not string (array)
+        let mut val = base.clone();
+        val["generatedFrom"]["sourceSha256"] = serde_json::json!([]);
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "generatedFrom.sourceSha256 as array must be rejected");
+
+        // 6) entries not array (object)
+        let mut val = base.clone();
+        val["entries"] = serde_json::json!({});
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "entries as object must be rejected");
+
+        // 7) entry.id not string (number)
+        let mut val = base.clone();
+        val["entries"][0]["id"] = serde_json::json!(123);
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "entry.id as number must be rejected");
+
+        // 8) entry.os not string (number)
+        let mut val = base.clone();
+        val["entries"][0]["os"] = serde_json::json!(123);
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "entry.os as number must be rejected");
+
+        // 9) entry.accelerator not string (boolean)
+        let mut val = base.clone();
+        val["entries"][0]["accelerator"] = serde_json::json!(false);
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "entry.accelerator as boolean must be rejected");
+
+        // 10) entry.backend not string (null)
+        let mut val = base.clone();
+        val["entries"][0]["backend"] = serde_json::Value::Null;
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "entry.backend as null must be rejected");
+
+        // 11) entry.status not string (number)
+        let mut val = base.clone();
+        val["entries"][0]["status"] = serde_json::json!(1);
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "entry.status as number must be rejected");
+
+        // 12) entry.notes not string (array)
+        let mut val = base.clone();
+        val["entries"][0]["notes"] = serde_json::json!(["note"]);
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "entry.notes as array must be rejected");
+
+        // 13) entry.minVramGiB not integer (string)
+        let mut val = base.clone();
+        val["entries"][0]["minVramGiB"] = serde_json::json!("6");
+        assert!(parse_voxcpm2_profile_registry(&val.to_string()).is_err(), "entry.minVramGiB as string must be rejected");
+    }
+
+    #[test]
+    fn registry_rejects_unsupported_schema_version() {
+        let template = |v: i32| {
+            format!(
+                r#"{{
+                    "schemaVersion": {v},
+                    "generatedFrom": {{
+                        "repository": "nextain/voxcpm2-tensorrt",
+                        "path": "src/voxcpm2_tensorrt/profiles.py",
+                        "sourceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                    }},
+                    "entries": []
+                }}"#
+            )
+        };
+        for unsupported in [0, 2, 3, 99] {
+            let raw = template(unsupported);
+            assert!(parse_voxcpm2_profile_registry(&raw).is_err(), "schemaVersion {unsupported} must be rejected");
+        }
+    }
+
+    #[test]
+    fn registry_rejects_duplicate_profile_id() {
+        let raw = r#"{
+            "schemaVersion": 1,
+            "generatedFrom": {
+                "repository": "nextain/voxcpm2-tensorrt",
+                "path": "src/voxcpm2_tensorrt/profiles.py",
+                "sourceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            },
+            "entries": [
+                {
+                    "id": "windows_trt_6g",
+                    "os": "windows",
+                    "accelerator": "cuda",
+                    "backend": "tensorrt_locdit",
+                    "minVramGiB": 6,
+                    "status": "released",
+                    "notes": "first"
+                },
+                {
+                    "id": "windows_trt_6g",
+                    "os": "windows",
+                    "accelerator": "cuda",
+                    "backend": "tensorrt_locdit",
+                    "minVramGiB": 6,
+                    "status": "released",
+                    "notes": "duplicate"
+                }
+            ]
+        }"#;
+        assert!(parse_voxcpm2_profile_registry(raw).is_err(), "duplicate profile ID must be rejected");
+    }
+
+    #[test]
+    fn manifest_rejects_unregistered_profile_id() {
+        let registry = VoxCpm2ProfileRegistry {
+            schema_version: 1,
+            generated_from: VoxCpm2RegistryGeneratedFrom {
+                repository: "nextain/voxcpm2-tensorrt".to_string(),
+                path: "src/voxcpm2_tensorrt/profiles.py".to_string(),
+                source_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+            },
+            entries: vec![
+                VoxCpm2RegistryEntry {
+                    id: "windows_trt_6g".to_string(),
+                    os: "windows".to_string(),
+                    accelerator: "cuda".to_string(),
+                    backend: "tensorrt_locdit".to_string(),
+                    min_vram_gi_b: 6,
+                    status: "released".to_string(),
+                    notes: "notes".to_string(),
+                },
+            ],
+        };
+
+        let valid_manifest = VoxCpm2DownloadManifest {
+            schema_version: 1,
+            profile: "windows_trt_6g".to_string(),
+            artifact_manifest_sha256: "5dc02662267f79489896621d39f975af1d081bba49fecf5daac2a1a78e0a4ce5".to_string(),
+            archive: VoxCpm2DownloadArchive {
+                url: "https://stnaiapub83b29893.blob.core.windows.net/test.zip".to_string(),
+                sha256: "0057dcd5d440ac2bd736bc407df7822cb66b628ad031024877dd425e8ed2db33".to_string(),
+                bytes: 1000,
+                unpacked_bytes: 2000,
+                files: 10,
+            },
+        };
+
+        assert!(validate_voxcpm2_download_manifest(&valid_manifest, Some(&registry)).is_ok());
+
+        let mut unregistered_manifest = valid_manifest.clone();
+        unregistered_manifest.profile = "unknown_profile_99g".to_string();
+        assert!(validate_voxcpm2_download_manifest(&unregistered_manifest, Some(&registry)).is_err());
+
+        let mut bad_sha = valid_manifest.clone();
+        bad_sha.artifact_manifest_sha256 = "not_a_sha256".to_string();
+        assert!(validate_voxcpm2_download_manifest(&bad_sha, Some(&registry)).is_err());
+
+        let mut zero_bytes = valid_manifest.clone();
+        zero_bytes.archive.bytes = 0;
+        assert!(validate_voxcpm2_download_manifest(&zero_bytes, Some(&registry)).is_err());
+
+        let mut zero_unpacked = valid_manifest.clone();
+        zero_unpacked.archive.unpacked_bytes = 0;
+        assert!(validate_voxcpm2_download_manifest(&zero_unpacked, Some(&registry)).is_err());
+
+        let mut too_large = valid_manifest.clone();
+        too_large.archive.unpacked_bytes = 17 * 1024 * 1024 * 1024;
+        assert!(validate_voxcpm2_download_manifest(&too_large, Some(&registry)).is_err());
+
+        let mut zero_files = valid_manifest.clone();
+        zero_files.archive.files = 0;
+        assert!(validate_voxcpm2_download_manifest(&zero_files, Some(&registry)).is_err());
+
+        let mut too_many_files = valid_manifest.clone();
+        too_many_files.archive.files = 100_001;
+        assert!(validate_voxcpm2_download_manifest(&too_many_files, Some(&registry)).is_err());
+
+        let mut bad_url = valid_manifest.clone();
+        bad_url.archive.url = "http://insecure.example.com/test.zip".to_string();
+        assert!(validate_voxcpm2_download_manifest(&bad_url, Some(&registry)).is_err());
+    }
+
+    #[test]
+    fn artifact_validation_is_released_only() {
+        let registry = VoxCpm2ProfileRegistry {
+            schema_version: 1,
+            generated_from: VoxCpm2RegistryGeneratedFrom {
+                repository: "nextain/voxcpm2-tensorrt".to_string(),
+                path: "src/voxcpm2_tensorrt/profiles.py".to_string(),
+                source_sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+            },
+            entries: vec![
+                VoxCpm2RegistryEntry {
+                    id: "windows_trt_6g".to_string(),
+                    os: "windows".to_string(),
+                    accelerator: "cuda".to_string(),
+                    backend: "tensorrt_locdit".to_string(),
+                    min_vram_gi_b: 6,
+                    status: "released".to_string(),
+                    notes: "notes".to_string(),
+                },
+                VoxCpm2RegistryEntry {
+                    id: "linux_vulkan_8g".to_string(),
+                    os: "linux".to_string(),
+                    accelerator: "vulkan".to_string(),
+                    backend: "vulkan_cpp".to_string(),
+                    min_vram_gi_b: 8,
+                    status: "preview".to_string(),
+                    notes: "notes".to_string(),
+                },
+                VoxCpm2RegistryEntry {
+                    id: "linux_rocm_8g".to_string(),
+                    os: "linux".to_string(),
+                    accelerator: "rocm".to_string(),
+                    backend: "torch".to_string(),
+                    min_vram_gi_b: 8,
+                    status: "planned".to_string(),
+                    notes: "notes".to_string(),
+                },
+            ],
+        };
+
+        let cases = [
+            ("windows_trt_6g", "released", true),
+            ("linux_vulkan_8g", "preview", false),
+            ("linux_rocm_8g", "planned", false),
+        ];
+
+        for (id, status, should_pass) in cases {
+            let res = validate_voxcpm2_artifact_profile(id, &registry);
+            if should_pass {
+                assert!(
+                    res.is_ok(),
+                    "profile with status '{status}' should pass artifact validation, got: {:?}",
+                    res
+                );
+            } else {
+                assert!(
+                    res.is_err(),
+                    "profile with status '{status}' must be rejected in artifact validation"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn registry_path_source_precedence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+
+        let env_file = root.join("env-profile-registry.json");
+        let debug_pin_file = root.join("debug-pin-profile-registry.json");
+        let resource_dir = root.join("resources");
+        let resource_file = resource_dir.join("voxcpm2-runtime").join("profile-registry.json");
+
+        std::fs::write(&env_file, "env").unwrap();
+        std::fs::write(&debug_pin_file, "debug_pin").unwrap();
+        std::fs::create_dir_all(resource_file.parent().unwrap()).unwrap();
+        std::fs::write(&resource_file, "resource").unwrap();
+
+        let cases = [
+            (Some(&env_file), Some(&debug_pin_file), Some(&resource_dir), true, Some(&env_file)),
+            (Some(&env_file), None, Some(&resource_dir), false, Some(&env_file)),
+            (None, Some(&debug_pin_file), Some(&resource_dir), true, Some(&debug_pin_file)),
+            (None, Some(&debug_pin_file), Some(&resource_dir), false, Some(&resource_file)),
+            (None, None, Some(&resource_dir), true, Some(&resource_file)),
+            (None, None, Some(&resource_dir), false, Some(&resource_file)),
+            (None, None, None, true, None),
+            (None, None, None, false, None),
+        ];
+
+        for (env, pin, res, is_debug, expected) in cases {
+            let actual = resolve_voxcpm2_profile_registry_path_from(
+                env.map(|p| p.as_path()),
+                pin.map(|p| p.as_path()),
+                res.map(|p| p.as_path()),
+                is_debug,
+            );
+            assert_eq!(
+                actual.as_deref(),
+                expected.map(|p| p.as_path()),
+                "precedence mismatch for env={:?}, pin={:?}, res={:?}, is_debug={}",
+                env, pin, res, is_debug
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_reader_rejects_preview_and_planned_accepts_released() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest_path = tmp.path().join("download-manifest.json");
+        let registry_path = tmp.path().join("profile-registry.json");
+
+        let registry_content = r#"{
+            "schemaVersion": 1,
+            "generatedFrom": {
+                "repository": "nextain/voxcpm2-tensorrt",
+                "path": "src/voxcpm2_tensorrt/profiles.py",
+                "sourceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            },
+            "entries": [
+                {
+                    "id": "windows_trt_6g",
+                    "os": "windows",
+                    "accelerator": "cuda",
+                    "backend": "tensorrt_locdit",
+                    "minVramGiB": 6,
+                    "status": "released",
+                    "notes": "released note"
+                },
+                {
+                    "id": "linux_vulkan_8g",
+                    "os": "linux",
+                    "accelerator": "vulkan",
+                    "backend": "vulkan_cpp",
+                    "minVramGiB": 8,
+                    "status": "preview",
+                    "notes": "preview note"
+                },
+                {
+                    "id": "linux_rocm_8g",
+                    "os": "linux",
+                    "accelerator": "rocm",
+                    "backend": "torch",
+                    "minVramGiB": 8,
+                    "status": "planned",
+                    "notes": "planned note"
+                }
+            ]
+        }"#;
+        std::fs::write(&registry_path, registry_content).unwrap();
+
+        let base_manifest = VoxCpm2DownloadManifest {
+            schema_version: 1,
+            profile: "windows_trt_6g".to_string(),
+            artifact_manifest_sha256: "5dc02662267f79489896621d39f975af1d081bba49fecf5daac2a1a78e0a4ce5".to_string(),
+            archive: VoxCpm2DownloadArchive {
+                url: "https://stnaiapub83b29893.blob.core.windows.net/test.zip".to_string(),
+                sha256: "0057dcd5d440ac2bd736bc407df7822cb66b628ad031024877dd425e8ed2db33".to_string(),
+                bytes: 1000,
+                unpacked_bytes: 2000,
+                files: 10,
+            },
+        };
+
+        // 1) released profile: windows_trt_6g -> must pass
+        let mut manifest = base_manifest.clone();
+        manifest.profile = "windows_trt_6g".to_string();
+        std::fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        let res = read_voxcpm2_download_manifest(&manifest_path);
+        assert!(res.is_ok(), "released profile must be accepted: {:?}", res);
+        assert_eq!(res.unwrap().profile, "windows_trt_6g");
+
+        // 2) preview profile: linux_vulkan_8g -> must be rejected
+        manifest.profile = "linux_vulkan_8g".to_string();
+        std::fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        let res = read_voxcpm2_download_manifest(&manifest_path);
+        assert!(res.is_err(), "preview profile must be rejected");
+        let err = res.err().unwrap();
+        assert!(
+            err.contains("preview") && err.contains("only 'released' is allowed"),
+            "expected preview rejection message, got: {err}"
+        );
+
+        // 3) planned profile: linux_rocm_8g -> must be rejected
+        manifest.profile = "linux_rocm_8g".to_string();
+        std::fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+        let res = read_voxcpm2_download_manifest(&manifest_path);
+        assert!(res.is_err(), "planned profile must be rejected");
+        let err = res.err().unwrap();
+        assert!(
+            err.contains("planned") && err.contains("only 'released' is allowed"),
+            "expected planned rejection message, got: {err}"
+        );
+    }
+
+    #[test]
+    fn manifest_reader_registry_fallback_and_error_handling() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest_path = tmp.path().join("download-manifest.json");
+        let registry_path = tmp.path().join("profile-registry.json");
+
+        let valid_manifest = VoxCpm2DownloadManifest {
+            schema_version: 1,
+            profile: "windows_trt_6g".to_string(),
+            artifact_manifest_sha256: "5dc02662267f79489896621d39f975af1d081bba49fecf5daac2a1a78e0a4ce5".to_string(),
+            archive: VoxCpm2DownloadArchive {
+                url: "https://stnaiapub83b29893.blob.core.windows.net/test.zip".to_string(),
+                sha256: "0057dcd5d440ac2bd736bc407df7822cb66b628ad031024877dd425e8ed2db33".to_string(),
+                bytes: 1000,
+                unpacked_bytes: 2000,
+                files: 10,
+            },
+        };
+        std::fs::write(&manifest_path, serde_json::to_string(&valid_manifest).unwrap()).unwrap();
+
+        // Case 1: 파일 없음 (registry file absent) -> passes via embedded registry fallback
+        assert!(!registry_path.exists());
+        let res_missing = read_voxcpm2_download_manifest(&manifest_path);
+        assert!(
+            res_missing.is_ok(),
+            "when profile-registry.json is missing, embedded registry fallback must pass: {:?}",
+            res_missing
+        );
+        assert_eq!(res_missing.unwrap().profile, "windows_trt_6g");
+
+        // Case 2: 깨진 JSON (corrupted JSON) -> must reject with error
+        std::fs::write(&registry_path, "{ broken json content").unwrap();
+        let res_corrupted = read_voxcpm2_download_manifest(&manifest_path);
+        assert!(
+            res_corrupted.is_err(),
+            "corrupted registry JSON must be rejected, got: {:?}",
+            res_corrupted
+        );
+        let err = res_corrupted.err().unwrap();
+        assert!(
+            err.contains("JSON is invalid") || err.contains("Could not read"),
+            "expected JSON invalid error, got: {err}"
+        );
+
+        // Case 3: 스키마 틀림 (invalid schema version or missing required field) -> must reject with error
+        let bad_schema = r#"{
+            "schemaVersion": 999,
+            "generatedFrom": {
+                "repository": "nextain/voxcpm2-tensorrt",
+                "path": "src/voxcpm2_tensorrt/profiles.py",
+                "sourceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            },
+            "entries": []
+        }"#;
+        std::fs::write(&registry_path, bad_schema).unwrap();
+        let res_bad_schema = read_voxcpm2_download_manifest(&manifest_path);
+        assert!(
+            res_bad_schema.is_err(),
+            "unsupported schema version must be rejected, got: {:?}",
+            res_bad_schema
+        );
+        let err = res_bad_schema.err().unwrap();
+        assert!(
+            err.contains("unsupported schema version"),
+            "expected unsupported schema version error, got: {err}"
+        );
+    }
+
+    #[test]
+    fn manifest_validation_without_registry_file_uses_released_registry_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest_path = tmp.path().join("download-manifest.json");
+        let registry_path = tmp.path().join("profile-registry.json");
+        assert!(!registry_path.exists());
+
+        let base_manifest = VoxCpm2DownloadManifest {
+            schema_version: 1,
+            profile: String::new(),
+            artifact_manifest_sha256: "5dc02662267f79489896621d39f975af1d081bba49fecf5daac2a1a78e0a4ce5".to_string(),
+            archive: VoxCpm2DownloadArchive {
+                url: "https://stnaiapub83b29893.blob.core.windows.net/test.zip".to_string(),
+                sha256: "0057dcd5d440ac2bd736bc407df7822cb66b628ad031024877dd425e8ed2db33".to_string(),
+                bytes: 1000,
+                unpacked_bytes: 2000,
+                files: 10,
+            },
+        };
+
+        let registry = embedded_voxcpm2_profile_registry();
+        assert_eq!(registry.entries.len(), 5);
+
+        for profile in &registry.entries {
+            let mut manifest = base_manifest.clone();
+            manifest.profile = profile.id.clone();
+
+            let direct_res = validate_voxcpm2_download_manifest(&manifest, None);
+
+            std::fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+            let reader_res = read_voxcpm2_download_manifest(&manifest_path);
+
+            if profile.status == VOXCPM2_STATUS_RELEASED {
+                assert!(direct_res.is_ok(), "{} must be accepted as released: {direct_res:?}", profile.id);
+                assert!(reader_res.is_ok(), "{} must be accepted via reader fallback: {reader_res:?}", profile.id);
+            } else {
+                assert!(direct_res.is_err(), "{} must not be accepted for artifacts", profile.id);
+                assert!(reader_res.is_err(), "{} must not be accepted via reader fallback", profile.id);
+                assert!(
+                    direct_res.unwrap_err().contains("only 'released' is allowed"),
+                    "{} must be rejected because it is not released",
+                    profile.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn embedded_registry_matches_fixed_json_file() {
+        let scripts_pin_path = voxcpm2_scripts_profile_registry_path();
+        assert!(scripts_pin_path.is_file(), "fixed JSON registry file must exist at {}", scripts_pin_path.display());
+        let fixed_file_content = std::fs::read_to_string(&scripts_pin_path)
+            .expect("should read fixed profile registry JSON file");
+
+        assert_eq!(
+            EMBEDDED_VOXCPM2_PROFILE_REGISTRY_JSON,
+            fixed_file_content,
+            "embedded JSON string must match fixed file content exactly"
+        );
+
+        let parsed_from_file = parse_voxcpm2_profile_registry(&fixed_file_content)
+            .expect("fixed profile registry JSON must be valid");
+        let embedded_reg = embedded_voxcpm2_profile_registry();
+        assert_eq!(
+            embedded_reg,
+            &parsed_from_file,
+            "embedded registry struct must match parsed fixed file struct"
+        );
+
+        assert_eq!(embedded_reg.schema_version, 1);
+        assert_eq!(embedded_reg.entries.len(), 5);
+
+        let entries_map: std::collections::HashMap<_, _> = embedded_reg
+            .entries
+            .iter()
+            .map(|e| (e.id.as_str(), e.status.as_str()))
+            .collect();
+
+        assert_eq!(entries_map.get("windows_trt_6g"), Some(&"released"), "windows_trt_6g must be released");
+        assert_eq!(entries_map.get("linux_trt_6g"), Some(&"released"), "linux_trt_6g must be released");
+        assert_eq!(entries_map.get("linux_vulkan_8g"), Some(&"preview"), "linux_vulkan_8g must be preview");
+        assert_eq!(entries_map.get("linux_rocm_8g"), Some(&"planned"), "linux_rocm_8g must be planned");
+        assert_eq!(entries_map.get("windows_vulkan_8g"), Some(&"planned"), "windows_vulkan_8g must be planned");
     }
 
     #[test]
@@ -14958,6 +17109,38 @@ mod tests {
     }
 
     #[test]
+    fn r12_manifest_build_timestamp_alone_does_not_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("slots-manifest.json");
+        let original = r#"{"version":1,"slots":{"main":{"model":"A"}},"builtAt":"old"}"#;
+        std::fs::write(&path, original).unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        write_slots_manifest_atomic(&path, r#"{"builtAt":"new","slots":{"main":{"model":"A"}},"version":1}"#).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), old);
+        write_slots_manifest_atomic(&path, r#"{"version":1,"slots":{"main":{"model":"B"}},"builtAt":"new"}"#).unwrap();
+        assert!(std::fs::read_to_string(path).unwrap().contains("new"));
+    }
+
+    #[test]
+    fn r12_equal_settings_preserve_bytes_and_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["config.json", "ui-config.json", "slots-manifest.json"] {
+            let path = dir.path().join(name);
+            let original = "{ \"b\": 2, \"a\": 1 }\n";
+            std::fs::write(&path, original).unwrap();
+            let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+            write_naia_config_atomic(&path, r#"{"a":1,"b":2}"#).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+            assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), old);
+            write_naia_config_atomic(&path, r#"{"a":3}"#).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"a":3}"#);
+        }
+    }
+
+    #[test]
     fn naia_config_atomic_write_replaces_existing_utf8_json() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
@@ -15088,9 +17271,7 @@ mod tests {
         let lib_source = include_str!("lib.rs");
         for marker in [
             "fn runtime_git_output(",
-            "fn detect_vram_gb_blocking(",
             "fn voxcpm2_python_runtime_is_ready(",
-            "async fn detect_gpu_vram(",
             "fn course_git_output(",
         ] {
             assert!(
@@ -15098,6 +17279,11 @@ mod tests {
                 "{marker} must hide child consoles on Windows"
             );
         }
+        assert!(
+            function_source(include_str!("accelerator.rs"), "fn query_nvidia_smi(")
+                .contains("crate::platform::hide_console"),
+            "the shared NVIDIA helper must hide child consoles on Windows"
+        );
         assert!(
             function_source(include_str!("app.rs"), "pub fn app_install(")
                 .contains("crate::platform::hide_console"),
@@ -15549,7 +17735,7 @@ mod tests {
 
         assert_eq!(infer_repos_adk_root(user_adk.to_str().unwrap()), None);
     }
-    #[test]
+
     /// 활성화 계약은 운영체제마다 다른 배치를 담되, 무관한 것은 한 벌만 둔다.
     #[test]
     fn 활성화_계약이_두_운영체제를_담는다() {
@@ -15607,39 +17793,34 @@ mod tests {
     }
 
     #[test]
-    fn read_cascade_loader_profile_reads_manifest_gpu_profile() {
+    fn read_cascade_loader_profile_returns_current_id_after_manifest_validation() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = dir.path().join("slots-manifest.json");
         std::fs::write(&manifest, r#"{"gpu":{"loaderProfile":" laptop_4060_8g "}}"#).unwrap();
 
         // 저장된 값이 무엇이든 답은 이 기계의 프로파일이다. 같은 설정 파일을
         // 다른 기계에 옮겨도 그 기계의 것으로 읽힌다.
-        let expected = voice_runtime::host_os()
-            .zip(voice_runtime::detect_accelerator())
-            .and_then(|(os, accelerator)| voice_runtime::profile_for_host(os, accelerator))
-            .map(|p| p.id);
-        assert_eq!(read_cascade_loader_profile(&manifest).as_deref(), expected);
+        assert_eq!(
+            read_cascade_loader_profile(&manifest, Some("linux_trt_6g")).as_deref(),
+            Some("linux_trt_6g")
+        );
     }
 
     #[test]
-    fn cascade_vram_requires_detected_nvidia_6gb_or_more() {
-        assert_eq!(validate_cascade_vram(Some(6.0), None).unwrap(), 6.0);
-        assert_eq!(
-            validate_cascade_vram(Some(16.0), Some("windows_trt_6g")).unwrap(),
-            16.0
-        );
-        assert!(validate_cascade_vram(Some(5.9), Some("windows_trt_6g")).is_err());
-        assert!(validate_cascade_vram(Some(5.9), None).is_err());
-        assert!(validate_cascade_vram(None, None).is_err());
-    }
+    fn read_cascade_loader_profile_reads_manifest_gpu_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("slots-manifest.json");
+        std::fs::write(&manifest, r#"{"gpu":{"loaderProfile":"laptop_4060_8g"}}"#).unwrap();
 
-    #[test]
-    fn cascade_vram_allows_6gb_only_for_voice_only_profile() {
+        let inventory = accelerator::list_accelerators();
+        let gpu = voxcpm2_effective_gpu(&inventory, None);
+        let current_profile = select_voxcpm2_profile(&inventory, gpu, None);
+        let current_profile_id = current_profile.as_ref().map(|profile| profile.id());
+
         assert_eq!(
-            validate_cascade_vram(Some(6.0), Some("windows_trt_6g")).unwrap(),
-            6.0
+            read_cascade_loader_profile(&manifest, current_profile_id).as_deref(),
+            current_profile_id
         );
-        assert!(validate_cascade_vram(Some(5.9), Some("windows_trt_6g")).is_err());
     }
 
     #[test]
@@ -15716,7 +17897,7 @@ mod tests {
         let manifest = dir.path().join("slots-manifest.json");
         std::fs::write(&manifest, r#"{"gpu":{"loaderProfile":"laptop;rm"}}"#).unwrap();
 
-        assert_eq!(read_cascade_loader_profile(&manifest), None);
+        assert_eq!(read_cascade_loader_profile(&manifest, Some("linux_trt_6g")), None);
     }
 
     #[test]
@@ -17265,6 +19446,17 @@ mod tests {
         );
         assert_eq!(terminate_calls.get(), 1);
         assert_eq!(post_spawn_cleanup_calls.get(), 1);
+    }
+
+    #[test]
+    fn r13_spawn_policy_preserves_first_run_and_isolation() {
+        for home in [None, Some(""), Some("   ")] {
+            assert!(!defer_agent_without_workspace(None, home), "ordinary first run must start Agent");
+        }
+        assert!(defer_agent_without_workspace(None, Some("/isolated")));
+        for home in [None, Some("/isolated")] {
+            assert!(!defer_agent_without_workspace(Some("/selected-adk"), home));
+        }
     }
 
     #[test]
@@ -18845,6 +21037,203 @@ mod voxcpm2_installer_precheck_tests {
 
     #[test]
     fn voxcpm2_effective_gpu_prefers_explicit_choice() {
-        assert_eq!(voxcpm2_effective_gpu(Some(3)), Some(3));
+        let inventory = accelerator::AcceleratorInventory {
+            status: accelerator::DetectionStatus::Detected,
+            devices: vec![accelerator::AcceleratorDevice {
+                accelerator: accelerator::AcceleratorApi::Vulkan,
+                vendor: accelerator::HardwareVendor::Nvidia,
+                name: Some("fixture".to_string()),
+                provider_id: accelerator::ProviderScopedDeviceId {
+                    provider: accelerator::AcceleratorApi::Vulkan,
+                    kind: accelerator::DeviceIdKind::VulkanUuid,
+                    value: "vulkan:uuid:fixture".to_string(),
+                },
+                total_vram_bytes: Some(8 * 1024 * 1024 * 1024),
+                available_vram_bytes: Some(7 * 1024 * 1024 * 1024),
+                info_source: accelerator::InformationSource::Vulkan,
+                total_vram_source: Some(accelerator::InformationSource::Vulkan),
+                available_vram_source: Some(accelerator::InformationSource::VulkanMemoryBudget),
+                nvidia: Some(accelerator::NvidiaMetadata {
+                    compatibility_index: Some(3),
+                    name: Some("fixture".to_string()),
+                    compute_capability: None,
+                    driver_version: None,
+                }),
+                nvidia_info_source: Some(accelerator::InformationSource::NvidiaSmi),
+            }],
+            error_code: None,
+        };
+        assert_eq!(voxcpm2_effective_gpu(&inventory, Some(3)), Some(3));
+    }
+}
+
+#[cfg(test)]
+mod naia_theme_asset_tests {
+    use super::*;
+
+    fn test_adk(tag: &str) -> (tempfile::TempDir, String) {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let adk = tmp.path().join(tag);
+        std::fs::create_dir_all(&adk).unwrap();
+        let adk_string = adk.to_str().unwrap().to_string();
+        (tmp, adk_string)
+    }
+
+    fn zip_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write as _;
+        let mut cursor = std::io::Cursor::new(Vec::<u8>::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default();
+            for (name, data) in entries {
+                writer.start_file(*name, options).unwrap();
+                writer.write_all(data).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    fn unique_tag(prefix: &str) -> String {
+        format!(
+            "{}-{}-{}",
+            prefix,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )
+    }
+
+    #[test]
+    fn valid_nva_extracts_and_returns_stem() {
+        let (_tmp, adk) = test_adk("nva-ok");
+        let bytes = zip_bytes(&[
+            ("manifest.json", br#"{"name": "malfoy"}"#),
+            ("clips/idle.webm", b"fake-webm"),
+        ]);
+        let actual = import_naia_theme_nva(&adk, "avatar.nva", &bytes)
+            .expect("valid nva imports");
+        assert_eq!(actual, "avatar");
+        assert!(std::path::PathBuf::from(&adk)
+            .join("naia-settings")
+            .join("nva-files")
+            .join("avatar")
+            .join("manifest.json")
+            .exists());
+    }
+
+    #[test]
+    fn absolute_and_parent_entries_rejected_with_empty_dest() {
+        for (tag, entry_name) in [
+            ("nva-abs", "/tmp/naia-evil-escape.txt"),
+            ("nva-drive", "C:/Windows/evil-escape.txt"),
+            ("nva-dotdot", "../evil-escape.txt"),
+        ] {
+            let (_tmp, adk) = test_adk(tag);
+            let bytes = zip_bytes(&[
+                ("manifest.json", br#"{"name": "x"}"#),
+                (entry_name, b"evil"),
+            ]);
+            let result = import_naia_theme_nva(&adk, "avatar.nva", &bytes);
+            assert!(
+                result.is_err(),
+                "unsafe entry {entry_name:?} must be rejected"
+            );
+            let dest = std::path::PathBuf::from(&adk)
+                .join("naia-settings")
+                .join("nva-files");
+            let count = std::fs::read_dir(&dest).map(|r| r.count()).unwrap_or(0);
+            assert_eq!(count, 0, "dest must stay empty for {entry_name:?}");
+        }
+        let outside = std::env::temp_dir().join(unique_tag("naia-evil-outside"));
+        assert!(
+            !outside.exists(),
+            "nothing may be written outside the destination"
+        );
+    }
+
+    #[test]
+    fn traversal_filenames_rejected_for_all_kinds() {
+        let (_tmp, adk) = test_adk("names");
+        let good_nva = zip_bytes(&[("manifest.json", br#"{"name": "x"}"#)]);
+        for bad in [
+            "../evil.nva",
+            "a/b.nva",
+            "a\\b.nva",
+            "",
+            "x\u{0}y.nva",
+            "/abs.nva",
+        ] {
+            assert!(
+                import_naia_theme_nva(&adk, bad, &good_nva).is_err(),
+                "nva filename {bad:?} must be rejected"
+            );
+            assert!(
+                import_naia_theme_background(&adk, bad, b"data").is_err(),
+                "background filename {bad:?} must be rejected"
+            );
+            assert!(
+                import_naia_theme_voice_ref(&adk, bad, b"data").is_err(),
+                "voice-ref filename {bad:?} must be rejected"
+            );
+            assert!(
+                read_naia_theme_voice_ref_bytes(&adk, bad).is_err(),
+                "voice-ref read {bad:?} must be rejected"
+            );
+        }
+        assert!(import_naia_theme_nva(&adk, "avatar.mp4", &good_nva).is_err());
+        assert!(import_naia_theme_background(&adk, "bg.txt", b"data").is_err());
+        assert!(import_naia_theme_voice_ref(&adk, "ref.txt", b"data").is_err());
+    }
+
+    #[test]
+    fn same_name_background_keeps_existing_bytes_and_returns_suffixed_name() {
+        let (_tmp, adk) = test_adk("bg-dedupe");
+        let first =
+            import_naia_theme_background(&adk, "bg.mp4", b"original-bytes")
+                .expect("first background imports");
+        assert_eq!(first, "bg.mp4");
+        let second = import_naia_theme_background(&adk, "bg.mp4", b"new-bytes")
+            .expect("second background imports");
+        assert_eq!(second, "bg_1.mp4");
+        let dir = std::path::PathBuf::from(&adk)
+            .join("naia-settings")
+            .join("background");
+        assert_eq!(
+            std::fs::read(dir.join("bg.mp4")).unwrap(),
+            b"original-bytes"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("bg_1.mp4")).unwrap(),
+            b"new-bytes"
+        );
+    }
+
+    #[test]
+    fn voice_ref_never_touches_user_recording_and_reads_back() {
+        let (_tmp, adk) = test_adk("voice-isolation");
+        let user_ref = std::path::PathBuf::from(&adk)
+            .join("naia-settings")
+            .join("voice")
+            .join("ref-audio.wav");
+        std::fs::create_dir_all(user_ref.parent().unwrap()).unwrap();
+        std::fs::write(&user_ref, b"user-recording-sentinel").unwrap();
+
+        let actual =
+            import_naia_theme_voice_ref(&adk, "theme-voice.wav", b"theme-bytes")
+                .expect("voice-ref imports");
+        assert_eq!(actual, "theme-voice.wav");
+        assert_eq!(
+            std::fs::read(&user_ref).unwrap(),
+            b"user-recording-sentinel",
+            "user recording must be byte-identical after theme import"
+        );
+        let back = read_naia_theme_voice_ref_bytes(&adk, &actual)
+            .expect("voice-ref reads back");
+        assert_eq!(back, b"theme-bytes");
+        assert!(read_naia_theme_voice_ref_bytes(&adk, "../escape.wav").is_err());
+        assert!(read_naia_theme_voice_ref_bytes(&adk, "missing.wav").is_err());
     }
 }

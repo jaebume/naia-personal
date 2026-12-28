@@ -9,7 +9,7 @@ const out = path.resolve(__dirname, process.argv[2] || '.build');
 fs.mkdirSync(out); // Never merge files into a previous build or runtime.
 for (const name of fs.readdirSync(__dirname)) {
   if (/^(?:[a-z_]+\.go|go\.(?:mod|sum)|index\.html|mobile\.js|style\.css|documents\.mjs)$/.test(name)
-    && name !== 'portrait_files.go') {
+    && name !== 'portrait_files.go' && name !== 'house_stills_generated.go') {
     fs.copyFileSync(path.join(__dirname,name),path.join(out,name));
   }
 }
@@ -95,8 +95,13 @@ if (fs.existsSync(avatar)) {
     minify:true,banner:{js:'/*! '+license+' */'},legalComments:'inline',
     entryPoints:[path.join(__dirname,'portrait-client.js')],outfile:js,bundle:true,
     alias:{'@naia-avatar':avatar},platform:'browser',format:'iife',globalName:'NaiaPortrait',
-    target:'es2020',define:{PORTRAITS:JSON.stringify(meta)},charset:'utf8'
+    target:'es2020',define:{PORTRAITS:JSON.stringify(meta),
+      HOUSE_ART:JSON.stringify(require('./house-art.cjs')(require('esbuild'),avatar))},charset:'utf8'
   });
+  if (portraits && process.env.NAIA_HOUSE_STILLS==='1') {
+    require('node:child_process').execFileSync(process.execPath,[path.join(__dirname,'house-stills.cjs'),out],
+      {stdio:'inherit',windowsHide:true});
+  }
 } else {
   // Retain handling of facial tags in speech even on a text-only build.
   const src=fs.readFileSync(path.join(__dirname,'portrait-client.js'),'utf8');

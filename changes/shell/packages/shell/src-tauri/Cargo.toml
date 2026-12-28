@@ -1,17 +1,18 @@
-# Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+# Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 [package]
 name = "naia-shell"
-version = "0.2.3"
+version = "0.2.6"
 description = "Naia Shell - AI Avatar Desktop"
 authors = ["Luke"]
 edition = "2021"
 
 [features]
 default = []
+builtin-updater = ["dep:tauri-plugin-updater"]
 whisper = ["tauri-plugin-stt/whisper"]
 cuda = ["whisper", "tauri-plugin-stt/cuda"]
 # Test-only WebDriver endpoint, only enabled for an isolated acceptance build.
-webdriver-e2e = ["dep:tauri-plugin-wdio-webdriver"]
+webdriver-e2e = ["dep:tauri-plugin-wdio-webdriver", "dep:webview2-com", "dep:windows"]
 
 [lib]
 name = "naia_shell_lib"
@@ -23,6 +24,7 @@ tauri-build = { version = "2", features = [] }
 tonic-build = "0.12"
 protoc-bin-vendored = "3"
 sha2 = "0.10"
+serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["image-png", "unstable", "protocol-asset"] }
@@ -47,18 +49,21 @@ tauri-plugin-dialog = "2.6.0"
 tauri-plugin-deep-link = "2"
 tauri-plugin-store = "2"
 url = "2"
+semver = "1"
 libc = "0.2"
 dirs = "5"
 dunce = "1"
 getrandom = "0.3"
 fs2 = "0.4"
 tauri-plugin-single-instance = { version = "2.4.0", features = ["deep-link"] }
-tauri-plugin-updater = "2"
+tauri-plugin-updater = { version = "2", optional = true }
 tauri-plugin-process = "2"
 tauri-plugin-stt = { path = "plugins/tauri-plugin-stt", default-features = false }
 log = "0.4"
 env_logger = "0.11"
 zip = "2"
+tar = "0.4"
+zstd = "0.13"
 quick-xml = "0.37"
 # HTTP client for CDP health-check (tiny, no async needed here)
 ureq = { version = "2", features = ["json"] }
@@ -86,7 +91,12 @@ libc = "0.2"
 gtk = "0.18"
 webkit2gtk = "2.0"
 x11rb = { version = "0.13", features = ["allow-unsafe-code"] }
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+gdkx11 = "0.18"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_Ime"] }
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Console", "Win32_Security", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_Ime"] }
 raw-window-handle = "0.6"
+webview2-com = { version = "0.38", optional = true }
+windows = { version = "0.61", optional = true }
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }

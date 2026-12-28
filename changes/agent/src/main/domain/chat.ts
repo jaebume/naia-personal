@@ -1,8 +1,8 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // domain/chat — UC1 agent(brain) (계약 §B.1). 순수. I/O·wire 0.
 // 공유 wire 경계(H-agent)에 conform: AgentRequest=os AgentOutbound 1:1, AgentEmit=os chat-turn AgentMessage.
 
-export type ThinkingLevel = "off" | "low" | "high";
+export type ThinkingLevel = "off" | "low" | "high" | "xhigh";
 
 export interface ProviderConfig {
   readonly provider: string;
@@ -85,6 +85,7 @@ export type EnvironmentSegment =
     };
 
 export interface ChatMessage {
+  readonly appName?: string;
   readonly role: "system" | "user" | "assistant" | "tool";
   readonly content: string;
   readonly toolCalls?: readonly ToolCall[]; // assistant 전용 — UC5 도구 라운드(없으면 미설정)
@@ -169,8 +170,9 @@ export type ChannelContext =
   | {
       readonly kind: "discord";
       readonly bindingId: string;
-      readonly guildId: string;
+      readonly guildId: string | null;
       readonly channelId: string;
+      readonly parentChannelId?: string;
       readonly userId: string;
     };
 export interface GroundingRequest {
@@ -227,6 +229,7 @@ export type WireErrorCode =
 
 // ── inbound domain 폐쇄 union (os AgentOutbound 와 1:1) ──
 export interface ChatRequest {
+  readonly appName?: string;
   readonly kind: "chat";
   readonly requestId: string;
   /** 대화별 세션 id(shell localSessionId) — agent 가 transcript 를 세션 파일로 분리하는 키(FR-CONV.2). 누락 시 단일 fallback. */

@@ -1,4 +1,4 @@
-<!-- Naia Personal · Modified 2026-12-28 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0 -->
+<!-- Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0 -->
 # User Scenarios (P01) + Test Coverage Map
 
 ## UC-AGENT-RECOVERY-ORDER · 늦게 끝난 작업 다시 보기
@@ -198,7 +198,7 @@ RPC 결과에 유지 여부와 오류 진단을 반환한다. 따라서 실패�
 
 ### S-MEM-CONSOLIDATION (대화에서 사실 추출 — nextain/naia-agent#141)
 
-메모리 LLM 역할이 구성되면, 에이전트는 주기적으로(메모리 준비 완료 후 60초에 첫 실행, 이후 30분마다, 한 번에 최대 200개 에피소드) 저장된 대화 에피소드를 메모리 LLM을 사용해 원자적 사실로 변환하여 사실이 축적되고 회상되도록 한다. 추출이 실패하면 해당 에피소드를 다음 주기를 위해 보존하고 에이전트 로그(`[naia-agent] memory consolidation failed (episodes kept for retry): <cause>`)에 원인을 기록한다. 메모리 LLM이 구성되지 않았거나 `NAIA_MEMORY_CONSOLIDATION=off`인 경우 아무 것도 실행되지 않는다.
+완료 턴 저장마다 승인된 메모리 역할로 즉시 사실을 추출한다(5분 age gate를 건너뛰고, 한 번에 최대 200개 에피소드). 추출 뒤 즉시 flush하여 짧은 대화와 재시작 사이에도 사실을 유지한다. 실패는 stderr 원인과 `MEMORY_EXTRACTION_FAILED` logEntry 경고로 표시하고 원문을 보존한다. 로컬 모델 실패 시 휴리스틱으로 복구할 수 있다. 역할 미구성은 로컬 휴리스틱, 구성된 역할의 승인 콜백 누락은 추출 보류 및 `MEMORY_EXTRACTION_AUTHORIZATION_MISSING` 진단이다. `NAIA_MEMORY_CONSOLIDATION=off`이면 추출하지 않는다. 제품은 주기 타이머 대신 저장 시 정리를 사용하며 상태에 `consolidation=on-save`를 표시한다. S-MEM-SAVE-026이 재시작 회귀 시나리오다.
 
 ### S-MEM-SURFACING (작은 LLM 떠오름 — nextain/naia-shell#692)
 
@@ -451,6 +451,10 @@ ProviderPort). 옛 `<recall>` 마커·"부적절=실패" 도덕채점 폐기(SoT
 블록에 출력 토큰을 다 써버리고 **최종 답변을 한 글자도 못 내는** 일이 없어야 한다. naia-os 설정의
 "생각 표시" 토글(`enableThinking`)이 **OpenAI-compat wire 에도 반영**되어야 한다.
 
+Ollama native 요청은 셸이 보낸 `thinkingLevel`을 현재 Ollama host와 모델의 `/api/show` 응답에 맞춰
+`think`로 변환한다. 명시적 `thinking.values: [false]`만 미지원으로 처리해 이번 요청을 끄고 셸 설정 화면에
+알리며, 설정값은 유지한다. 능력 정보가 없거나 조회에 실패하면 기존 off/on 요청으로 동작한다.
+
 **근거(실측, 2026-07-14 — RTX 3080 Ti 16GB, ollama 0.32.0, Qwen3.5-9B 계열, 도구 9개):**
 
 | 구성 | 빈 답변 | 틀린 답변 |
@@ -498,6 +502,10 @@ ProviderPort). 옛 `<recall>` 마커·"부적절=실패" 도덕채점 폐기(SoT
 - **S-THINK-9 (스트림 응답 다중 형식 수용 — #149)**: OpenAI 호환 어댑터 스트림 파서는 `delta.reasoning_content`(문자열)와
   게이트웨이 바깥 형식 `delta.reasoning?.content`(문자열)를 모두 thinking 청크로 수용한다. 단일 델타에 둘 다 존재할 경우
   `reasoning_content`만 채택하여 중복을 방지한다.
+- **S-THINK-10 (Ollama 모델 능력 기반 think 변환 — #758 S5)**: Ollama provider가 현재 host·model의 `POST /api/show` 결과를
+  성공한 경우에만 프로세스 메모리에 캐시하고, 동시 조회를 합친다. named level은 정확히 일치할 때만 보내며 불리언 능력은
+  기존 off/on으로 변환한다. 정확히 `thinking.values: [false]`일 때만 think를 끄고 명시 신호를 보낸다. 누락·형식 오류·HTTP 오류·
+  timeout·fetch 거절은 기존 off/on으로 폴백하고 재시도 가능하게 둔다. Ollama 이외 provider는 영향을 받지 않는다.
 
 직교: 컨텍스트 예산(도구 스키마 미계상 / `finish` 에 잘림 사유 부재 / 잘림을 성공으로 오인)은 **별개 결함**
 (#80) 으로 분리 — 본 UC 는 "생각이 답변 예산을 잠식하는" 축만 닫는다.
@@ -741,6 +749,7 @@ Pi는 Naia gateway만 호출하며 Azure·xAI·DeepSeek 직접 키나 OpenCode f
 - **S-NAIA-PI-3 (capability rejection)**: DeepSeek로 코딩을 요청하면 Pi spawn/Azure 호출 전에 tool 미지원 이유로 실패한다.
 - **S-NAIA-PI-4 (stored login)**: 새 CLI 프로세스가 `~/.naia-agent/.env`의 Naia 키를 읽고 키 인자 없이 실행한다.
 - **S-NAIA-PI-5 (honest failure)**: 키 누락·인증 실패·모델 미지원·upstream 실패를 구분하고 비밀을 출력하지 않는다.
+- **S-NAIA-PI-6 (Motif 3)**: `motif-3`는 두 차례 live probe에서 구조화 `tool_calls` 9/10, 10/10(요청 함수 일치 8/10, 9/10)을 반환해 기준(9/10 이상)을 충족한 뒤 도구 사용 모델과 Pi 목록에 포함된다. 스트리밍 `delta.reasoning` 문자열/객체는 thinking 이벤트로 전달되고 Pi 설정은 측정된 262,144 토큰 컨텍스트를 선언한다.
 
 권위 계약과 전체 REQ/FE/TEST 매핑은
 `docs/progress/99.dev-comm/naia-account-pi-azure-contract-2026-07-30.md`이다.
@@ -769,7 +778,7 @@ Pi는 Naia gateway만 호출하며 Azure·xAI·DeepSeek 직접 키나 OpenCode f
 | FR-MEM-17 / S-MEM-EMBED-REINDEX | `src/test/memory-embedding-reindex.contract.test.ts`(ready 시 재색인 후 회상, 불일치를 빈 기억으로 주입하지 않음) |
 | FR-MEM-19 / S-MEM-REINDEX-CAUSE (재색인 실패 원인 표면화, nextain/naia-shell#681) | `src/test/memory-embedding-reindex.contract.test.ts` (failed 이벤트의 error 필드 전달·어댑터 메서드 부재 호환·compose stderr cause 출력 검증) |
 | FR-MEM-20 / S-MEM-BACKGROUND-PREP (메모리 백그라운드 준비, nextain/naia-shell#681) | `src/test/memory-preparing.contract.test.ts` (준비 중 recall 최대 2초 대기 후 MEMORY_PREPARING throw·키워드 전용 즉시 정상 회상·완료 후 정상 회상, 턴 핸들러의 색인불가 진단 주입 및 1초 미만 빠른 완료, compose 비동기 실행 및 stderr 로그 검증) |
-| FR-MEM-21 / S-MEM-CONSOLIDATION (사실 추출 주기 실행, nextain/naia-agent#141) | `src/test/memory-consolidation.contract.test.ts` (기본 off, 예약 실행 후 사실 저장, 실패 시 에피소드 보존·원인 이벤트, 종료 중 쓰기 차단, 10개 단위 분할, compose 배선), `src/test/memory-adapter-embedding.contract.test.ts` (끝 슬래시 정규화 URL, 404 시 throw) |
+| FR-MEM-21 / S-MEM-CONSOLIDATION / S-MEM-SAVE-026 (저장 시 사실 추출, nextain/naia-agent#141) | `src/test/memory-consolidation.contract.test.ts` (라이브러리 기본 off·명시 off, 예약 실행 호환, 저장 시 즉시 추출·flush, 실패·재시도·승인 누락, 가짜 HTTP/임베딩 compose 턴 4회·재시작 회상·셸 경고, 종료 중 쓰기 차단, 10개 단위 분할), `src/test/memory-adapter-embedding.contract.test.ts` (끝 슬래시 정규화 URL, 404 시 throw) |
 | FR-MEM-22 / S-MEM-SURFACING (작은 LLM 떠오름, nextain/naia-shell#692) | src/test/memory-surfacing.contract.test.ts (파싱·후보·블록·자격·Fake LLM 한국어 시나리오·시간초과·모델 없음), src/test/memory-surfacing-handler.contract.test.ts (주입·판정 제외·무회귀·예약), src/test/memory-surfacing.integration.test.ts (실 naia-memory·kb-compiler), src/test/sub-llm-provider.contract.test.ts (temperature 생략·status) |
 | FR-MEM-23~25 / S-MEM-THRESHOLD (임계치 기반 떠오름·기억 회상 도구, nextain/naia-shell#693) | `src/test/memory-surfacing-threshold.contract.test.ts` (임계치 계산·trivial 판정·임계치 필터·fail-closed·3모드 decideSurfacing·비밀 마스킹), `src/test/memory-skill.contract.test.ts` (도구 spec·query 검증·k 상한 클램프·read-touch 보존·출력 JSON 규격·점수 반올림·weak 플래그·비밀 마스킹·abort 처리), `src/test/memory-surfacing-handler.contract.test.ts` (3모드 동작·임계치 게이트·숫자 전용 진단 로그·Discord/processing 도구 제외·offered-tool 가드), `src/test/discord-entry-wiring.contract.test.ts` (배선 검증) |
 | FR-MEM-27 / 장기기억 추론 및 감정 태그 배제 | `src/test/memory-strip-tags.contract.test.ts` (핸들러 thinking 청크 배제·<think> 및 [THINK]/[THINKING] 블록 제거·미닫힘 <think> 실답변 보존·감정 태그 제거·#639 접힌 답변 메모리 보존·약속 미이행 재시도 pop·아바타 [THINKING] 스트림 정규화·[1] 및 [link](url) 보존·태그-only 시 assistant 에피소드 미저장·사용자 발화 무수정) |
@@ -778,6 +787,7 @@ Pi는 Naia gateway만 호출하며 Azure·xAI·DeepSeek 직접 키나 OpenCode f
 | UC-THINKING / S-THINK-1·2·3 / FR-THINK-1~4 | `src/test/uc-thinking.contract.test.ts` (요청 body 검증: enableThinking=false+로컬 → `reasoning_effort:"none"` / true·미지정 → 미전송 / **원격 baseUrl → 미전송**(400 회귀 방지) / `isLocalEngineBaseUrl` 순수 판별) |
 | UC-THINKING / S-THINK-4·5 / FR-THINK-5·6 (#114) | `src/test/uc1-openai-compat.contract.test.ts` — describe "#114 deepseek [THINK] 정규화" (①닫힘쌍 분리 ②미닫힘 thinking flush·text 무누출 ③청크 경계 분할 태그 ④literal [think] 트레이드오프 계약 ⑤flavor 대칭·꺾쇠 무회귀) + describe "#114 스트림 idle 데드라인" (hang → 데드라인 내 throw+reader.cancel / 연속 청크 무절단 / 기본 45s 상수) |
 | UC-THINKING / S-THINK-6~9 / FR-THINK-7~11 (#149) | `src/test/uc-thinking.contract.test.ts` (게이트웨이 off/low/high/미지정 reasoning_effort 무전송/전송, 로컬 off none 무변경, 원격 low 무전송, delta.reasoning.content 파싱 및 중복 방지, 도구 루프 reasoning_content 에코, grpc-codec thinking enum 디코드, resolveTurnThinking, threadToolRound 5인자) |
+| UC-THINKING / S-THINK-10 / FR-THINK-12 (#758 S5) | `src/test/uc1-ollama-provider.contract.test.ts` (가짜 `/api/show` named/bool/unsupported/malformed/failure/timeout fixture, think body·성공 캐시·동시 합치기·재시도) 및 `src/test/uc-thinking.contract.test.ts` (ProviderConfig→Ollama signal egress); Shell `packages/shell/e2e/ollama-settings.spec.ts` (명시 미지원 안내·설정 보존·좁은 폭/접근성) |
 | FR-CONT-MVP-1~4·9 / 개인 라디오 DJ | 계약/통합: `src/test/personal-radio-dj.contract.test.ts` (`DJ-01~08`: ended 전환 멘트→radio 검색 포함), `src/test/activity-radio-dj-bgm.contract.test.ts`(`mode=radio_dj`, 최근곡·즐겨찾기 status), `src/test/radio-dj-shell-handoff.integration.test.ts`(실 Controller+activity app adapter의 ended→전환 발화→radio play→playing 관측), `src/test/radio-dj-product-acceptance.contract.test.ts`(local tombstone 우선 Naia Memory recall), `src/test/speech-profile-runtime.integration.test.ts`(제어 사전 검증), `src/test/grpc-shutdown.contract.test.ts`(제어 ACK가 긴 작업을 기다리지 않음). 실제 Tauri: shell `71-proactive-speech-profiles.spec.ts`의 profile 저장·복원과 `94-avatar-4060-facade.spec.ts`의 A→B 교체·TRT 발화·끼어들기. |
 | FR-CONT-MVP-10 / #115 off-레이스·백오프·폴링 하한 | `src/test/personal-radio-dj.contract.test.ts` — describe "#115 radio DJ off-race·backoff·configure contract" (music_only churn 보존 / stop 후 churn start 미호출 / 동등 config·disabled 재전송 no-op / 연속실패 발화 1회+지수 백오프 단조 증가·상한 / 사용자 액션 리셋) + `src/test/activity-radio-dj-bgm.contract.test.ts` — describe "#115 BGM status 폴링 간격 하한" (주입 50ms → 1s 승격, wait ≥ 1000ms) |
 | FR-APP-6 / 앱 screenshot multimodal 전달 | `src/test/uc-app-skill.contract.test.ts`의 bounded data URI 추출·실패 격리, provider 계약 테스트의 OpenAI/Anthropic/Ollama image block 매핑, Shell `capture.rs`·`tab-skills.ts` 실제 PNG 반환 경로 |
@@ -791,7 +801,7 @@ Pi는 Naia gateway만 호출하며 Azure·xAI·DeepSeek 직접 키나 OpenCode f
 | UC-CLI / AC2·AC4 (2c 정직보고) | `src/test/uc-cli-verifier.contract.test.ts`, `uc-cli-workspace.contract.test.ts`, `uc-cli-supervisor-real-verifier.integration.test.ts` (never-throws·git classify·실 verify — Pass) |
 | V모델: UC-CLI = UC-014 (REQ-011·012 → SPEC-009·010 → TEST-F-009·010), TEST-S-014 | `docs/progress/{01..05}/INDEX.md` (orphan 0) |
 | UC-CLI / S-CLI-CHAT·S-CLI-LOGIN (S1 대화·로그인) / FR-CLI-7·8 | `src/test/cli-chat.contract.test.ts`(멀티턴 history 누적·emit→stdout·finish 재프롬프트·error 격리·login 파싱→.env 기록) + bin 실행 검증(fake provider 2턴 맥락 유지) |
-| UC-NAIA-PI / FR-CLI-9~13 | `src/test/uc-naia-pi-provider.contract.test.ts`, `uc-naia-pi-controlled.integration.test.ts`, `uc-cli-host-entry.contract.test.ts`, `uc-cli-subagent-pi.contract.test.ts`, `cli-chat.contract.test.ts` — secret-free config, exact host/spawn, stored-login env contract, 실제 Pi 0.83 Grok 도구 실행, DeepSeek analysis/tool-negative, model evidence |
+| UC-NAIA-PI / FR-CLI-9~13 | `src/test/uc-naia-pi-provider.contract.test.ts`, `uc-naia-pi-controlled.integration.test.ts`, `uc-cli-host-entry.contract.test.ts`, `uc-cli-subagent-pi.contract.test.ts`, `cli-chat.contract.test.ts`, `gateway-pricing.contract.test.ts`, `cli-manage.contract.test.ts`, `uc1-openai-compat.contract.test.ts` — Motif Pi cost/context/reasoning, live pricing overlay, CLI fallback and `delta.reasoning` stream contract, existing secret-free config and tool/provider behavior |
 | UC-CLI-MANAGE / FR-CLI-14~20 | `src/test/cli-manage.contract.test.ts`, `src/test/cli-manage-process.integration.test.ts`, `src/test/uc-cli-host-entry.contract.test.ts` — auth/config/models/doctor/session, isolated HOME, run defaults/override, secret redaction, resume, DeepSeek guard — Pass |
 | UC-APP / S-APP-1·2·3 / FR-APP-1~5 | `src/test/uc-app-skill.contract.test.ts` (등록→노출·tool call→app_tool_call emit·result→주입·timeout/취소·동시성·builtin 무회귀) [예정] |
 | UC-PERSONA-CLI / S-PERSONA-1·2 / FR-PERSONA-1·2 | `src/test/uc-persona-compose.contract.test.ts` — describe "composePersonaPrompt" (full Alpha profile→prefix·존댓말·루크·마스터·Korean 포함, emotion-tag 제외 단언) + describe "Golden case D (CLI/no avatar)" (빈 profile→"", prefix-only→base only) + describe "PersonaSourcePort (fake fs)" (실 config.json shape→매핑 PersonaProfile, 파일부재→undefined) |
@@ -1067,8 +1077,9 @@ honestly. The loop has no arbitrary two-minute ceiling and stops only at explici
 4. Private reasoning is carried separately from the final response, while code uses a language-tagged fenced Markdown block.
 5. If the model still ends a turn with only a promise ("확인해 보겠습니다", "I'll check") while real tools are offered and no tool was called in that turn, the agent re-asks it once to call the tool now or say plainly that it cannot (nextain/naia-shell#687). A normal final answer is not re-asked, and there is never more than one re-ask per turn.
 6. The model does not report a tool result (for example "the tool shows no open file") unless that tool was called in this turn and returned it.
+7. A complete final answer that ends with emoji/decoration ("있어요 ☀️☕") is not mistaken for a DeepSeek truncation: no "continue from the cut point" re-ask is sent, so the model does not restate the song intro and guidance it already gave. A genuinely cut-off final ("노래는건") is still re-asked once.
 
-Coverage: `src/test/action-execution-policy.contract.test.ts`, `src/test/action-promise-guard.contract.test.ts` plus naia-shell v0.2.2 local E2E (the #687 attended shell E2E is pending).
+Coverage: `src/test/action-execution-policy.contract.test.ts`, `src/test/action-promise-guard.contract.test.ts`, `src/test/chat-repeat-regression.contract.test.ts` plus naia-shell v0.2.2 local E2E (the #687 attended shell E2E is pending).
 
 # UC-154 — 장기 기억과 지식 저장 도구를 모델에 연다 (naia-agent#154)
 
@@ -1095,3 +1106,156 @@ Coverage: `src/test/action-execution-policy.contract.test.ts`, `src/test/action-
 | 턴 종료 자동 memory.save 실패/시간초과 시 그 사실이 logEntry 로 전달되고 조용히 성공처럼 속이지 않음 | `explicit-memory-knowledge-write.contract.test.ts` |
 | 기존 읽기 도구 (skill_memory_recall, skill_knowledge_search 등) 무회귀 유지 | `memory-skill.contract.test.ts`, `uc-knowledge.contract.test.ts` |
 
+
+
+## UC-SM-AGENT-01 — 대화에서 작은 모델로 기억을 만든다
+
+셸 UC-SM-01에 이어지는 데스크톱 후보판의 직접 확인이다. 사용할 수 있는 메인·작은 모델과 기억이 켜진 작업 공간을 준비한다. 목표 시나리오이며 후보판이 준비되기 전에는 미실시다. 기기·후보판·실제 결과를 기록한다.
+
+| 단계 | 행동 | 기대 결과와 관찰 위치 |
+|---|---|---|
+| 1 | 셸 설정에서 메인 모델을 확인하고 작은 모델을 다른 모델로 고른 뒤 저장한다. 설정을 닫고 다시 연다. | 설정의 메인·작은 모델 선택 칸에서 각각 선택이 유지된다. 기존에 별도 기억 모델이 있다면 기억 역할이 우선하므로 작은 모델 사용을 확인하려면 별도 기억 모델이 없는 작업 공간을 쓴다. |
+| 2 | 대화 화면에서 “나는 따뜻한 차를 좋아해. 너는 어떤 차를 추천해?”라고 말하고 응답을 기다린다. | 대화 화면에 응답이 보인다. |
+| 3 | 설정의 **기억(Memory)** 탭을 열어 저장된 사실 목록을 확인하고 필요하면 탭을 다시 연다. | 말한 선호가 목록에 저장되는 것이 목표다. 보이지 않으면 관찰 결과를 기록하며 저장 완료 시점을 확인할 수 없다면 미확인으로 둔다. 목록만으로 추출에 쓰인 모델이나 압축 호출은 판정할 수 없다. |
+
+실패 주입, 승인·호출 횟수, 로컬 복구, 빈 역할과 압축은 셸 UC-SM-01과 같이 자동 시험으로 확인한다. 자동 시험은 [시험 계획](requirements.md#시험-계획-및-받아들임)의 IT-SM-AGENT-01 (`src/test/smallmodel-memory.integration.test.ts`, “대화 추출과 압축이 해석된 기억 역할을 쓴다”), IT-SM-AGENT-04 (같은 파일, “추출과 압축의 실패·승인·로컬 복구를 각각 확인한다”), IT-SM-AGENT-05 (같은 파일, “재시도 후 중복 사실 없이 안전한 호출 기록을 남긴다”)다. 셸의 IT-SM-06·07도 각각 추출·압축의 실패와 복구를 검증한다.
+
+Test Coverage Map: [UT-SM-AGENT-01~03, IT-SM-AGENT-01~05, UT-SM-SHELL-THINK-01, UT-SM-AGENT-THINK-01, IT-SM-AGENT-THINK-01](requirements.md#시험-계획-및-받아들임). 셸 FR-SM.3~.7, NFR-SM.2·.3, FE-SM-01·03.
+## UC-DISCORD-STANDALONE-169 — 셸 없이 허용된 Discord 대화에 응답한다 (진행 중)
+
+사용자는 `naia-agent serve`와 전용 비밀 파이프, 명시적인 권한 설정으로 독립 호스트를 실행한다. serve는 기존 workspace와 구체적인 main provider 설정을 확인한 뒤 준비 상태를 보고하며, 누락 시 도움말에 필요한 설정을 안내하고 0이 아닌 코드로 끝난다. 서버 일반 메시지 채널은 text(0)·announcement(5), thread는 announcement/public/private thread(10·11·12)만 허용한다. 일반 채널의 `parent_id`는 category 관계이므로 thread 부모로 쓰지 않는다. thread 부모는 허용된 thread 유형에서만 검사한다. 미지원 유형은 Gateway 캐시와 runtime 모두 거부한다. DM은 캐시에 있더라도 매 메시지마다 type 1과 recipients 내 작성자 일치를 확인한다. 확인할 수 없는 READY·REST DM 항목은 신뢰 캐시로 승격하지 않으며, recipients 부재·조회 실패·그룹 DM·비허용 사용자는 거부한다. 서버 channel/thread 정보가 없거나 guild 정보가 불완전하면 REST 확인 뒤 사용한다. `THREAD_LIST_SYNC`·`GUILD_CREATE`의 바깥 guild ID를 thread metadata에 보충한다. 허용 guild·부모 채널·사용자가 모두 일치하는 멘션으로 스레드를 만들고 그 스레드의 후속 메시지는 멘션 없이 이어 간다. DM 채널·서버 스레드·사용자별 대화 문맥은 분리된다. ingress와 각 egress 쓰기에서 현재 generation authority와 process lease 소유권을 함께 확인하고, lease를 잃으면 처리와 readiness를 중단한 뒤 프로세스를 종료한다. Discord 개인 기억과 대화록의 기존 차단은 유지한다.
+
+| 시험 시나리오 | 검증 대상 |
+|---|---|
+| 허용 목록 AND, 빈 목록, 그룹/유형 미확인 DM, 봇·웹훅·자기 메시지 및 알 수 없는 스레드 부모 거부 | `src/test/discord-runtime.integration.test.ts`, `src/test/discord-gateway.contract.test.ts`, `src/test/discord-ingress-policy.contract.test.ts` |
+| DM·스레드 세션 격리, 멘션에서 스레드 생성, 중복·실패 처리 | `src/test/discord-runtime.integration.test.ts`, `src/test/discord-inbox-store.contract.test.ts`, `src/test/discord-gateway.contract.test.ts` |
+| 독립 호스트 공통 조립, stdin 토큰·상태·authority 설정 및 gRPC 비활성화 배선 | `src/test/discord-standalone-entry.contract.test.ts`, `src/test/discord-entry-wiring.contract.test.ts` |
+| Gateway 캐시/가짜 REST로 DM type·recipients와 스레드 guild·parent를 확인하고 실패 시 거부 | `src/test/discord-gateway.contract.test.ts`, `src/test/discord-standalone.integration.test.ts` |
+| 일반 채널 category parent 의미, 일반/thread 유형 allowlist, DM 매 메시지 recipient 확인, outer guild ID 보충 및 불완전 metadata REST 재확인 | `src/test/discord-gateway.contract.test.ts`, `src/test/discord-runtime.integration.test.ts`, `src/test/discord-standalone.integration.test.ts` |
+| 가짜 Gateway와 모델, REST를 통과하는 전체 흐름 및 독립 호스트의 pipe·SIGTERM·lease 탈취 fencing·workspace/provider 준비 검증 | `src/test/discord-standalone.integration.test.ts`, `src/test/discord-serve-process.integration.test.ts`, `src/test/discord-trusted-state.contract.test.ts` |
+| lease 취득 직후 SIGTERM/SIGINT, 중복 신호, 시작 상태 쓰기 예외·거절된 promise·runtime 시작 직후 예외 시 정리·상태 기록과 즉시 재시작 | `src/test/discord-serve-process.integration.test.ts` |
+| 읽기 전용 authority 디렉터리와 별도 쓰기 가능 lease, 원자적 authority 교체 및 rootless node UID 매핑 | `src/test/discord-trusted-state.contract.test.ts`, `src/test/discord-serve-process.integration.test.ts`, 컨테이너 오프라인 권한 검증 |
+| 셸 gRPC Chat·Cancel·승인·설정 회귀 | 기존 gRPC 및 Discord 배선 테스트 |
+
+
+## UC-AX-026 — Codex 공급자와 하네스 승인 (UC1·UC5·UC13 확장)
+
+사용자 지시(2026-11-03): 1인 문서·일정 승인 업무를 Codex 기반으로 시작하되 기존 모델과 공존한다.
+P01: 회사 문서를 로컬에서 읽어 초안을 작성·복구 가능한 편집할 때 반복 승인하지 않는다.
+외부 처리 전 선택된 공급자·보낼 발췌·목적지를 공개한다. 일정 초안은 자동이며 실제 캘린더 등록·초대는
+수신자·시각·시간대·내용을 보여 준 뒤 같은 보류 동작에 대한 사용자 “응/등록해/보내”로 승인한다.
+영구 삭제·결제·운영 변경은 단순 긍정 발화로 실행할 수 없다. 취소·목적지 변경은 승인을 폐기한다.
+
+P02 Test Coverage Map (P03 = FR-AX-026, 설계 = ARCHITECTURE.md §7):
+
+| 검증 | 시험 파일 | 기대 결과 |
+|---|---|---|
+| Codex exec 공급자 선택·프롬프트·토큰·정상/실패/취소 | `src/test/codex-exec-provider.contract.test.ts` | ProviderPort 정규화, 비밀 로그 없음, 조기 종료를 성공으로 보고하지 않음 |
+| 로컬 문서·일정·발송·영구삭제·결제·운영 정책 | `src/test/ax-approval-policy.contract.test.ts` | allow / conversation / code / deny 결정, 중첩 위험 중 가장 강한 승인 |
+| 실행 직전 게이트·거절·취소·미등록·인자변조 | `src/test/ax-approval-policy.contract.test.ts` | 승인 전 실행 0회, 코드 승인은 대화 승인으로 대체 불가 |
+
+범위: exec 공급자 초기판은 텍스트 추론이며 native 도구 실행을 비활성화한다. 기존 app-server 도구 경로는 유지한다.
+음성/STT 보류 결속, 캘린더 실제 연결, 모델 전송 공개·감사 영속화는 설계 및 후속 인수 대상이다.
+
+2회차 P01/P02: 사용자는 `codex-ax`를 명시적으로 선택하고 CLI 0.163.0 설치·로그인 사전 점검을 받는다.
+app-server가 등록된 로컬 읽기 도구를 반복 호출하며 미등록 shell/MCP/HTTP·변조·중복 호출은 실행되지 않는다.
+`codex-app-server-provider.contract.test.ts`에 버전 불일치/실패 무대체·native 제한·반복 시험,
+`ax-approval-policy.contract.test.ts`에 trusted registry·실행 대상 고정·우회 차단·composition 시험을 매핑한다.
+기존 모델은 AX를 켜지 않았을 때 기존 실행 경로를 유지한다.
+
+2회차 P04 보강: 실제 공용 조립기의 AX 기동·원시 MCP 미기동을 `ax-approval-policy.contract.test.ts`에서
+검증한다. CLI 카탈로그·doctor 회귀는 기존 cli-manage/cli-manage-process,
+gRPC/Discord 단일 파이프라인 보존은 discord-entry-wiring 시험에 연결한다.
+검증 수치와 실제 로그인/우회 시험 범위는 FR-AX-026 및 ARCHITECTURE §7.8에 기록했다.
+
+3회차 P01: UC-AX-026 — 사용자가 표시된 하나의 대기 효과에 직접 텍스트/확정 음성으로 “응·보내·그래”를 답한다.
+취소, 낮은 음성 신뢰, 복수 제안, 변경, 만료, 세션/작업공간 변경, 재시작, 재사용이면 실행하지 않는다.
+삭제·결제·운영 변경은 별도 검토 계획과 사람 코드 입력으로만 한 번 실행한다.
+P02: `ax-approval-policy.contract.test.ts`의 `human approval store` 그룹: broker 실행 횟수, origin, scope,
+TTL, 변경·복수·취소·재시작·코드 오입력/replay/위험 효과 말 승인 거부.
+
+4회차 P01: 기업 문서 사용자는 검증하지 않은 사용자 CLI endpoint·proxy·원격 관측 설정으로
+대화/문서가 전송되지 않아야 한다. 현재 지원 범위는 고정 CLI의 기본 OpenAI 목적지이며
+기업 endpoint는 자격·네트워크 인수 전까지 거절한다. 목적지를 몰래 기본값으로 바꾸지도 않는다.
+P02: `codex-app-server-provider.contract.test.ts` — 설정 변조 시 thread/start·turn/start 0회,
+endpoint/관측 오류에 원문·URL·키 비노출, 자식 env의 proxy/TLS override 거절, 기본 설정 회귀.
+실제 pin CLI + 합성 문서 + loopback 수신 fixture는 별도 실행 증거로 기록한다.
+
+5회차 P01/P02: 표시 완료된 승인 카드 이후 시작한 인증 입력만 host control lane에서 소비한다.
+과거 입력·다른 카드·재전송·연결 종료는 실행 0회다. AX 시험에 표시/입력 토큰 경계와 폐기를 매핑한다.
+앱 턴은 user/assistant 양쪽 appName을 JSONL에 보존한다. 재시작 reader가 태그를 복원하여
+일반 대화 history에서 제외한다. conversation-log 및 handler 계약 시험으로 검증한다.
+
+6회차 P01/P02 — UC-AX-026 connector: 로컬 문서 초안은 승인 없이, 외부 문서 발송과 일정 등록은
+표시된 payload의 사람 승인 이후에만 실행한다. 승인 일정 1건·취소 0건, IANA 시간대/offset 검증,
+동시 중복·timeout 후 조회·재시작 후 조회를 ax-approval-policy.contract.test.ts에서 가짜 HTTP 서버로 확인한다.
+기존 전체 실패는 원인/책임 경계를 기록하고 보안 benchmark claim gate를 약화하지 않는다.
+6회차 P02 추가: UC-024/REQ-022 짝 저장소 시험은 NAIA_SHELL_ROOT 경로 지정으로 같은 표본을
+읽되 누락/드리프트 실패를 유지한다. Pi runtime closure 시험은 node: 접두어 전용 builtin을
+Node 공식 isBuiltin 판정으로 인식하고 나머지 의존성 closure 검증을 유지한다.
+6회차 전체 회귀 후속: Discord serve의 설정 누락 프로세스는 부하 중에도 10초 안에 exit=1 및
+workspace_unconfigured/provider_unconfigured를 반환해야 한다. 기존 1초 대기는 다른 전체 시험과
+겹칠 때 조기 실패하여 두 경계의 대기만 늘리고 오류/exit 단언은 유지한다.
+6회차 전체 오류 후속: uc-naia-pi-controlled 가짜 gateway는 POST /v1/chat/completions만 JSON으로
+파싱하고 가격 조회 등 그 외 요청은 404로 끝낸다. 도구 write·모델/usage 단언은 유지한다.
+
+7회차 P01/P02 — 합성 기업 문서를 host 소유 저장소에 명시적 만료 시각으로 보관한다.
+만료 경계부터 읽기 불가, 삭제 후 존재 조회로 실제 제거를 확인하고 원문 없는 감사 사건만 남긴다.
+삭제/감사 실패는 성공으로 보고하지 않는다. 승인된 call의 digest와 실제 효과를 host가 조회하여
+영수증을 대조하며 불일치·검증 실패는 미결이다. 모델에는 원격 영수증 대신 불투명 참조만 보낸다.
+`ax-approval-policy.contract.test.ts`에 보존 경계·삭제 잔류·감사 실패·영수증 불일치·합성 비밀 누출을 매핑한다.
+7회차 시험 환경: 고정 issue-team/multi-issue benchmark의 빌드 임시 경로도 OS tmpdir
+(TMPDIR로 실행 폴더 tmp 지정)를 따른다. 외부 dist의 패키지 해석은 전용 node_modules 링크로
+유지한다. frozen sourceRevision·증거 비교 단언은 유지한다.
+
+## UC-AX-026 r8 — 데이터 홈 메모 이관 (P01/P02)
+4060 사용자는 NAIA_HOME으로 선택한 데이터 홈에 메모를 보존한다. 명시 NAIA_MEMO_PATH가 우선하며 공백 설정은 미설정으로 취급한다. 옛 ~/.naia-agent/memos.json은 대상 부재 시 배타적으로 복사하고 원본을 보존한다. 기존 대상은 덮어쓰거나 합치지 않는다.
+Test Coverage Map: src/test/uc5-file-memo.contract.test.ts의 데이터 홈 경로/이관 그룹 — POSIX·Windows drive/UNC, 기존 대상, 명시 override, 재시작, 복사 오류 및 실제 런타임 memo save/list/get 검증. P04는 이번 실행 기록, P05는 독립 검수 전 In review.
+
+### UC-AX-026 r9 — 셸 승인 adapter 인수
+사용자는 표시된 목적지·내용을 확인한 뒤 직접 캡처한 입력으로 한 번 승인한다. 인증 origin 위조·인증 장애·scope 변경·재사용은 효과 0회여야 한다. 코드 승인은 별도 비공개 present 인자에만 전달한다.
+Test Coverage Map: `ax-approval-policy.contract.test.ts`의 r9 paired shell adapter 그룹은 읽기 전용 셸 초안을 실제 Agent control lane과 연결해 ACK/capture/submit·취소·종료·코드·음성 경계를 검사한다. `pi-cost-comparison-runner.contract.test.ts`는 현 빌드 합성 analyzer와 고정 계약 거절을 구분한다.
+r9 Test Coverage Map 추가: `multi-issue-benchmark.contract.test.ts`, `issue-team-benchmark.contract.test.ts`는 현재 입력 provenance로 재생성한 결정론 산출물을 새 dist 빌드와 대조하며 기존 hard gate 반례 검사를 유지한다.
+r9 취소 회귀: `uc-cli-subagent-shell.contract.test.ts` AC1은 실제 자식의 SIGTERM handler 준비 ACK 후 취소하여 서버 부하 중에도 SIGKILL 에스컬레이션을 검사한다. 고정 sleep으로 준비를 추정하지 않는다.
+
+### UC-AX-026 r10 — 승인 목적지와 수신 대조 (P01/P02)
+사용자가 목적지·본문 전체 카드 표시 후 직접 승인하면 trusted host executor가 그 snapshot만 전송한다.
+호출자가 승인 대기 중 목적지/본문을 바꿔도 수신 값은 표시한 값과 같아야 한다. 거절·표시 ACK 없음·
+편집 무효화·종료에는 승인/미승인 수신 서버 모두 0회다. P02: `ax-approval-policy.contract.test.ts`
+의 r10 loopback 수신 대조와 `codex-app-server-provider.contract.test.ts`의 config/env 차단,
+`uc5-file-memo.contract.test.ts`의 기존 경로/원본 보존 회귀. 기기 명령·실기 판정은 준 인수 문서로 넘긴다.
+
+
+## S-MEM-SAVE-026 — 즉시 사실 저장과 재시작 회상 (2026-11-04)
+대화 A에서 사용자가 개인 정보를 네 번 말하면 각 완료 턴 저장에서 5분 대기 없이 사실을 추출한다.
+프로세스를 종료한 뒤 같은 워크스페이스로 재시작하고 새 대화 B에서 질문하면 영속 사실을 회상한다.
+추출 실패 시 원문은 재시도 가능하게 보존하고 stderr 원인 및 셸 표시용 logEntry 경고를 남긴다.
+기록과 ReloadSettings 상태는 consolidation=on-save/off로 실제 저장 시 동작을 표시한다.
+P02 Test Coverage Map: `memory-consolidation.contract.test.ts` — 가짜 OpenAI 호환 HTTP 서버·임베딩,
+실 compose → ChatTurnHandler 완료 턴 네 번 → close/recompose → 새 대화 회상, 추출 실패와 복구, 명시 off.
+
+
+### UC-B2C-026-R17 — 대화 사이 기억 (#792)
+대화 A에서 “내 할 일은 제안서 작성”, “다음 주 보라 님 답사 간다”라고 말한다. 기억 목록에 사실이 표시되고 셸을 다시 켠 뒤 새 대화 B의 “내 할 일 뭐였지?”에 저장한 사실로 답한다. 작은 LLM 미설정/접속 실패는 메인 두뇌로 대체하며 설정에서 알린다. 임베딩 없음은 경고와 로컬 주소 설정 길을 제공하고 제한된 키워드 회상으로 동작한다. 기억 목록은 정리 대기 건수를 표시한다. Linux 비밀 저장 도구 누락은 쉬운 말로 복구를 안내한다.
+
+| Test Coverage Map — R17 | 검증 |
+|---|---|
+| 저장→사실 추출→재시작→새 대화 | 실제 memory adapter + 가짜 LLM/임베딩, 최근 사실·오류 재시도 |
+| 설정 기본/빈 값/진행/성공/접속 실패 | SmallLlmSection 컴포넌트와 실 브라우저, 값 저장·메인 대체 표시 |
+| 기억 빈 목록/정리 대기/완료/오류 | SettingsTab, Rust 읽기, 키보드·ARIA·360/1100px UX |
+| Linux 저장 실패 | .deb libsecret-tools, AppImage 기동 검사, 쉬운 말 오류 |
+
+R17 검증 연결: `memory-role-summarizer.contract.test.ts`(재개방 및 대화 처리기), `uc1-memory-process.integration.test.ts`(실 프로세스 재시작, 임베딩 없음/가짜 임베딩), `memory-settings.spec.ts`(360/1100px 빈 목록·대기·성공·오류 복구·로컬 임베딩 설정), `SmallLlmSection.test.tsx`, `linux-media.test.ts`, Rust `r17_pending_tests`. 설치된 준 3090 모델 자체의 정확도와 실 장치 인수는 별도이며 자동 시험의 가짜 답변을 실 모델 품질로 해석하지 않는다.
+
+R17: 메인 로컬 모델로 사실을 뽑는 저장 단계는 최대 30초로 제한하며, 실패한 대화는 다음 저장 때 재시도한다. 대화 생성·회상 제한은 유지한다.
+
+R17 검증 짝: memory `ab1f8002d31bffacf4779760eda727cc57a658a8` (기존 e8cbd6f에서 전송 주입만 추가), 0.1.4. 요청별 훅은 생성자+AsyncLocalStorage로 연결하며 전역 fetch 교체가 없다. 이 정확한 소스 조합으로 관련290개와 실제 gRPC 종료·재기동 두 경우가 통과했다.
+
+R18 (#792 P01–P05): 904878e 위에 R17을 통합한다. Memory ab1f800의 생성자 훅+AsyncLocalStorage로 요청 extractor/summarizer를 전달하며 명시 off, 승인 누락 원문 보존, 오류 원인 전달, on-save 표시 및 삭제 검증기를 유지한다. 회귀는 memory-consolidation, memory-role-summarizer, uc1-memory-process (실 SIGTERM/재시작·사실>0·대기0), 전체 시험으로 검증한다.
+
+
+## Naia Personal 0.2.6 · 2026-12-28
+
+UC-PERSONAL-026 사용자는 기존 집 구성과 아바타, 대화와 기억, 로컬 음성 및 모바일 접속을 유지한 채 셸과 에이전트의 지정 버전을 함께 적용하고 실패 시 복구할 수 있다.
+
+Test Coverage Map · UC-PERSONAL-026 → 개인 기능 회귀 검사, 패키지 짝 검증, 격리 UI, 배포 전후 버전 및 프로세스 확인.

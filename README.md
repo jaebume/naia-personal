@@ -2,14 +2,16 @@
 
 한국어 음성 대화, 모바일 접속, 채팅 작업 상태를 위한 개인용 Naia 변경본입니다. Nextain의 공식 릴리스와 별도로 관리하는 소스 저장소입니다.
 
+현재 기준은 2026년 12월 28일에 통합한 **Naia Shell 0.2.6 개발판**입니다. 정식 릴리스 태그가 나오기 전의 소스이므로 아래 커밋을 사용하세요. PC와 모바일의 집 구성, 초대된 아바타, 작업 표시를 유지하며 설정 파일 저장에 실패하면 배포 종료 요청을 보류합니다.
+
 ## 원본과 변경 이력
 
 | 프로젝트 | 원본 커밋 | 수정 내역 |
 | --- | --- | --- |
-| [Nextain / naia-shell](https://github.com/nextain/naia-shell) | [ebbcc67](https://github.com/nextain/naia-shell/commit/ebbcc67bebbec949851de6be52f9e31377b19d04) | 플로팅 대화창, 발화 동작과 표정, 첨부, 긴 응답 상태 및 재조회, Windows 빌드 |
-| [Nextain / naia-agent](https://github.com/nextain/naia-agent) | [53f0d88](https://github.com/nextain/naia-agent/commit/53f0d887132cb31df2ea079a236945e10912a7f1) | 사진·문서 처리, Codex 작업과 하위 작업 이벤트, 중복 요청 방지 및 결과 복구 |
+| [Nextain / naia-shell](https://github.com/nextain/naia-shell) | [1c9edff](https://github.com/nextain/naia-shell/commit/1c9edffe9189a4558b33459079dbc34f536e3061) | 나이아의 집, 플로팅 대화창, 발화 동작과 표정, 첨부, 긴 응답 상태 및 재조회, Windows 빌드 |
+| [Nextain / naia-agent](https://github.com/nextain/naia-agent) | [bfa2aa9](https://github.com/nextain/naia-agent/commit/bfa2aa956fc356b50f853c03316faf1b773d0f9e) | 사진·문서 처리, Codex 작업과 하위 작업 이벤트, 중복 요청 방지 및 결과 복구 |
 
-이 저장소에는 `changes` 아래 수정·추가된 파일과 `upstream.json`에 고정한 커밋 및 파일별 SHA-256을 보관합니다. 원본 커밋과 이전 변경 이력은 각 프로젝트에서 추적합니다. 2026-12-26 변경 파일에는 변경일과 Nextain 출처를 표시했습니다. 개인 작업 기록과 원본에 포함된 변경 없는 파일은 다시 게시하지 않습니다.
+이 저장소에는 `changes` 아래 수정·추가된 파일과 `upstream.json`에 고정한 커밋 및 파일별 SHA-256을 보관합니다. 원본 커밋과 이전 변경 이력은 각 프로젝트에서 추적합니다. 원본을 수정한 파일에는 변경일과 Nextain 출처를 표시했습니다. 개인 작업 기록과 원본에 포함된 변경 없는 파일은 다시 게시하지 않습니다.
 
 ## 소스 복원
 
@@ -28,8 +30,9 @@ python -I -B companion/check_reliability.py
 ### 데스크톱 빌드 시 주의 사항
 
 - 각 원본 README의 의존성과 빌드 절차를 따릅니다. 현재 실행 중인 프로그램은 별도 로컬 Windows x64 빌드입니다. 새 PC에서 실행하려면 원본 런타임과 의존성이 필요합니다.
-- 셸 빌드에는 변경 없는 원본 `naia-agent` 53f0d88을 별도 체크아웃해 그 안의 `src/main/adapters/grpc`를 `NAIA_AGENT_PROTO_DIR`로, `scripts/builds/agent-stdio-entry.mjs`를 `NAIA_AGENT_SCRIPT`로 사용합니다. 번들에 들어가는 시작 스크립트는 해당 체크아웃과 줄바꿈까지 같아야 합니다.
-- 원본 의존성을 준비한 후 `node progress-stage.cjs`를 실행하면 변경한 에이전트 모듈만 변환합니다. 기존 에이전트의 의존성과 나머지 모듈을 유지한 채 해당 파일을 교체하세요. `progress-rpc.cjs`는 윈도우의 기존 로컬 런타임을 이용한 격리 통신 시험입니다.
+- 셸 빌드에는 변경 없는 원본 `naia-agent` bfa2aa9를 별도 체크아웃해 그 안의 `src/main/adapters/grpc`를 `NAIA_AGENT_PROTO_DIR`로, `scripts/builds/agent-stdio-entry.mjs`를 `NAIA_AGENT_SCRIPT`로 사용합니다. 번들에 들어가는 시작 스크립트는 해당 체크아웃과 줄바꿈까지 같아야 합니다.
+- 0.2.3에서 올릴 때는 셸과 수정한 에이전트 전체를 함께 빌드합니다. 위의 두 고정 커밋에 맞춰 gRPC 정의, 브리지, BGM 서비스, 실행 의존성도 함께 준비하세요. 로컬 검증에 사용한 `naia-memory` 0.1.4의 커밋은 `ab1f8002d31bffacf4779760eda727cc57a658a8`입니다. `progress-stage.cjs`는 일부 모듈만 변환하므로 버전 업그레이드에는 사용할 수 없습니다.
+- 설치 전 대화와 기억을 별도로 백업하고 앱에서 설정 저장을 확인한 뒤 정상 종료합니다. 복구할 때도 셸과 에이전트를 같은 버전 조합으로 되돌리세요. `progress-rpc.cjs`는 Windows의 기존 로컬 런타임을 이용한 격리 통신 시험입니다.
 - PC에서는 작업을 30초마다 확인합니다. 같은 에이전트 프로세스 안에서 최근 완료 32건을 최대 1시간 보관하며 결과 복구는 텍스트 128,000자까지 지원합니다. 백그라운드 버튼은 화면을 접습니다. 중단을 요청해도 이미 처리된 외부 작업이 취소되지는 않습니다.
 - 모바일은 등록 기기의 최근 작업 한 건을 유지합니다. PC 서버를 종료하면 상태가 사라집니다. 새 활동 없이 5분이 지나거나 총 1시간이 되면 중단합니다. 모바일 자체의 셸 실행과 하위 에이전트 실행은 비활성 상태로 유지합니다.
 

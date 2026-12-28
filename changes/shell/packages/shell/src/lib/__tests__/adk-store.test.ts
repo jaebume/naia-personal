@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,7 @@ vi.mock("../secure-store", () => ({
 }));
 
 import {
+	bootstrapAdkPath,
 	applyModelSelectionToConfig,
 	applyWorkspaceConfigToLocal,
 	beginNaiaConfigHydration,
@@ -47,11 +48,20 @@ import {
 	resetNaiaPersistedSettings,
 	setAdkPath,
 	toAssetUrl,
+	toLocalBlobUrl,
 	writeAgentKeyStrict,
 	writeNaiaConfig,
 	writeNaiaConfigAtPath,
 	writeNaiaUiConfig,
 } from "../adk-store";
+import { mergeBootConfig } from "../config";
+import { buildSystemPrompt } from "../persona";
+import {
+	WEB_BACKGROUND_ASSETS,
+	WEB_NVA_ASSETS,
+	WEB_VRM_ASSETS,
+	setWebAssetsModeForTests,
+} from "../web-runtime/web-assets";
 
 // ── UC-MODEL-SELECT cross-seam contract ─────────────────────────────────────────
 // Regression guard for 2026-06-17: UI model selection MUST become the agent's
@@ -221,7 +231,9 @@ describe("setAdkPath native binding", () => {
 			resolveRebind();
 			await rebinding;
 			expect(getAdkPath()).toBe(WIN_ADK);
-			expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}")).toMatchObject({
+			expect(
+				JSON.parse(localStorage.getItem("naia-config") ?? "{}"),
+			).toMatchObject({
 				workspaceRoot: WIN_ADK,
 				provider: "ollama",
 				model: "existing-model",
@@ -424,6 +436,100 @@ describe("listNaiaAssets", () => {
 	});
 });
 
+// ── listNaiaAssets / toLocalBlobUrl (웹판: dist 번들 카탈로그) ─────────────────
+// 데스크톱 invoke 경로를 타지 않고 번들 URL을 그대로 돌려준다.
+
+describe("web bundled assets (WO-03)", () => {
+	afterEach(() => {
+		setWebAssetsModeForTests(null);
+	});
+
+	it("lists bundled VRM URLs without invoke in web mode", async () => {
+		setWebAssetsModeForTests(true);
+		const result = await listNaiaAssets("vrm-files");
+		expect(result).toEqual(WEB_VRM_ASSETS.map((asset) => asset.url));
+		expect(mockInvoke).not.toHaveBeenCalled();
+	});
+
+	it("lists bundled background URLs (including live MP4 videos) without invoke in web mode", async () => {
+		setWebAssetsModeForTests(true);
+		const result = await listNaiaAssets("background");
+		expect(result).toEqual(WEB_BACKGROUND_ASSETS.map((asset) => asset.url));
+		expect(result).toContain("/backgrounds/naia-starlight-lake-live.mp4");
+		expect(result).toContain("/backgrounds/naia-rainy-studio-live.mp4");
+		expect(mockInvoke).not.toHaveBeenCalled();
+	});
+
+	it("lists 5 bundled NVA names without invoke in web mode", async () => {
+		setWebAssetsModeForTests(true);
+		const result = await listNaiaAssets("nva-files");
+		expect(result).toEqual([
+			"naia",
+			"jina",
+			"jina-anime",
+			"minho",
+			"minho-anime",
+		]);
+		expect(result).toEqual(WEB_NVA_ASSETS);
+		expect(mockInvoke).not.toHaveBeenCalled();
+	});
+
+	it("returns empty arrays for non-bundled subdirs in web mode", async () => {
+		setWebAssetsModeForTests(true);
+		await expect(listNaiaAssets("bgm-musics")).resolves.toEqual([]);
+		expect(mockInvoke).not.toHaveBeenCalled();
+	});
+
+	it("returns bundled/remote URLs as-is in web mode", async () => {
+		setWebAssetsModeForTests(true);
+		await expect(
+			toLocalBlobUrl("/backgrounds/naia-dawn-city-uhd.webp"),
+		).resolves.toBe("/backgrounds/naia-dawn-city-uhd.webp");
+		await expect(toLocalBlobUrl("/avatars/03-OL_Woman.vrm")).resolves.toBe(
+			"/avatars/03-OL_Woman.vrm",
+		);
+		await expect(toLocalBlobUrl("avatars/03-OL_Woman.vrm")).resolves.toBe(
+			"/avatars/03-OL_Woman.vrm",
+		);
+		expect(mockInvoke).not.toHaveBeenCalled();
+	});
+
+	it("propagates storage errors from the web background list instead of hiding them", async () => {
+		setWebAssetsModeForTests(true);
+		const quota = new DOMException("full", "QuotaExceededError");
+		vi.stubGlobal("navigator", {
+			storage: {
+				getDirectory: async () => {
+					throw quota;
+				},
+			},
+		});
+		try {
+			await expect(listNaiaAssets("background")).rejects.toBe(quota);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("keeps the bundled list when the web background folder is simply absent", async () => {
+		setWebAssetsModeForTests(true);
+		vi.stubGlobal("navigator", {
+			storage: {
+				getDirectory: async () => {
+					throw new DOMException("missing", "NotFoundError");
+				},
+			},
+		});
+		try {
+			await expect(listNaiaAssets("background")).resolves.toEqual(
+				WEB_BACKGROUND_ASSETS.map((asset) => asset.url),
+			);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+});
+
 // ── readNaiaConfig / writeNaiaConfig ──────────────────────────────────────────
 
 describe("readNaiaConfig", () => {
@@ -488,7 +594,11 @@ describe("writeNaiaConfig", () => {
 			command === "read_naia_ui_config" ? "" : undefined,
 		);
 
-		await writeNaiaConfig({ provider: "openai", model: "gpt-4o" });
+		await writeNaiaConfig({
+			provider: "openai",
+			model: "gpt-4o",
+			locale: "en",
+		});
 
 		expect(mockInvoke).toHaveBeenCalledWith("write_naia_config", {
 			adkPath: WIN_ADK,
@@ -496,13 +606,96 @@ describe("writeNaiaConfig", () => {
 				{
 					provider: "openai",
 					model: "gpt-4o",
+					locale: "en",
 					NAIA_MAIN_PROVIDER: "openai",
 					NAIA_MAIN_MODEL: "gpt-4o",
+					NAIA_LOCALE: "en",
 				},
 				null,
 				2,
 			),
 		});
+	});
+
+	it("migrates a stale locale out of ui-config when saving agent locale", async () => {
+		await setAdkPath(WIN_ADK);
+		mockInvoke.mockImplementation(async (command: string) => {
+			if (command === "read_naia_ui_config") return '{"locale":"ko"}';
+			if (command === "detect_gpu_vram") return null;
+			return undefined;
+		});
+
+		await writeNaiaConfig({ provider: "gemini", locale: "en" });
+
+		const configCall = mockInvoke.mock.calls.find(
+			([command]) => command === "write_naia_config",
+		)!;
+		const uiCall = mockInvoke.mock.calls.find(
+			([command]) => command === "write_naia_ui_config",
+		)!;
+		expect(JSON.parse((configCall[1] as { json: string }).json).locale).toBe(
+			"en",
+		);
+		expect(JSON.parse((uiCall[1] as { json: string }).json)).not.toHaveProperty(
+			"locale",
+		);
+	});
+
+	it("keeps the legacy UI locale until an agent locale replaces it", async () => {
+		await setAdkPath(WIN_ADK);
+		mockInvoke.mockImplementation(async (command: string) => {
+			if (command === "read_naia_ui_config") return '{"locale":"ko"}';
+			if (command === "detect_gpu_vram") return null;
+			return undefined;
+		});
+
+		await writeNaiaConfig({ provider: "gemini" });
+
+		const uiCall = mockInvoke.mock.calls.find(
+			([command]) => command === "write_naia_ui_config",
+		)!;
+		expect(JSON.parse((uiCall[1] as { json: string }).json).locale).toBe("ko");
+	});
+
+	it("removes a legacy UI locale only when the agent config has its locale", async () => {
+		await setAdkPath(WIN_ADK);
+		mockInvoke.mockImplementation(async (command: string) => {
+			if (command === "read_naia_config") return '{"locale":"en"}';
+			if (command === "read_naia_ui_config") return '{"locale":"ko"}';
+			return undefined;
+		});
+
+		await writeNaiaUiConfig({ theme: "dark" });
+
+		const uiCall = mockInvoke.mock.calls.find(
+			([command]) => command === "write_naia_ui_config",
+		)!;
+		expect(JSON.parse((uiCall[1] as { json: string }).json)).not.toHaveProperty(
+			"locale",
+		);
+	});
+
+	it("round-trips the locale save payload through boot merge and persona language", async () => {
+		await setAdkPath(WIN_ADK);
+		mockInvoke.mockImplementation(async (command: string) => {
+			if (command === "read_naia_ui_config") return '{"locale":"ko"}';
+			if (command === "detect_gpu_vram") return null;
+			return undefined;
+		});
+
+		await writeNaiaConfig({ provider: "gemini", locale: "en" });
+
+		const writeCall = mockInvoke.mock.calls.find(
+			([command]) => command === "write_naia_config",
+		)!;
+		const persistedPayload = JSON.parse(
+			(writeCall[1] as { json: string }).json,
+		) as Record<string, unknown>;
+		const boot = mergeBootConfig(null, persistedPayload, { locale: "ko" });
+		expect(boot?.locale).toBe("en");
+		expect(
+			buildSystemPrompt(undefined, { locale: String(boot?.locale) }),
+		).toContain("IMPORTANT: Respond in English.");
 	});
 
 	it("persists config, UI config, slots manifest, then reloads the agent in order", async () => {
@@ -539,7 +732,7 @@ describe("writeNaiaConfig", () => {
 		expect(mockInvoke).toHaveBeenCalledWith("reload_agent_settings");
 	});
 
-	it("rejects visibly when the running agent cannot apply memory settings", async () => {
+	it("reports running-agent reload failure after committing the config", async () => {
 		await setAdkPath(WIN_ADK);
 		mockInvoke.mockImplementation(async (command: string) => {
 			if (command === "read_naia_ui_config") return "{}";
@@ -552,7 +745,44 @@ describe("writeNaiaConfig", () => {
 
 		await expect(
 			writeNaiaConfig({ provider: "openai", model: "gpt-4o" }),
-		).rejects.toThrow("previous memory retained");
+		).rejects.toThrow(
+			"Settings were saved, but the running Agent could not reload them",
+		);
+		expect(mockInvoke).toHaveBeenCalledWith(
+			"write_naia_config",
+			expect.objectContaining({
+				json: expect.stringContaining('"model": "gpt-4o"'),
+			}),
+		);
+	});
+
+	it("treats native available:false as a normal stopped-agent state", async () => {
+		await setAdkPath(WIN_ADK);
+		mockInvoke.mockImplementation(async (command: string) => {
+			if (command === "read_naia_ui_config") return "{}";
+			if (command === "detect_gpu_vram") return null;
+			if (command === "reload_agent_settings")
+				return {
+					available: false,
+					memoryReloaded: false,
+					memoryStatus: "next_start",
+				};
+			return undefined;
+		});
+
+		await expect(
+			writeNaiaConfig({ provider: "gemini", locale: "en" }),
+		).resolves.toBeUndefined();
+		const configWrite = mockInvoke.mock.calls.find(
+			([command]) => command === "write_naia_config",
+		);
+		const persisted = JSON.parse(
+			(configWrite?.[1] as { json: string }).json,
+		) as Record<string, unknown>;
+		expect(persisted.locale).toBe("en");
+		// The next Agent spawn reads this file through the same boot merge path.
+		expect(mergeBootConfig(null, persisted, null)?.locale).toBe("en");
+		expect(mockInvoke).toHaveBeenCalledWith("reload_agent_settings");
 	});
 
 	it("rejects visibly when the primary config write fails and stops the transaction", async () => {
@@ -572,12 +802,10 @@ describe("writeNaiaConfig", () => {
 			mockInvoke.mock.calls
 				.filter(([command]) => command !== "write_naia_path_cache")
 				.map(([command]) => command),
-		).toEqual([
-			"write_naia_config",
-		]);
+		).toEqual(["write_naia_config"]);
 	});
 
-	it("rejects visibly when the paired UI config write fails", async () => {
+	it("keeps the committed config when the paired UI config write fails", async () => {
 		await setAdkPath(WIN_ADK);
 		mockInvoke.mockImplementation(async (command: string) => {
 			if (command === "read_naia_ui_config") return "";
@@ -589,7 +817,7 @@ describe("writeNaiaConfig", () => {
 
 		await expect(
 			writeNaiaConfig({ provider: "openai", model: "gpt-4o" }),
-		).rejects.toThrow("ui-config write failed");
+		).resolves.toBeUndefined();
 		expect(
 			mockInvoke.mock.calls
 				.filter(([command]) => command !== "write_naia_path_cache")
@@ -598,6 +826,10 @@ describe("writeNaiaConfig", () => {
 			"write_naia_config",
 			"read_naia_ui_config",
 			"write_naia_ui_config",
+			"frontend_log",
+			"detect_gpu_vram",
+			"write_slots_manifest",
+			"reload_agent_settings",
 		]);
 	});
 
@@ -630,17 +862,19 @@ describe("writeNaiaConfig", () => {
 			([command]) => command === "write_naia_config",
 		);
 		expect(configWrites).toHaveLength(2);
-		expect(configWrites.map(([, args]) => (args as { adkPath: string }).adkPath)).toEqual([
-			WIN_ADK,
-			WIN_ADK,
-		]);
 		expect(
-			configWrites.map(([, args]) => JSON.parse((args as { json: string }).json).model),
+			configWrites.map(([, args]) => (args as { adkPath: string }).adkPath),
+		).toEqual([WIN_ADK, WIN_ADK]);
+		expect(
+			configWrites.map(
+				([, args]) => JSON.parse((args as { json: string }).json).model,
+			),
 		).toEqual(["first", "second"]);
 
 		const pairedWrites = mockInvoke.mock.calls.filter(
 			([command]) =>
-				command === "write_naia_ui_config" || command === "write_slots_manifest",
+				command === "write_naia_ui_config" ||
+				command === "write_slots_manifest",
 		);
 		expect(pairedWrites).toHaveLength(4);
 		expect(
@@ -658,7 +892,9 @@ describe("writeNaiaConfig", () => {
 		completeNaiaConfigHydration();
 		await pendingWrite;
 		expect(
-			mockInvoke.mock.calls.some(([command]) => command === "write_naia_config"),
+			mockInvoke.mock.calls.some(
+				([command]) => command === "write_naia_config",
+			),
 		).toBe(false);
 	});
 
@@ -689,6 +925,45 @@ describe("writeNaiaConfig", () => {
 		expect(
 			JSON.parse((configWrites[0]?.[1] as { json: string }).json).model,
 		).toBe("selected-adk-model");
+	});
+
+	it("keeps max thinking levels when persisting the agent config", async () => {
+		await setAdkPath(WIN_ADK);
+		await writeNaiaConfigAtPath(
+			{
+				provider: "nextain",
+				model: "deepseek-v4.1-flash",
+				llmRoles: {
+					main: {
+						provider: "nextain",
+						model: "gpt-6-luna",
+						thinkingLevel: "max",
+					},
+					sub: {
+						provider: "nextain",
+						model: "deepseek-v4.1-flash",
+						thinkingLevel: "low",
+					},
+				},
+				mainModelThinkingLevels: {
+					'["nextain","gpt-6-luna"]': "max",
+				},
+			},
+			WIN_ADK,
+		);
+
+		const configWrites = mockInvoke.mock.calls.filter(
+			([command]) => command === "write_naia_config",
+		);
+		expect(configWrites).toHaveLength(1);
+		const agentJson = JSON.parse(
+			(configWrites[0]?.[1] as { json: string }).json,
+		);
+		expect(agentJson.llmRoles?.main?.thinkingLevel).toBe("max");
+		expect(agentJson.llmRoles?.sub?.thinkingLevel).toBe("low");
+		expect(agentJson.mainModelThinkingLevels).toEqual({
+			'["nextain","gpt-6-luna"]': "max",
+		});
 	});
 
 	it("does not borrow the newly selected ADK credential for a queued old-path manifest", async () => {
@@ -955,10 +1230,11 @@ describe("writeNaiaUiConfig (UI 정체성만 ui-config.json 으로 분리)", () 
 			naiaKey: "secret", // 시크릿 → 제외
 			vrmModel: "a.vrm", // UI 정체성 → 저장
 			theme: "ocean", // UI 설정 → 이제 저장됨(이전엔 제외됐다)
+			uiFontScale: "xlarge", // 글자 크기(UC-UI-FONT-SCALE-20261105) → 저장
 			vllmTtsHost: "http://localhost:22600", // 로컬 보이스 호스트 → 저장(회귀 대상)
 			appPosition: "left", // 앱 레이아웃 → 저장
 			bgmVolume: 0.5, // BGM 볼륨 → 저장
-			locale: "ko", // 로케일 → 저장
+			locale: "ko", // agent config 에서 관리
 			uiPreferences: { chatMode: "app" }, // grouped shell preferences → 저장
 		});
 		const [, arg] = mockInvoke.mock.calls.find(
@@ -968,10 +1244,11 @@ describe("writeNaiaUiConfig (UI 정체성만 ui-config.json 으로 분리)", () 
 		// 저장돼야 할 UI 설정 (회귀 방지 핵심)
 		expect(written.vrmModel).toBe("a.vrm");
 		expect(written.theme).toBe("ocean");
+		expect(written.uiFontScale).toBe("xlarge");
 		expect(written.vllmTtsHost).toBe("http://localhost:22600");
 		expect(written.appPosition).toBe("left");
 		expect(written.bgmVolume).toBe(0.5);
-		expect(written.locale).toBe("ko");
+		expect(written).not.toHaveProperty("locale");
 		expect(written.uiPreferences).toEqual({ chatMode: "app" });
 		// agent 키·시크릿은 ui-config 에 안 들어간다
 		expect(written).not.toHaveProperty("provider");
@@ -1124,6 +1401,7 @@ describe("writeNaiaConfig also persists ui-config (FR-WS.2)", () => {
 			model: "gpt-4o",
 			vrmModel: "a.vrm",
 			theme: "ocean",
+			uiFontScale: "large",
 			vllmTtsHost: "http://localhost:22600",
 		});
 		// config.json: UI keys stripped (vrmModel/theme/vllmTtsHost gone — stripForAgent)
@@ -1148,6 +1426,7 @@ describe("writeNaiaConfig also persists ui-config (FR-WS.2)", () => {
 		const written = JSON.parse((arg as { json: string }).json);
 		expect(written.vrmModel).toBe("a.vrm");
 		expect(written.theme).toBe("ocean");
+		expect(written.uiFontScale).toBe("large");
 		expect(written.vllmTtsHost).toBe("http://localhost:22600");
 		// agent 키는 ui-config 에 안 들어간다
 		expect(written).not.toHaveProperty("provider");
@@ -1220,3 +1499,178 @@ describe("copyBundledAssets", () => {
 });
 // #602: openai 커스텀 호스트(syncMainRoleOpenAiBaseUrl, #515)는 타사 직결 openai
 // 공급자와 함께 제거됐다 — 관련 회귀 가드도 삭제한다.
+
+// UC-B2C-026-R7: workspace binding must preserve original card bytes on failure.
+describe("B2C card/theme ADK switch server regression", () => {
+	it("keeps exact card/theme and locale bytes during pending and rejected rebind", async () => {
+		await setAdkPath(UNIX_ADK);
+		const config = {
+			workspaceRoot: UNIX_ADK,
+			provider: "ollama",
+			model: "local",
+			locale: "ko",
+			persona: "gardener",
+			uiPreferences: {
+				b2cActiveCardId: "card-a",
+				b2cCardLibrary: [
+					{
+						id: "card-a",
+						sourceBase64: "eyJuYW1lIjoiQSJ9",
+						rawJson: { name: "A", extension: { keep: true } },
+					},
+				],
+				b2cNvaThemes: [{ id: "theme-a", nvaModel: "naia" }],
+			},
+		};
+		const original = JSON.stringify(config);
+		localStorage.setItem("naia-config", original);
+		let release!: () => void;
+		const wait = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		mockInvoke.mockImplementation(async (command: string) => {
+			if (command === "write_naia_path_cache") {
+				await wait;
+				throw new Error("rebind denied");
+			}
+			return "";
+		});
+		const next = setAdkPath(WIN_ADK);
+		const rejection = expect(next).rejects.toThrow("rebind denied");
+		await Promise.resolve();
+		expect(getAdkPath()).toBe(UNIX_ADK);
+		expect(localStorage.getItem("naia-config")).toBe(original);
+		release();
+		await rejection;
+		expect(getAdkPath()).toBe(UNIX_ADK);
+		expect(localStorage.getItem("naia-config")).toBe(original);
+	});
+});
+
+describe("UC-B2C-026-R10 restore lifetime", () => {
+	it.each(["switch", "roundtrip", "newer-restore"])(
+		"discards stale reads after %s",
+		async (mode) => {
+			await setAdkPath(UNIX_ADK);
+			let release!: (value: string) => void;
+			let reads = 0;
+			mockInvoke.mockImplementation(async (cmd: string) => {
+				if (cmd === "read_naia_config" && reads++ === 0)
+					return new Promise<string>((resolve) => {
+						release = resolve;
+					});
+				if (cmd === "read_naia_config")
+					return JSON.stringify({ persona: "new" });
+				if (cmd === "read_naia_ui_config") return "{}";
+			});
+			const old = applyWorkspaceConfigToLocal();
+			if (mode !== "newer-restore") {
+				await setAdkPath(WIN_ADK);
+				if (mode === "roundtrip") await setAdkPath(UNIX_ADK);
+			}
+			await applyWorkspaceConfigToLocal();
+			const latest = localStorage.getItem("naia-config");
+			release(
+				JSON.stringify({
+					persona: "stale",
+					uiPreferences: { b2cActiveCardId: "old" },
+				}),
+			);
+			await old;
+			expect(localStorage.getItem("naia-config")).toBe(latest);
+			expect(JSON.parse(latest!).persona).toBe("new");
+		},
+	);
+	it("restores each workspace after cache loss and preserves cache on read failure", async () => {
+		const cards = new Map(
+			[UNIX_ADK, WIN_ADK].map((path, i) => [
+				path,
+				{
+					b2cActiveCardId: `card-${i}`,
+					b2cCardLibrary: [
+						{
+							sourceBase64: `original-${i}`,
+							rawJson: { extension: { keep: i } },
+						},
+					],
+					b2cNvaThemes: [{ id: `theme-${i}` }],
+				},
+			]),
+		);
+		mockInvoke.mockImplementation(
+			async (cmd: string, args: { adkPath: string }) => {
+				if (cmd === "read_naia_config")
+					return JSON.stringify({ persona: args.adkPath });
+				if (cmd === "read_naia_ui_config")
+					return JSON.stringify({
+						locale: "ko",
+						uiPreferences: cards.get(args.adkPath),
+					});
+			},
+		);
+		for (const path of [UNIX_ADK, WIN_ADK, UNIX_ADK]) {
+			await setAdkPath(path);
+			localStorage.removeItem("naia-config");
+			await applyWorkspaceConfigToLocal();
+			const restored = JSON.parse(localStorage.getItem("naia-config")!);
+			expect(restored.uiPreferences).toEqual(cards.get(path));
+			expect(restored.workspaceRoot).toBe(path);
+		}
+		const prior = localStorage.getItem("naia-config");
+		mockInvoke.mockRejectedValue(new Error("disk denied"));
+		await expect(applyWorkspaceConfigToLocal()).rejects.toThrow("disk denied");
+		expect(localStorage.getItem("naia-config")).toBe(prior);
+	});
+});
+
+it("UC-B2C-026-R10 cannot resurrect settings after binding reset", async () => {
+	await setAdkPath(UNIX_ADK);
+	let release!: (value: string) => void;
+	mockInvoke.mockImplementation(async (cmd: string) => {
+		if (cmd === "read_naia_config")
+			return new Promise<string>((resolve) => {
+				release = resolve;
+			});
+		return "{}";
+	});
+	const restore = applyWorkspaceConfigToLocal();
+	clearAdkPath();
+	localStorage.removeItem("naia-config");
+	release(JSON.stringify({ persona: "retired" }));
+	await restore;
+	expect(getAdkPath()).toBeNull();
+	expect(localStorage.getItem("naia-config")).toBeNull();
+});
+
+describe("UC-B2C-026-R12 native bootstrap authority", () => {
+	beforeEach(() => {
+		localStorage.clear();
+		mockInvoke.mockReset();
+	});
+	it("replaces home A webview state with home B before any config read/write", async () => {
+		localStorage.setItem("naia-adk-path", "/home-a/adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ workspaceRoot: "/home-a/adk", agentName: "private A" }),
+		);
+		mockInvoke.mockResolvedValue("/home-b/adk");
+		await bootstrapAdkPath();
+		expect(getAdkPath()).toBe("/home-b/adk");
+		expect(localStorage.getItem("naia-config")).toBeNull();
+		expect(
+			mockInvoke.mock.calls.filter(([command]) => command !== "frontend_log"),
+		).toEqual([["read_naia_path_cache"]]);
+	});
+	it("empty isolated home never falls back to the webview path", async () => {
+		localStorage.setItem("naia-adk-path", "/home-a/adk");
+		mockInvoke.mockResolvedValue(null);
+		await bootstrapAdkPath();
+		expect(getAdkPath()).toBeNull();
+	});
+	it("read errors clear stale state and stop boot", async () => {
+		localStorage.setItem("naia-adk-path", "/home-a/adk");
+		mockInvoke.mockRejectedValue(new Error("denied"));
+		await expect(bootstrapAdkPath()).rejects.toThrow("denied");
+		expect(getAdkPath()).toBeNull();
+	});
+});

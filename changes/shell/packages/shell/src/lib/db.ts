@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { invoke } from "@tauri-apps/api/core";
 
 // === Agent Memory (via Tauri IPC; Agent SoT = <adkPath>/naia-settings/memory/store.json, per-workspace) ===
@@ -74,3 +74,6 @@ export async function importMemoryBackup(
 	return invoke("memory_import_backup", { blob: Array.from(blob), password });
 }
 
+export async function getMemoryPendingCount(): Promise<number> {
+	return invoke("memory_pending_count");
+}

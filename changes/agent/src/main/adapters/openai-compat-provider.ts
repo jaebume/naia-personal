@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-27 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // adapters/openai-compat-provider — 실 ProviderPort (이식: old providers/zai.ts·openai.ts).
 // OpenAI-호환 /chat/completions SSE 스트림(GLM coding plan·openai·vllm 공용). openai SDK 대신 raw fetch(deps 최소).
 // UC1 per-chunk 스트리밍(delta.content) + UC5 slice 1b tool_calls(계약 §C: tools 전송 + delta.tool_calls 재조립).
@@ -259,7 +259,7 @@ export function makeOpenAICompatProvider(deps: {
       //   enableThinking 이 true/미지정이면 아무 것도 싣지 않는다(무회귀 — 추론 모델 기본=생각 켬).
       // FR-THINK-9: 게이트웨이 경로(supportsThinkingLevel)는 low/high 일 때만 reasoning_effort 전송. off/미지정은 무전송.
       // 둘이 동시에 켜질 수 없음을 코드로 보장(게이트웨이 경로는 supportsReasoningEffort=false).
-      const thinkingLevelBody = deps.supportsThinkingLevel && (config.thinkingLevel === "low" || config.thinkingLevel === "high")
+      const thinkingLevelBody = deps.supportsThinkingLevel && (config.thinkingLevel === "low" || config.thinkingLevel === "high" || config.thinkingLevel === "xhigh")
         ? { reasoning_effort: config.thinkingLevel }
         : undefined;
       const noThinkBody = !deps.supportsThinkingLevel && deps.supportsReasoningEffort === true && config.enableThinking === false
@@ -313,7 +313,7 @@ export function makeOpenAICompatProvider(deps: {
             delta?: {
               content?: string;
               reasoning_content?: string;
-              reasoning?: { content?: string };
+              reasoning?: string | { content?: string };
               tool_calls?: Array<{ index?: unknown; id?: unknown; type?: unknown; function?: { name?: unknown; arguments?: unknown } }>;
             };
           }[];
@@ -327,7 +327,9 @@ export function makeOpenAICompatProvider(deps: {
         const delta = o.choices?.[0]?.delta;
         const thinkingText = typeof delta?.reasoning_content === "string"
           ? delta.reasoning_content
-          : (typeof delta?.reasoning?.content === "string" ? delta.reasoning.content : undefined);
+          : (typeof delta?.reasoning === "string"
+            ? delta.reasoning
+            : (typeof delta?.reasoning?.content === "string" ? delta.reasoning.content : undefined));
         if (thinkingText) out.push({ kind: "thinking", text: thinkingText });
         if (delta?.content) out.push(...thinkingFilter.push(delta.content));
         const tcs = delta?.tool_calls;
@@ -352,7 +354,7 @@ export function makeOpenAICompatProvider(deps: {
               a = { args: "", excluded: false, conflict: false, wire: idx };
               acc.set(slot, a);
             }
-            if (tc.type !== undefined && tc.type !== "function") a.excluded = true; // present 이면서 "function" 아님(null/number/타 문자열 포함) = 미지원
+            if (tc.type != null && tc.type !== "function") a.excluded = true; // null/undefined = 생략(게이트웨이 이어지는 조각), 그 외 비-"function"(number/타 문자열 포함) = 미지원
 
             if (a.excluded) continue; // excluded slot = 이후 모든 필드 무시
             if (typeof tc.id === "string" && tc.id !== "") {

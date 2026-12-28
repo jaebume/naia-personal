@@ -80,3 +80,5 @@ config.json
 **/portrait-audit-*/
 **/naia-avatar/preview.png
 **/naia-avatar/expressions*.png
+**/house_stills_generated.go
+**/house-stills/

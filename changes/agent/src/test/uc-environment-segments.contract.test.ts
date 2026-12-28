@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // UC-ENV-SEGMENTS (S4, 계약 C2) — 코어가 클라(naia-os) 환경고유 세그먼트(아바타 감정·앱)를 구조화로 받아
 // persona ⊕ workspaceContext 뒤에 결정론 머지. naia-os 가 더는 raw systemPrompt 를 굽지 않는 두벌 제거의 코어 측.
 //
@@ -750,7 +750,8 @@ describe("UC-024 wire 표본 대조 (TEST-S-024)", () => {
 
   it("짝 저장소 표본과 같다", () => {
     const REL = ["src", "test", "fixtures", "environment-surfaces-wire.json"];
-    const roots: string[] = [];
+    const roots: string[] = process.env.NAIA_SHELL_ROOT
+      ? [resolve(process.env.NAIA_SHELL_ROOT, ...REL)] : [];
     // The portable workspace checks out the pinned sibling as shell/.
     roots.push(resolve(__dirname, "..", "..", "..", "shell", ...REL));
     for (let up = 2; up <= 6; up += 1) {

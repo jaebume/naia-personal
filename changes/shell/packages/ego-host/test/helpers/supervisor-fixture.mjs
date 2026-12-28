@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // #582 S2a — 감독자 + 클라이언트를 띄우고 끄는 공용 지그.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

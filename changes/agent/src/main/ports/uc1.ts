@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-27 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // ports — UC1 agent(brain) (계약 §B.2) + UC5 도구(§B.2). domain 만 의존.
 import type {
   ProviderConfig, ChatMessage, ProviderChunk, AgentEmit, AgentRequest, ToolSpec, ToolCall,
@@ -11,6 +11,8 @@ export type Unsub = () => void;
 
 // ── driven (brain 이 의존) ──
 export interface ProviderChatOpts {
+  readonly requestId?: string; // trusted host correlation for AX broker approval
+
   readonly systemPrompt?: string;
   readonly signal?: AbortSignal;
   readonly onProgress?: (message: string) => void;
@@ -22,6 +24,8 @@ export interface ProviderChatOpts {
   readonly avatarWorker?: boolean;
   readonly onModel?: (model: string) => void;
   readonly tools?: readonly ToolSpec[]; // UC5 — LLM 에 전달할 도구 사양(미지원 provider 는 무시)
+  /** Explicit Ollama model capability signal for the Shell settings status. */
+  readonly onOllamaThinkingUnsupported?: (host: string, model: string) => void;
   /** Provider-native 도구 호출(app-server 등)이 응답을 계속하려면 즉시 실행 결과가 필요할 때 사용한다.
    *  provider는 자신이 실제로 광고한 자동승인 도구만 호출해야 하며, handled chunk로 실행 사실을 알린다. */
   readonly executeTool?: (call: ToolCall) => Promise<ToolExecutionResult>;
@@ -40,6 +44,8 @@ export interface ProviderResolverPort {
 /** 일반 코드가 provider 호출 전에 처리 위치와 profile을 판정하는 포트. */
 export interface ProcessingAuthorizationInput {
   readonly processingProfileRef: string;
+  readonly expectedEndpoint?: string;
+  readonly expectedRole?: "memory" | "main";
   readonly workload: ProcessingWorkload;
   readonly provider: { readonly provider: string; readonly model: string };
   readonly sessionId: string;

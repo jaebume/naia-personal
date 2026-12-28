@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // #582 S2a — loopback 소켓 경로 결정. **OS 분기는 이 파일과 bin/ego-browser.mjs 에만 둔다.**
 // 다른 모듈이 `process.platform` 을 보기 시작하면 세 OS 의 차이가 코드 전체로 번지고,
 // 그때부터는 "리눅스에서만 돌던 것"을 나중에 발견하게 된다.

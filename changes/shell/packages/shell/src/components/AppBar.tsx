@@ -1,16 +1,24 @@
-// Naia Personal · Modified 2026-12-27 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
-import { openUrl } from "@tauri-apps/plugin-opener";
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+import { invoke } from "@tauri-apps/api/core";
 import {
 	type MouseEvent,
-	lazy,
 	Suspense,
+	lazy,
 	useCallback,
 	useEffect,
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { closeRunningApp, isMiniAppRunning } from "../lib/app-lifecycle";
+import {
+	applyAppBarOrder,
+	readAppBarOrder,
+	reorderAppBarIds,
+	writeAppBarOrder,
+} from "../lib/app-bar-order";
 import {
 	type BrowserLink,
 	addBrowserShortcut,
@@ -21,16 +29,28 @@ import {
 	updateBrowserShortcutIcon,
 } from "../lib/browser-prefs";
 import { NAIA_WEB_BASE_URL, loadConfig, saveConfig } from "../lib/config";
+import {
+	paymentLinksHiddenNow,
+	usePaymentLinksHidden,
+} from "../lib/distribution";
 import { getLocale, t } from "../lib/i18n";
+import { isKioskDemo } from "../lib/kiosk-demo/flag";
 import { Logger } from "../lib/logger";
 import { getBridgeForApp } from "../lib/active-bridge";
 import { removeInstalledApp } from "../lib/app-loader";
 import { appRegistry } from "../lib/app-registry";
+import { getPlatformAppStoreAdapter } from "../lib/app-store-adapter";
+import { isWebMode } from "../lib/web-runtime/web-assets";
 import { useAppStore } from "../stores/app";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { AppStoreIcon } from "./AppStoreIcon";
+import { WebCreditChip } from "./WebCreditChip";
+import { WebRuntimeHarnessBar } from "./WebRuntimeHarnessBar";
 
 const BgmPlayer = lazy(() =>
-	import("./BgmPlayer").then((module) => ({ default: module.BgmPlayer })),
+	import("./BgmPlayer").then((module) => ({
+		default: module.BgmPlayer,
+	})),
 );
 
 // BGM player lives in the always-on app-bar (not a switchable app), so it
@@ -38,6 +58,7 @@ const BgmPlayer = lazy(() =>
 // track) into Naia's system prompt. Without a bridge the push is dead code
 // (`if (!naia) return` in BgmPlayer) and the AI never sees favoritesList.
 const bgmBridge = getBridgeForApp("bgm");
+let appStoreOpening: Promise<void> | null = null;
 
 function extractInitial(shortcut: BrowserLink): string {
 	const source = shortcut.title || shortcut.url;
@@ -49,10 +70,19 @@ interface AppBarProps {
 	onAddApp?: () => void;
 }
 
+function subscribeToLocale(onChange: () => void) {
+	window.addEventListener("naia:locale-change", onChange);
+	return () => window.removeEventListener("naia:locale-change", onChange);
+}
+
 export function AppBar({ onAddApp }: AppBarProps) {
+	const paymentLinksHidden = usePaymentLinksHidden();
+	const locale = useSyncExternalStore(subscribeToLocale, getLocale, getLocale);
 	const {
 		activeApp,
 		setActiveApp,
+		activatedApps = [],
+		closedApps = [],
 		appListVersion,
 		bumpAppListVersion,
 		pushModal,
@@ -60,11 +90,13 @@ export function AppBar({ onAddApp }: AppBarProps) {
 	} = useAppStore();
 
 	const [browserShortcuts, setBrowserShortcuts] = useState<BrowserLink[]>([]);
+	const [kioskStoreNotice, setKioskStoreNotice] = useState(false);
 	const [ctxMenu, setCtxMenu] = useState<{
 		x: number;
 		y: number;
 		shortcutUrl?: string;
 		appId?: string;
+		builtIn?: boolean;
 	} | null>(null);
 	const ctxMenuRef = useRef<HTMLDivElement>(null);
 	const [addUrlDialog, setAddUrlDialog] = useState(false);
@@ -74,10 +106,20 @@ export function AppBar({ onAddApp }: AppBarProps) {
 	const [editMode, setEditMode] = useState(false);
 	const [dragOverUrl, setDragOverUrl] = useState<string | null>(null);
 	const dragSrcUrlRef = useRef<string | null>(null);
+	const [appOrder, setAppOrder] = useState<string[]>(() => readAppBarOrder());
+	const [dragOverAppId, setDragOverAppId] = useState<string | null>(null);
+	const dragSrcAppIdRef = useRef<string | null>(null);
 	// Icon editor dialog
 	const [iconEditing, setIconEditing] = useState<BrowserLink | null>(null);
 	const [iconInput, setIconInput] = useState("");
 	const [removeError, setRemoveError] = useState("");
+	// WO-03 / 지시서 #3: 웹판은 브라우저 탭·바로가기·설치 앱이 꺼져 있어 해당 메뉴와 진입점을 완전히 막는다.
+	const isWeb = isWebMode();
+	const musicPlayer = (
+		<Suspense fallback={null}>
+			<BgmPlayer naia={bgmBridge} />
+		</Suspense>
+	);
 
 	// Hide browser native webview while any dialog is open (webview renders above HTML z-index).
 	// Use a single boolean so transitioning between dialogs (addUrlDialog→urlInputDialog)
@@ -92,18 +134,36 @@ export function AppBar({ onAddApp }: AppBarProps) {
 
 	// Rebuild app list whenever appListVersion changes (runtime install/remove)
 	// Exclude avatar app (shown as a fixed desktop tab separately)
-	const modes = useMemo(
+	const rawModes = useMemo(
 		() =>
 			appRegistry
 				.list()
 				.filter(
-					(p) => !["avatar", "settings", "browser", "workspace"].includes(p.id),
+					(p) =>
+						!["avatar", "settings", "browser", "workspace"].includes(p.id) &&
+						!(isKioskDemo() && (p.id === "projects" || p.id === "ax-dashboard")),
 				),
 		// appListVersion is the reactive dependency — registry is not observable directly
 		[appListVersion],
 	);
+	const modes = useMemo(
+		() => applyAppBarOrder(rawModes, appOrder),
+		[rawModes, appOrder],
+	);
+	const leadingAxMode = modes[0]?.id === "ax-dashboard" ? modes[0] : null;
+	const trailingModes = leadingAxMode ? modes.slice(1) : modes;
+	const browserName = appRegistry.get("browser")?.name ?? t("appbar.browser");
+	const workspaceName = appRegistry.get("workspace")?.name ?? t("appbar.workspace");
+	const settingsName =
+		activeApp === "settings"
+			? t("appBar.closeSettings")
+			: appRegistry.get("settings")?.name ?? t("settings.title");
 
 	useEffect(() => {
+		if (isWeb) {
+			setBrowserShortcuts([]);
+			return;
+		}
 		let alive = true;
 		const load = () => {
 			loadBrowserShortcuts()
@@ -122,7 +182,7 @@ export function AppBar({ onAddApp }: AppBarProps) {
 			alive = false;
 			off();
 		};
-	}, []);
+	}, [isWeb]);
 
 	async function handleRemoveApp(
 		e: MouseEvent<HTMLButtonElement>,
@@ -142,7 +202,7 @@ export function AppBar({ onAddApp }: AppBarProps) {
 				await removeInstalledApp(appId);
 				setRemoveError("");
 			} catch (error) {
-				setRemoveError(`앱을 제거하지 못했습니다: ${String(error)}`);
+				setRemoveError(t("hardkoG1a.appBar.removeFailed", { error: String(error) }));
 				return;
 			}
 		} else {
@@ -158,14 +218,13 @@ export function AppBar({ onAddApp }: AppBarProps) {
 			bumpAppListVersion();
 		}
 
-		if (activeApp === appId) {
-			setActiveApp(null);
-		}
+		closeRunningApp(appId);
 
 		Logger.debug("AppBar", `App removed: ${appId}`);
 	}
 
 	function openBrowserShortcut(url: string) {
+		if (isWebMode()) return;
 		setActiveApp("browser");
 		const navigate = () => {
 			appRegistry
@@ -176,15 +235,25 @@ export function AppBar({ onAddApp }: AppBarProps) {
 		window.setTimeout(navigate, 50);
 	}
 
-	const storeUrl = `${NAIA_WEB_BASE_URL.replace(/\/$/u, "")}/${getLocale()}/apps`;
+	const storeUrl = `${NAIA_WEB_BASE_URL.replace(/\/$/u, "")}/${locale}/apps`;
 
 	async function openAppStore() {
+		// The web app store sells apps for credits: not reachable from the Steam build.
+		if (paymentLinksHiddenNow()) return;
 		try {
-			await openUrl(storeUrl);
+			if (!appStoreOpening) {
+				appStoreOpening =
+					isWebMode() && !isKioskDemo()
+						? getPlatformAppStoreAdapter().openStoreSurface(storeUrl)
+						: invoke("focus_or_create_app_store_window", { url: storeUrl });
+			}
+			await appStoreOpening;
 		} catch (error) {
-			Logger.warn("AppBar", "Failed to open app store in system browser", {
+			Logger.warn("AppBar", "Failed to open app store window", {
 				error: String(error),
 			});
+		} finally {
+			appStoreOpening = null;
 		}
 	}
 
@@ -201,6 +270,12 @@ export function AppBar({ onAddApp }: AppBarProps) {
 		setCtxMenu(null);
 	}
 
+	function handleCtxCloseApp() {
+		if (!ctxMenu?.appId) return;
+		closeRunningApp(ctxMenu.appId);
+		setCtxMenu(null);
+	}
+
 	async function handleCtxRemoveApp() {
 		if (!ctxMenu?.appId) return;
 		const appId = ctxMenu.appId;
@@ -214,7 +289,7 @@ export function AppBar({ onAddApp }: AppBarProps) {
 				await removeInstalledApp(appId);
 				setRemoveError("");
 			} catch (error) {
-				setRemoveError(`앱을 제거하지 못했습니다: ${String(error)}`);
+				setRemoveError(t("hardkoG1a.appBar.removeFailed", { error: String(error) }));
 				setCtxMenu(null);
 				return;
 			}
@@ -229,32 +304,41 @@ export function AppBar({ onAddApp }: AppBarProps) {
 			}
 			bumpAppListVersion();
 		}
-		if (activeApp === appId) setActiveApp(null);
+		closeRunningApp(appId);
 		setCtxMenu(null);
 	}
 
 	const handleTabBarContextMenu = useCallback(
 		(e: React.MouseEvent) => {
 			e.preventDefault();
+			e.stopPropagation();
 			const target = e.target as HTMLElement;
-			const shortcutEl = target.closest("[data-browser-shortcut]");
-			if (shortcutEl) {
-				const url = shortcutEl.getAttribute("data-browser-shortcut") ?? "";
-				setCtxMenu({ x: e.clientX, y: e.clientY, shortcutUrl: url });
-				return;
+			if (!isWeb) {
+				const shortcutEl = target.closest("[data-browser-shortcut]");
+				if (shortcutEl) {
+					const url = shortcutEl.getAttribute("data-browser-shortcut") ?? "";
+					setCtxMenu({ x: e.clientX, y: e.clientY, shortcutUrl: url });
+					return;
+				}
 			}
 			const appEl = target.closest("[data-app-id]");
 			if (appEl) {
 				const id = appEl.getAttribute("data-app-id") ?? "";
 				const descriptor = appRegistry.get(id);
-				if (descriptor && !descriptor.builtIn) {
-					setCtxMenu({ x: e.clientX, y: e.clientY, appId: id });
+				if (descriptor) {
+					setCtxMenu({
+						x: e.clientX,
+						y: e.clientY,
+						appId: id,
+						builtIn: Boolean(descriptor.builtIn),
+					});
 					return;
 				}
 			}
+			if (isWeb) return;
 			setCtxMenu({ x: e.clientX, y: e.clientY });
 		},
-		[activeApp],
+		[activeApp, isWeb],
 	);
 
 	useEffect(() => {
@@ -303,6 +387,64 @@ export function AppBar({ onAddApp }: AppBarProps) {
 		dragSrcUrlRef.current = null;
 	}
 
+	// Drag-to-reorder handlers for mini-app tabs
+	function handleAppDragStart(e: React.DragEvent, appId: string) {
+		dragSrcAppIdRef.current = appId;
+		if (e.dataTransfer) {
+			e.dataTransfer.effectAllowed = "move";
+			try {
+				e.dataTransfer.setData("text/plain", appId);
+			} catch {
+				// Ignore restricted dataTransfer environments
+			}
+		}
+	}
+	function handleAppDragOver(e: React.DragEvent, targetAppId: string) {
+		if (!dragSrcAppIdRef.current && dragSrcUrlRef.current) return;
+		e.preventDefault();
+		if (e.dataTransfer) {
+			e.dataTransfer.dropEffect = "move";
+		}
+		if (dragOverAppId !== targetAppId) {
+			setDragOverAppId(targetAppId);
+		}
+	}
+	function handleAppDrop(e: React.DragEvent, targetAppId: string) {
+		e.preventDefault();
+		let srcId = dragSrcAppIdRef.current;
+		if (!srcId) {
+			try {
+				srcId = e.dataTransfer?.getData("text/plain") || null;
+			} catch {
+				srcId = null;
+			}
+		}
+		setDragOverAppId(null);
+		dragSrcAppIdRef.current = null;
+		if (!srcId || srcId === targetAppId) return;
+		const currentIds = modes.map((m) => m.id);
+		if (!currentIds.includes(srcId) || !currentIds.includes(targetAppId)) return;
+		const nextOrder = reorderAppBarIds(currentIds, srcId, targetAppId);
+		setAppOrder(nextOrder);
+		writeAppBarOrder(nextOrder);
+	}
+	function handleAppDragEnd() {
+		setDragOverAppId(null);
+		dragSrcAppIdRef.current = null;
+	}
+	function handleAppKeyDown(e: React.KeyboardEvent, appId: string) {
+		if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+		const currentIds = modes.map((m) => m.id);
+		const idx = currentIds.indexOf(appId);
+		if (idx === -1) return;
+		const targetIdx = e.key === "ArrowLeft" ? idx - 1 : idx + 1;
+		if (targetIdx < 0 || targetIdx >= currentIds.length) return;
+		e.preventDefault();
+		const nextOrder = reorderAppBarIds(currentIds, appId, currentIds[targetIdx]);
+		setAppOrder(nextOrder);
+		writeAppBarOrder(nextOrder);
+	}
+
 	// Icon editor
 	function openIconEditor(shortcut: BrowserLink) {
 		setIconEditing(shortcut);
@@ -342,6 +484,68 @@ export function AppBar({ onAddApp }: AppBarProps) {
 		setUrlInputDialog(false);
 	}
 
+	const renderModeTab = (mode: (typeof modes)[number]) => {
+		const isRunning = isMiniAppRunning(
+			mode.id,
+			activeApp,
+			activatedApps,
+			closedApps,
+		);
+		return (
+			<div
+				key={mode.id}
+				className={`app-bar-tab-wrapper${dragOverAppId === mode.id ? " app-bar-tab-wrapper--drag-over" : ""}`}
+				data-app-id={mode.id}
+				draggable={true}
+				onDragStart={(e) => handleAppDragStart(e, mode.id)}
+				onDragOver={(e) => handleAppDragOver(e, mode.id)}
+				onDrop={(e) => handleAppDrop(e, mode.id)}
+				onDragEnd={handleAppDragEnd}
+			>
+				<button
+					type="button"
+					className={`app-bar-tab${activeApp === mode.id ? " app-bar-tab--active" : ""}${isRunning ? " app-bar-tab--running" : ""}`}
+					data-app-id={mode.id}
+					title={mode.names?.[locale] ?? mode.name}
+					data-usage-event="app-bar.set-active-app-6.click"
+					onClick={() =>
+						setActiveApp(activeApp === mode.id ? null : mode.id)
+					}
+					onKeyDown={(e) => handleAppKeyDown(e, mode.id)}
+				>
+					{mode.iconSvg ? (
+						<img
+							className="app-bar-tab-icon app-bar-tab-icon--svg"
+							alt=""
+							draggable={false}
+							src={`data:image/svg+xml,${encodeURIComponent(mode.iconSvg)}`}
+						/>
+					) : mode.icon ? (
+						<span className="app-bar-tab-icon">{mode.icon}</span>
+					) : null}
+					{isRunning && (
+						<span
+							className="app-bar-tab__running-dot"
+							aria-hidden="true"
+						/>
+					)}
+				</button>
+				{editMode && !mode.builtIn && (
+					<button
+						type="button"
+						className="app-bar-tab-remove app-bar-tab-remove--shortcut"
+						title={t("hardkoG1a.appBar.deleteMode", {
+							name: mode.names?.[locale] ?? mode.name,
+						})}
+						onClick={(e) => handleRemoveApp(e, mode.id)}
+					>
+						✕
+					</button>
+				)}
+			</div>
+		);
+	};
+
 	return (
 		<div className="app-bar">
 			{removeError && (
@@ -349,73 +553,101 @@ export function AppBar({ onAddApp }: AppBarProps) {
 					{removeError}
 				</div>
 			)}
-			<div className="app-bar-tabs" onContextMenu={handleTabBarContextMenu}>
-				{/* 바탕화면 — no app active */}
+			<div className="app-bar-tabs" data-usage-event="app-bar.handle-tab-bar-context-menu-1.context" onContextMenu={handleTabBarContextMenu}>
 				<button
 					type="button"
 					className={`app-bar-tab${activeApp === null ? " app-bar-tab--active" : ""}`}
 					data-app-id="desktop"
+					data-usage-event="app-bar.set-active-app-2.click"
 					onClick={() => setActiveApp(null)}
 					aria-label={t("appbar.desktop")}
 				>
 					<span className="app-bar-tab-icon">🖥️</span>
 				</button>
-				<button
-					type="button"
-					className={`app-bar-tab${activeApp === "browser" ? " app-bar-tab--active" : ""}`}
-					data-app-id="browser"
-					aria-label={t("appbar.browser")}
-					onClick={() => setActiveApp("browser")}
-				>
-					<span className="app-bar-tab-icon">🌐</span>
-				</button>
-				<button
-					type="button"
-					className={`app-bar-tab${activeApp === "workspace" ? " app-bar-tab--active" : ""}`}
-					data-app-id="workspace"
-					aria-label={t("appbar.workspace")}
-					onClick={() => setActiveApp("workspace")}
-				>
-					<span className="app-bar-tab-icon">📁</span>
-				</button>
-				{modes.map((mode) => (
-					<div
-						key={mode.id}
-						className="app-bar-tab-wrapper"
-						data-app-id={mode.id}
+				{!isWeb && (
+					<button
+						type="button"
+						className={`app-bar-tab${activeApp === "browser" ? " app-bar-tab--active" : ""}`}
+						data-app-id="browser"
+						title={browserName}
+						aria-label={browserName}
+						data-usage-event="app-bar.set-active-app-3.click"
+						onClick={() => setActiveApp("browser")}
 					>
-						<button
-							type="button"
-							className={`app-bar-tab${activeApp === mode.id ? " app-bar-tab--active" : ""}`}
-							data-app-id={mode.id}
-							title={mode.names?.[getLocale()] ?? mode.name}
-							onClick={() =>
-								setActiveApp(activeApp === mode.id ? null : mode.id)
-							}
+						<span className="app-bar-tab-icon">🌐</span>
+					</button>
+				)}
+				{[
+					...(leadingAxMode ? [renderModeTab(leadingAxMode)] : []),
+					<button
+						key="__workspace__"
+						type="button"
+						className={`app-bar-tab${activeApp === "workspace" ? " app-bar-tab--active" : ""}`}
+						data-app-id="workspace"
+						title={workspaceName}
+						aria-label={workspaceName}
+						data-usage-event="app-bar.set-active-app-4.click"
+						onClick={() =>
+							setActiveApp(
+								isWeb && activeApp === "workspace" ? null : "workspace",
+							)
+						}
+					>
+						<span className="app-bar-tab-icon">📁</span>
+					</button>,
+					/* External utility, not a switchable/removable app-registry entry. */
+					...(!paymentLinksHidden || isKioskDemo()
+						? [
+								<button
+									key="__app-store__"
+									type="button"
+									className="app-bar-tab app-bar-tab--utility"
+									aria-label={t("appbar.appStore")}
+									title={t("appbar.appStore")}
+									data-usage-event="app-bar.open-app-store-5.click"
+									onClick={() => {
+										if (isKioskDemo()) {
+											setKioskStoreNotice(true);
+											return;
+										}
+										void openAppStore();
+									}}
+								>
+									<span className="app-bar-tab-icon app-bar-tab-icon--svg">
+										<AppStoreIcon />
+									</span>
+								</button>,
+							]
+						: []),
+					...trailingModes.map(renderModeTab),
+				]}
+				{(!paymentLinksHidden || isKioskDemo()) &&
+					isKioskDemo() &&
+					kioskStoreNotice &&
+					createPortal(
+						<div
+							className="app-bar-url-dialog-overlay"
+							role="dialog"
+							aria-modal="true"
+							aria-label={t("appbar.appStore")}
+							onClick={() => setKioskStoreNotice(false)}
 						>
-							{mode.iconSvg ? (
-								<span
-									className="app-bar-tab-icon app-bar-tab-icon--svg"
-									// biome-ignore lint/security/noDangerouslySetInnerHtml: trusted app SVG
-									dangerouslySetInnerHTML={{ __html: mode.iconSvg }}
-								/>
-							) : mode.icon ? (
-								<span className="app-bar-tab-icon">{mode.icon}</span>
-							) : null}
-						</button>
-						{editMode && !mode.builtIn && (
-							<button
-								type="button"
-								className="app-bar-tab-remove app-bar-tab-remove--shortcut"
-								title={`${mode.names?.[getLocale()] ?? mode.name} 삭제`}
-								onClick={(e) => handleRemoveApp(e, mode.id)}
+							<div
+								className="app-bar-url-dialog"
+								role="document"
+								onClick={(e) => e.stopPropagation()}
 							>
-								✕
-							</button>
-						)}
-					</div>
-				))}
-				{browserShortcuts.map((shortcut) => (
+								<p>{t("hardkoG1a.appBar.webStoreNotice")}</p>
+								<button type="button" onClick={() => setKioskStoreNotice(false)}>
+									{t("hardkoG1a.close")}
+								</button>
+							</div>
+						</div>,
+						document.body,
+					)}
+				{/* WO-03: Hide browser shortcuts, which are disabled in web mode. */}
+				{!isWeb &&
+					browserShortcuts.map((shortcut) => (
 					<div
 						key={shortcut.url}
 						className={`app-bar-tab-wrapper${dragOverUrl === shortcut.url ? " app-bar-tab-wrapper--drag-over" : ""}`}
@@ -435,9 +667,10 @@ export function AppBar({ onAddApp }: AppBarProps) {
 							className={`app-bar-tab app-bar-tab--shortcut${editMode ? " app-bar-tab--edit" : ""}`}
 							title={
 								editMode
-									? `아이콘 변경: ${shortcut.title || shortcut.url}`
+									? t("hardkoG1a.appBar.changeIcon", { name: shortcut.title || shortcut.url })
 									: shortcut.title || shortcut.url
 							}
+							data-usage-event="app-bar.open-icon-editor-8.click"
 							onClick={() => {
 								if (editMode) {
 									openIconEditor(shortcut);
@@ -472,7 +705,8 @@ export function AppBar({ onAddApp }: AppBarProps) {
 							<button
 								type="button"
 								className="app-bar-tab-remove app-bar-tab-remove--shortcut"
-								title="바로가기 삭제"
+								title={t("hardkoG1a.appBar.deleteShortcut")}
+								data-usage-event="app-bar.stop-propagation-9.click"
 								onClick={(e) => {
 									e.stopPropagation();
 									removeBrowserShortcut(shortcut.url)
@@ -486,45 +720,108 @@ export function AppBar({ onAddApp }: AppBarProps) {
 					</div>
 				))}
 			</div>
-			{ctxMenu && (
-				<div
-					ref={ctxMenuRef}
-					className="app-bar-ctx-menu"
-					style={{ left: ctxMenu.x, top: ctxMenu.y }}
-				>
-					{ctxMenu.shortcutUrl && (
-						<button
-							type="button"
-							className="app-bar-ctx-menu__item app-bar-ctx-menu__item--danger"
-							onClick={handleCtxRemoveShortcut}
-						>
-							{t("appbar.removeShortcut")}
-						</button>
-					)}
-					{ctxMenu.appId && (
-						<button
-							type="button"
-							className="app-bar-ctx-menu__item app-bar-ctx-menu__item--danger"
-							onClick={handleCtxRemoveApp}
-						>
-							{t("appbar.removeApp")}
-						</button>
-					)}
-				</div>
-			)}
+			{ctxMenu &&
+				createPortal(
+					<div
+						ref={ctxMenuRef}
+						className="app-bar-ctx-menu"
+						style={{
+							left: Math.max(
+								0,
+								Math.min(
+									ctxMenu.x,
+									Math.max(
+										0,
+										(typeof window !== "undefined" ? window.innerWidth : 1024) -
+											180,
+									),
+								),
+							),
+							top: Math.max(
+								0,
+								Math.min(
+									ctxMenu.y,
+									Math.max(
+										0,
+										(typeof window !== "undefined" ? window.innerHeight : 768) -
+											100,
+									),
+								),
+							),
+						}}
+					>
+						{ctxMenu.shortcutUrl && (
+							<button
+								type="button"
+								className="app-bar-ctx-menu__item app-bar-ctx-menu__item--danger"
+								data-usage-event="app-bar.handle-ctx-remove-shortcut-10.click"
+								onClick={handleCtxRemoveShortcut}
+							>
+								{t("appbar.removeShortcut")}
+							</button>
+						)}
+						{ctxMenu.appId && (
+							<>
+								{isMiniAppRunning(
+									ctxMenu.appId,
+									activeApp,
+									activatedApps,
+									closedApps,
+								) && (
+									<>
+										<button
+											type="button"
+											className="app-bar-ctx-menu__item"
+											onClick={handleCtxCloseApp}
+										>
+											{t("appbar.closeApp")}
+										</button>
+										<div
+											className="app-bar-ctx-menu__divider"
+											role="separator"
+										/>
+									</>
+								)}
+								{ctxMenu.builtIn ? (
+									<button
+										type="button"
+										className="app-bar-ctx-menu__item app-bar-ctx-menu__item--disabled"
+										disabled
+										data-testid="app-bar-ctx-builtin-notice"
+									>
+										{t("appbar.builtInCannotRemove")}
+									</button>
+								) : (
+									<button
+										type="button"
+										className="app-bar-ctx-menu__item app-bar-ctx-menu__item--danger"
+										data-usage-event="app-bar.handle-ctx-remove-app-11.click"
+										onClick={handleCtxRemoveApp}
+									>
+										{t("appbar.removeApp")}
+									</button>
+								)}
+							</>
+						)}
+					</div>,
+					document.body,
+				)}
 			{addUrlDialog &&
 				createPortal(
 					<div
 						className="app-bar-url-dialog-overlay"
+						data-usage-event="app-bar.set-add-url-dialog-12.click"
 						onClick={() => setAddUrlDialog(false)}
 					>
 						<div
 							className="app-bar-url-dialog"
+							data-usage-event="app-bar.stop-propagation-13.click"
 							onClick={(e) => e.stopPropagation()}
 						>
 							<button
 								type="button"
 								className="app-bar-url-dialog__section"
+								data-usage-event="app-bar.set-add-url-dialog-14.click"
 								onClick={() => {
 									setAddUrlDialog(false);
 									setUrlInputDialog(true);
@@ -539,6 +836,7 @@ export function AppBar({ onAddApp }: AppBarProps) {
 							<button
 								type="button"
 								className="app-bar-url-dialog__section"
+								data-usage-event="app-bar.set-add-url-dialog-15.click"
 								onClick={() => {
 									setAddUrlDialog(false);
 									onAddApp?.();
@@ -553,6 +851,7 @@ export function AppBar({ onAddApp }: AppBarProps) {
 							<button
 								type="button"
 								className="app-bar-url-dialog__section"
+								data-usage-event="app-bar.set-add-url-dialog-16.click"
 								onClick={() => {
 									setAddUrlDialog(false);
 									setEditMode(true);
@@ -564,75 +863,28 @@ export function AppBar({ onAddApp }: AppBarProps) {
 									<span>{t("appbar.manageAppsDesc")}</span>
 								</div>
 							</button>
-							<button
-								type="button"
-								className="app-bar-url-dialog__section"
-								onClick={() => {
-									setAddUrlDialog(false);
-									void openAppStore();
-								}}
-							>
-								<span
-									className="app-bar-url-dialog__section-icon"
-									aria-hidden="true"
+							{!paymentLinksHidden && (
+								<button
+									type="button"
+									className="app-bar-url-dialog__section"
+									data-usage-event="app-bar.set-add-url-dialog-17.click"
+									onClick={() => {
+										setAddUrlDialog(false);
+										void openAppStore();
+									}}
 								>
-									<svg viewBox="0 0 32 32">
-										<rect
-											x="4"
-											y="9"
-											width="24"
-											height="19"
-											rx="5"
-											fill="#5b67f1"
-										/>
-										<path
-											d="M11 10V8a5 5 0 0 1 10 0v2"
-											fill="none"
-											stroke="white"
-											strokeWidth="2.5"
-											strokeLinecap="round"
-										/>
-										<rect
-											x="9"
-											y="15"
-											width="5"
-											height="5"
-											rx="1.2"
-											fill="white"
-										/>
-										<rect
-											x="18"
-											y="15"
-											width="5"
-											height="5"
-											rx="1.2"
-											fill="white"
-										/>
-										<rect
-											x="9"
-											y="22"
-											width="5"
-											height="3"
-											rx="1.2"
-											fill="white"
-											opacity=".85"
-										/>
-										<rect
-											x="18"
-											y="22"
-											width="5"
-											height="3"
-											rx="1.2"
-											fill="white"
-											opacity=".85"
-										/>
-									</svg>
-								</span>
-								<div className="app-bar-url-dialog__section-text">
-									<strong>{t("appbar.appStore")}</strong>
-									<span>{t("appbar.appStoreDesc")}</span>
-								</div>
-							</button>
+									<span
+										className="app-bar-url-dialog__section-icon"
+										aria-hidden="true"
+									>
+										<AppStoreIcon />
+									</span>
+									<div className="app-bar-url-dialog__section-text">
+										<strong>{t("appbar.appStore")}</strong>
+										<span>{t("appbar.appStoreDesc")}</span>
+									</div>
+								</button>
+							)}
 						</div>
 					</div>,
 					document.body,
@@ -641,10 +893,12 @@ export function AppBar({ onAddApp }: AppBarProps) {
 				createPortal(
 					<div
 						className="app-bar-url-dialog-overlay"
+						data-usage-event="app-bar.set-url-input-dialog-18.click"
 						onClick={() => setUrlInputDialog(false)}
 					>
 						<form
 							className="app-bar-url-dialog"
+							data-usage-event="app-bar.stop-propagation-19.click"
 							onClick={(e) => e.stopPropagation()}
 							onSubmit={(e) => {
 								e.preventDefault();
@@ -663,6 +917,7 @@ export function AppBar({ onAddApp }: AppBarProps) {
 								<button
 									type="button"
 									className="app-bar-url-dialog__btn"
+									data-usage-event="app-bar.set-url-input-dialog-20.click"
 									onClick={() => setUrlInputDialog(false)}
 								>
 									{t("settings.cancel")}
@@ -678,23 +933,28 @@ export function AppBar({ onAddApp }: AppBarProps) {
 					</div>,
 					document.body,
 				)}
-			<button
-				type="button"
-				className="app-bar-add"
-				onClick={() => setAddUrlDialog(true)}
-				title={t("appbar.addItem")}
-			>
-				+
-			</button>
-			{(editMode || browserShortcuts.length > 0) && (
+			{/* WO-03: Hide app installation and shortcut controls in web mode. */}
+			{!isWeb && (
+				<button
+					type="button"
+					className="app-bar-add"
+					data-usage-event="app-bar.set-add-url-dialog-21.click"
+					onClick={() => setAddUrlDialog(true)}
+					title={t("appbar.addItem")}
+				>
+					+
+				</button>
+			)}
+			{!isWeb && (editMode || browserShortcuts.length > 0) && (
 				<button
 					type="button"
 					className={`app-bar-edit${editMode ? " app-bar-edit--active" : ""}`}
+					data-usage-event="app-bar.set-edit-mode-22.click"
 					onClick={() => {
 						setEditMode((v) => !v);
 						setIconEditing(null);
 					}}
-					title={editMode ? "편집 완료" : "앱·바로가기 편집"}
+					title={editMode ? t("hardkoG1a.appBar.editDone") : t("hardkoG1a.appBar.edit")}
 				>
 					{editMode ? "✓" : "✏"}
 				</button>
@@ -703,10 +963,12 @@ export function AppBar({ onAddApp }: AppBarProps) {
 				createPortal(
 					<div
 						className="app-bar-url-dialog-overlay"
+						data-usage-event="app-bar.set-icon-editing-23.click"
 						onClick={() => setIconEditing(null)}
 					>
 						<form
 							className="app-bar-url-dialog"
+							data-usage-event="app-bar.stop-propagation-24.click"
 							onClick={(e) => e.stopPropagation()}
 							onSubmit={(e) => {
 								e.preventDefault();
@@ -724,13 +986,14 @@ export function AppBar({ onAddApp }: AppBarProps) {
 								className="app-bar-url-dialog__input"
 								value={iconInput}
 								onChange={(e) => setIconInput(e.target.value)}
-								placeholder="이모지 또는 이미지 URL (비우면 기본값)"
+								placeholder={t("hardkoG1a.appBar.shortcutIconPlaceholder")}
 								autoFocus
 							/>
 							<div className="app-bar-url-dialog__btns">
 								<button
 									type="button"
 									className="app-bar-url-dialog__btn"
+									data-usage-event="app-bar.set-icon-editing-25.click"
 									onClick={() => setIconEditing(null)}
 								>
 									{t("settings.cancel")}
@@ -746,20 +1009,20 @@ export function AppBar({ onAddApp }: AppBarProps) {
 					</div>,
 					document.body,
 				)}
-			{/* ── BGM (right side of app-bar) ─── */}
-			<ErrorBoundary scope="BgmPlayer">
-				<Suspense fallback={null}>
-					<BgmPlayer naia={bgmBridge} />
-				</Suspense>
-			</ErrorBoundary>
+			<WebRuntimeHarnessBar />
+			<WebCreditChip />
+			<ErrorBoundary scope="BgmPlayer">{musicPlayer}</ErrorBoundary>
 			<button
 				type="button"
 				className={`app-bar-settings${activeApp === "settings" ? " app-bar-settings--active" : ""}`}
+				data-usage-event="app-bar.set-active-app-26.click"
 				onClick={() =>
 					setActiveApp(activeApp === "settings" ? null : "settings")
 				}
-				title="설정"
+				title={settingsName}
+				aria-label={settingsName}
 			>
+				{activeApp === "settings" && <span className="web-mobile-settings-close">✕</span>}
 				<svg
 					viewBox="0 0 20 20"
 					fill="currentColor"

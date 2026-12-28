@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { type Page, expect, test } from "@playwright/test";
 import {
 	SEED_ADK_PATH,
@@ -305,7 +305,8 @@ async function prepareHouse(page:Page, baseURL:string|undefined) {
 		ipc.invoke=async(cmd:string,args:any)=>{
 			if(sessionStorage.getItem("house-light-test")==="yes"){
 				if(cmd==="read_naia_ui_config")return JSON.stringify({houseAutoLight:true});
-				if(cmd==="read_naia_config")return localStorage.getItem("naia-config");
+				// The native mock retains the workspace snapshot after bootstrap clears localStorage.
+				if(cmd==="read_naia_config")return call(cmd,args);
 			}
 			if(cmd==="list_naia_assets"&&args.subdir==="nva-files")return ids;
 			if(cmd==="read_local_binary"&&args.path.includes("nva-files/"))return fetch("/fixture-art/"+args.path.split("nva-files/")[1]).then(r=>r.text());
@@ -1598,9 +1599,11 @@ test("UC-HOUSE object reactions avoid four workers, progress and preview control
 	await button("집으로 돌아가기").click();
 	const smiles=room.locator(".house-seat[data-pet-smile]");
 	await room.locator('[data-piece="cat"]').press("Enter");
-	await expect(smiles).toHaveCount(1);
-	await expect(smiles.locator(".house-name")).toContainText("월필");
-	expect(await smiles.locator(".house-character").evaluate(el=>getComputedStyle(el,"::after").animationName)).toBe("none");
+	// The response is transient. Check the actor, count and motion in one frame.
+	await expect.poll(() => smiles.evaluateAll(seats => seats.map(seat => ({
+		name: seat.querySelector(".house-name")?.textContent,
+		motion: getComputedStyle(seat.querySelector(".house-character")!, "::after").animationName,
+	})))).toEqual([{ name: expect.stringContaining("월필"), motion: "none" }]);
 	await page.screenshot({path:info.outputPath("near-pet.png")});
 	await expect(smiles).toHaveCount(0,{timeout:4000});
 	expect(await page.evaluate(()=>(window as any).houseTest.length)).toBe(0);
@@ -2130,6 +2133,8 @@ test("UC-HOUSE parallel instructions, hover, history and decor",async({page,base
 	await page.evaluate(()=>{for(const i of [0,1,2,3])(window as any).completeHouse(i)});
 	await expect(room.locator(".house-status.is-running")).toHaveCount(0);
 	await page.setViewportSize({width:1100,height:730});
+	await page.bringToFront();
+	await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
 	await page.evaluate((voice)=>{
 		const cfg=JSON.parse(localStorage.getItem("naia-config")!);
 		Object.assign(cfg,{ttsEnabled:voice,ttsProvider:"vllm",vllmTtsHost:"http://127.0.0.1:18243"});
@@ -2329,7 +2334,7 @@ test.describe("Chat + Tool E2E", () => {
 			await page.addInitScript(()=>{
 				const ipc=(window as any).__TAURI_INTERNALS__, call=ipc.invoke;
 				ipc.invoke=async(cmd:string,args:unknown)=>{
-					if(cmd==="read_naia_config")return localStorage.getItem("naia-config");
+					if(cmd==="read_naia_config")return call(cmd,args);
 					if(cmd==="read_naia_ui_config")return "{}";
 					return call(cmd,args);
 				};
@@ -2471,8 +2476,11 @@ test.describe("Chat + Tool E2E", () => {
 			.getByRole("button", { name: "대화창 펼치기", exact: true })
 			.click();
 		await expect(page.locator(".chat-input")).toHaveValue("입력 유지");
+		const layoutMenu = page.getByTestId("avatar-controls-toggle");
+		await layoutMenu.click();
 		await page.getByTitle("왼쪽 채움").click();
 		await expect(bar).toBeHidden();
+		if (await layoutMenu.getAttribute("aria-expanded") === "false") await layoutMenu.click();
 		await page.getByTitle("왼쪽 소형").click();
 		await expect(page.locator(".chat-input")).toHaveValue("입력 유지");
 		await page.reload();
@@ -2632,6 +2640,7 @@ test.describe("UC-CHAT-FILE", () => {
 		});
 		await page.goto("/");
 		await expect(page.locator(".chat-app")).toBeVisible({ timeout: 15000 });
+		await expect(page.locator(".splash-screen")).toHaveCount(0);
 	});
 
 	test("hide and restore unsent text and file without losing the deployment guard", async ({page}, info) => {

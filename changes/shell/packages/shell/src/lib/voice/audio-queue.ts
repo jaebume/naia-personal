@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 /**
  * Sequential audio playback queue for pipeline voice.
  *
@@ -7,6 +7,14 @@
  * and ordered enqueue for out-of-order TTS responses.
  */
 
+import type { AudioPlaybackClock } from "../avatar/nva-speech/speech-timing";
+import {
+	attachMediaElementToSharedContext,
+	connectSourceNodeToSharedContext,
+	detachMediaElementFromSharedContext,
+	getSharedAudioContext,
+	hasBroadcastAudioTap,
+} from "../broadcast-audio-bridge";
 import { Logger } from "../logger";
 
 // Sample only the currently playing TTS item. No microphone, analyser graph,
@@ -58,19 +66,36 @@ async function decodePortrait(base64: string): Promise<AudioBuffer | null> {
 export interface AudioQueueCallbacks {
 	onPlaybackStart?: () => void;
 	onPlaybackEnd?: () => void;
+	/** Enable a local analyser on the speech element for VRM lip-sync. */
+	measureSpeech?: () => boolean;
 	/** Audio output device ID (from enumerateDevices). Applied via setSinkId. */
 	outputDeviceId?: string;
 }
 
 export interface AudioQueueItemCallbacks {
-	/** Fires when this exact sentence starts playing, not merely when queued. */
-	onPlaybackStart?: () => void;
+	/**
+	 * Fires when this exact sentence starts playing, not merely when queued.
+	 * `playback.clock()` is that sound's own playback position (SoT 8 audio clock).
+	 */
+	onPlaybackStart?: (playback: AudioPlaybackClock) => void;
 	/** Fires if this sentence cannot start playback. */
 	onPlaybackUnavailable?: () => void;
+	/** Fires if playback fails after this sentence started. */
+	onPlaybackFailure?: () => void;
+	/** Fires when this exact sentence's audio playback has ended. */
+	onPlaybackEnd?: () => void;
+	/**
+	 * Awaited when this sentence's turn comes, before its sound starts (whole
+	 * audio only). Lets the avatar load the plan for this exact sound so the
+	 * first mouth frame and the first sound start together. A rejection or a
+	 * newer clear() never blocks the sound: it plays after the gate settles.
+	 */
+	beforePlayback?: () => Promise<unknown>;
 }
 
 interface AudioQueueItem extends AudioQueueItemCallbacks {
 	audioBase64?: string;
+	seq?: number;
 	/** Streaming PCM item (local voice engines that stream `audio/pcm`). */
 	stream?: PcmStreamSource;
 }
@@ -126,6 +151,7 @@ export class AudioQueue {
 	private queue: AudioQueueItem[] = [];
 	private current: HTMLAudioElement | null = null;
 	private currentStream: PcmStreamSource | null = null;
+	private disconnectSpeechMeter: (() => void) | null = null;
 	private streamSources = new Set<AudioBufferSourceNode>();
 	private playing = false;
 	private playbackPaused = false;
@@ -195,7 +221,7 @@ export class AudioQueue {
 			playing: this.playing,
 			paused: this.playbackPaused,
 		});
-		this.pendingOrdered.set(seq, { audioBase64: mp3Base64, ...callbacks });
+		this.pendingOrdered.set(seq, { audioBase64: mp3Base64, ...callbacks, seq });
 		this.flushOrdered();
 	}
 
@@ -212,7 +238,7 @@ export class AudioQueue {
 			seq,
 			cursor: this.flushCursor,
 		});
-		this.pendingOrdered.set(seq, { stream, ...callbacks });
+		this.pendingOrdered.set(seq, { stream, ...callbacks, seq });
 		this.flushOrdered();
 	}
 
@@ -255,10 +281,13 @@ export class AudioQueue {
 		this.pendingOrdered.clear();
 		this.flushCursor = 0;
 		this.nextExpectedSeq = 0;
+		this.clearSpeechMeter();
 		if (this.current) {
-			this.current.pause();
-			this.current.src = "";
+			const interrupted = this.current;
 			this.current = null;
+			interrupted.pause();
+			interrupted.src = "";
+			detachMediaElementFromSharedContext(interrupted);
 		}
 		if (this.currentStream) {
 			this.currentStream.unsubscribe();
@@ -276,6 +305,11 @@ export class AudioQueue {
 			this.playing = false;
 			this.callbacks.onPlaybackEnd?.();
 		}
+	}
+
+	private clearSpeechMeter(): void {
+		this.disconnectSpeechMeter?.();
+		this.disconnectSpeechMeter = null;
 	}
 
 	/** Whether audio is currently playing or queued. */
@@ -305,6 +339,19 @@ export class AudioQueue {
 		const windows = new Set<{ at: number; until: number; chunk: Int16Array }>();
 		let nextStart = 0;
 		let started = false;
+		// Scheduled pieces of this sound on the context timeline. The clock maps
+		// ctx.currentTime to a position in the sound, holding through underrun gaps.
+		const pieces: { at: number; offset: number; duration: number }[] = [];
+		let soundSeconds = 0;
+		const clock = () => {
+			const now = ctx.currentTime;
+			let position = 0;
+			for (const piece of pieces) {
+				if (now < piece.at) break;
+				position = piece.offset + Math.min(now - piece.at, piece.duration);
+			}
+			return position;
+		};
 		let advanced = false;
 		let pending = 0;
 		let ended = false;
@@ -313,6 +360,10 @@ export class AudioQueue {
 		const advance = () => {
 			if (!isCurrent() || advanced) return;
 			advanced = true;
+			if (started) {
+				if (stream.failed) item.onPlaybackFailure?.();
+				else item.onPlaybackEnd?.();
+			}
 			stream.unsubscribe();
 			this.currentStream = null;
 			this.playNext();
@@ -328,12 +379,14 @@ export class AudioQueue {
 				for (let i = 0; i < chunk.length; i++) ch[i] = chunk[i] / 0x8000;
 				const src = ctx.createBufferSource();
 				src.buffer = buf;
-				src.connect(ctx.destination);
+				connectSourceNodeToSharedContext(src, ctx);
 				const now = ctx.currentTime;
 				// 40 ms lead on the very first chunk absorbs scheduling jitter.
 				const at = Math.max(now + (started ? 0 : 0.04), nextStart);
 				src.start(at);
 				nextStart = at + buf.duration;
+				pieces.push({ at, offset: soundSeconds, duration: buf.duration });
+				soundSeconds += buf.duration;
 				const window = { at, until: nextStart, chunk };
 				windows.add(window);
 				pending++;
@@ -364,7 +417,7 @@ export class AudioQueue {
 						now: Number(now.toFixed(3)),
 						ctxState: ctx.state,
 					});
-					item.onPlaybackStart?.();
+					item.onPlaybackStart?.({ clock });
 					if (!wasPlaying) this.callbacks.onPlaybackStart?.();
 				}
 			},
@@ -385,6 +438,9 @@ export class AudioQueue {
 							audioBase64: stream.wholeAudioBase64,
 							onPlaybackStart: item.onPlaybackStart,
 							onPlaybackUnavailable: item.onPlaybackUnavailable,
+							onPlaybackFailure: item.onPlaybackFailure,
+							onPlaybackEnd: item.onPlaybackEnd,
+							beforePlayback: item.beforePlayback,
 						});
 						this.playing = wasPlaying;
 						this.playNext();
@@ -425,6 +481,44 @@ export class AudioQueue {
 			this.playStream(item, item.stream, generation, wasPlaying);
 			return;
 		}
+		if (item.beforePlayback) {
+			const gate = item.beforePlayback;
+			const beforePlaybackStartedAt = Date.now();
+			Logger.debug("AudioQueue", "beforePlayback started", {
+				seq: item.seq ?? null,
+			});
+			void Promise.resolve()
+				.then(gate)
+				.then(
+					() => {
+						Logger.debug("AudioQueue", "beforePlayback settled", {
+							seq: item.seq ?? null,
+							elapsedMs: Date.now() - beforePlaybackStartedAt,
+							ok: true,
+						});
+					},
+					(error) => {
+						Logger.warn("AudioQueue", "beforePlayback failed", {
+							seq: item.seq ?? null,
+							elapsedMs: Date.now() - beforePlaybackStartedAt,
+							error: error instanceof Error ? error.name : "unknown",
+						});
+					},
+				)
+				.then(() => {
+					if (generation !== this.generation) return;
+					this.playAudio(item, generation, wasPlaying);
+				});
+			return;
+		}
+		this.playAudio(item, generation, wasPlaying);
+	}
+
+	private playAudio(
+		item: AudioQueueItem,
+		generation: number,
+		wasPlaying: boolean,
+	): void {
 		const mp3Base64 = item.audioBase64 ?? "";
 
 		// WAV base64 starts with "UklGR" (RIFF header); use audio/wav MIME for omni model output
@@ -432,6 +526,13 @@ export class AudioQueue {
 		const audio = new Audio(
 			`data:audio/${isWav ? "wav" : "mp3"};base64,${mp3Base64}`,
 		);
+		const measure = this.callbacks.measureSpeech?.() === true;
+		const source =
+			measure || hasBroadcastAudioTap()
+				? attachMediaElementToSharedContext(audio, { transient: true })
+				: undefined;
+		const readSpeechLevel =
+			measure && source ? this.createSpeechMeter(source, audio) : undefined;
 		// Apply output device if specified (setSinkId is non-standard, guarded)
 		const setSinkId = (
 			audio as unknown as { setSinkId?: (id: string) => Promise<void> }
@@ -454,6 +555,7 @@ export class AudioQueue {
 		const advance = () => {
 			if (!isCurrent() || advanced) return;
 			advanced = true;
+			this.clearSpeechMeter();
 			this.current = null;
 			this.playNext();
 		};
@@ -489,7 +591,10 @@ export class AudioQueue {
 						: null;
 				},
 			};
-			item.onPlaybackStart?.();
+			item.onPlaybackStart?.({
+				clock: () => audio.currentTime || 0,
+				...(measure ? { duration: () => audio.duration, readSpeechLevel } : {}),
+			});
 			// Only fire onPlaybackStart for the first chunk in a sequence
 			if (!wasPlaying) {
 				this.callbacks.onPlaybackStart?.();
@@ -497,12 +602,15 @@ export class AudioQueue {
 		};
 
 		audio.onended = () => {
+			if (!isCurrent()) return;
+			item.onPlaybackEnd?.();
 			advance();
 		};
 
 		audio.onerror = (e) => {
 			Logger.warn("AudioQueue", "Audio playback error", { error: String(e) });
-			signalUnavailable();
+			if (started) item.onPlaybackFailure?.();
+			else signalUnavailable();
 			advance();
 		};
 
@@ -512,20 +620,93 @@ export class AudioQueue {
 			advance();
 		});
 	}
+
+	private createSpeechMeter(
+		source: MediaElementAudioSourceNode,
+		audio: HTMLAudioElement,
+	): (() => number) | undefined {
+		try {
+			const analyser = source.context.createAnalyser();
+			analyser.fftSize = 1024;
+			const samples = new Float32Array(analyser.fftSize);
+			source.connect(analyser);
+			this.disconnectSpeechMeter = () => {
+				try {
+					source.disconnect(analyser);
+				} catch {
+					/* Transient audio may already be disconnected. */
+				}
+			};
+			return () => {
+				if (
+					this.current !== audio ||
+					audio.paused ||
+					audio.ended ||
+					audio.readyState < 2
+				) {
+					return 0;
+				}
+				analyser.getFloatTimeDomainData(samples);
+				let squared = 0;
+				for (const sample of samples) squared += sample * sample;
+				return Math.sqrt(squared / samples.length);
+			};
+		} catch {
+			Logger.debug("AudioQueue", "speech meter unavailable");
+			return undefined;
+		}
+	}
 }
 
 /** Shared Web Audio context for streamed PCM playback (lazily created, one per page). */
-let sharedAudioContext: AudioContext | null = null;
 function ensureAudioContext(outputDeviceId?: string): AudioContext {
-	if (!sharedAudioContext) sharedAudioContext = new AudioContext();
-	const ctx = sharedAudioContext;
-	if (ctx.state === "suspended") ctx.resume().catch(() => {});
-	const setSinkId = (
-		ctx as unknown as { setSinkId?: (id: string) => Promise<void> }
-	).setSinkId;
-	if (outputDeviceId && setSinkId)
-		setSinkId.call(ctx, outputDeviceId).catch(() => {});
-	return ctx;
+	return getSharedAudioContext(outputDeviceId);
+}
+
+/**
+ * Unlock Web Audio and browser speechSynthesis synchronously within a user
+ * gesture handler (e.g. kiosk "들어가기" click) before any async boundary.
+ */
+export function unlockAudioContext(): void {
+	if (typeof window === "undefined") return;
+	try {
+		const nav = (typeof navigator !== "undefined" ? navigator : undefined) as
+			| (Navigator & { audioSession?: { type?: string } })
+			| undefined;
+		if (nav?.audioSession && nav.audioSession.type !== "playback") {
+			nav.audioSession.type = "playback";
+		}
+	} catch {
+		// best-effort iOS Safari audioSession configuration
+	}
+	try {
+		if (typeof window.AudioContext === "function") {
+			const ctx = getSharedAudioContext();
+			if (ctx.state === "suspended") {
+				void ctx.resume?.()?.catch?.(() => {});
+			}
+		} else {
+			const WebkitCtor = (
+				window as unknown as { webkitAudioContext?: typeof AudioContext }
+			).webkitAudioContext;
+			if (WebkitCtor) {
+				const ctx = new WebkitCtor();
+				if (ctx.state === "suspended") {
+					void ctx.resume?.()?.catch?.(() => {});
+				}
+			}
+		}
+	} catch {
+		// best-effort audio context creation/resume
+	}
+	if ("speechSynthesis" in window && window.speechSynthesis) {
+		try {
+			window.speechSynthesis.cancel?.();
+			window.speechSynthesis.resume?.();
+		} catch {
+			// best-effort speechSynthesis unlock
+		}
+	}
 }
 
 /** Return the PCM duration encoded by a RIFF/WAVE base64 payload. */

@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // === Model Capabilities ===
 
 /**
@@ -60,11 +60,14 @@ export interface ProviderConfig {
 	naiaKey?: string;
 	ollamaHost?: string;
 	ollamaNumGpu?: number;
+	ollamaNumCtx?: number;
 	vllmHost?: string;
 	/** Override URL for lab-proxy (Naia gateway). Used to route to dev vs prod gateway. */
 	labGatewayUrl?: string;
 	/** Enable thinking/reasoning output from models that support it. */
 	enableThinking?: boolean;
+	/** Context window token budget for the model (e.g. 128_000 for cloud gateway models). */
+	contextWindow?: number;
 }
 
 // === Chat Messages ===
@@ -86,6 +89,8 @@ export interface ToolCall {
 }
 
 export interface ChatMessage {
+	/** Installed app that initiated this visible turn. */
+	appName?: string;
 	proactive?: boolean;
 	origin?: string;
 	id: string;
@@ -95,13 +100,15 @@ export interface ChatMessage {
 	timestamp: number;
 	cost?: CostEntry;
 	toolCalls?: ToolCall[];
+	evidenceFiles?: string[];
+	localAnswer?: boolean;
 	/**
 	 * #572 — 이 턴은 답을 만들지 못했다. 원시 오류 문자열(`provider error:
 	 * invalid tool_call index`)을 답변 자리에 흘리는 대신, 이 표시를 단 메시지는
 	 * 사용자 말로 된 안내와 재시도 버튼으로 그려진다. `detail` 은 접힌 영역에
 	 * 두는 원문이고, `retryText` 는 같은 입력을 다시 보내기 위한 사용자 발화다.
 	 */
-	failure?: { detail: string; retryText: string };
+	failure?: { detail: string; retryText: string; authRequired?: boolean };
 }
 
 // === Agent Protocol (stdin/stdout JSON lines) ===
@@ -150,7 +157,7 @@ export interface AgentRequest {
 	ttsEngine?: "auto" | "gateway" | "google";
 	enableTools?: boolean;
 	enableThinking?: boolean;
-	thinking?: { level: "off" | "low" | "high" };
+	thinking?: { level: "off" | "low" | "high" | "xhigh" | "max" };
 	gatewayUrl?: string;
 	gatewayToken?: string;
 	disabledSkills?: string[];
@@ -158,7 +165,7 @@ export interface AgentRequest {
 }
 
 export type AgentResponseChunk =
-	| { type: "text"; requestId: string; text: string }
+	| { type: "text"; requestId: string; text: string; reset?: boolean }
 	| { type: "thinking"; requestId: string; text: string }
 	| { type: "audio"; requestId: string; data: string; costUsd?: number }
 	| {
@@ -305,7 +312,12 @@ export type AgentResponseChunk =
 			type: "error";
 			requestId: string;
 			message: string;
-			code?: import("./wire-errors").WireErrorCode;
+			// Local-bridge error chunks carry adapter/server codes outside
+			// WireErrorCode ("adapter_auth_required", "turn_timeout",
+			// arbitrary serverCode strings via Record<string, unknown>
+			// emitResponse). Keep the known literals for completion, accept
+			// any runtime string, and leave WIRE_ERROR_CODES/KEYS untouched.
+			code?: import("./wire-errors").WireErrorCode | (string & {});
 	  };
 
 // === Skill Manifest (from ~/.naia/skills/{name}/skill.json) ===
@@ -360,11 +372,17 @@ export interface ChannelInfo {
 	accounts: ChannelAccountInfo[];
 }
 
+export interface ProviderCostStat {
+	provider: string;
+	cost: number;
+}
+
 export interface AuditStats {
 	total_events: number;
 	by_event_type: [string, number][];
 	by_tool_name: [string, number][];
 	total_cost: number;
+	by_provider?: ProviderCostStat[];
 }
 
 // === Device Pairing ===

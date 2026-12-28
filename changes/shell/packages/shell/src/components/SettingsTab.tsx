@@ -1,4 +1,18 @@
-// Naia Personal · Modified 2026-12-27 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+import { mergeCatalogModels } from "../lib/llm/small-model";
+import { defaultSmallModel, defaultThinkingLevel, LOCAL_SMALL_MODEL, smallModelChoices } from "../lib/llm/small-model";
+import { SMALL_MODEL_WEB_PREFERENCE, SOLAR_MINI_MODEL_ID } from "../lib/llm/model-defaults";
+import { WebPushSettings } from "./WebPushSettings";
+import { LocalBridgeSettingsSection } from "./LocalBridgeSettingsSection";
+import {
+	getLocalBridgeToken,
+	onLocalBridgeTokenCleared,
+} from "../lib/web-runtime/local-bridge-client";
+import {
+	activateLocalBridgeEngine,
+	deactivateLocalBridgeEngine,
+} from "../lib/web-runtime/local-bridge-lifecycle";
+import { getWebChatEngine } from "../lib/web-runtime/web-engine-select";
 import type { EnvironmentAwareness } from "@nextain/naia-os-core/composition";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -14,15 +28,20 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { stopOpenCodeProjectAgentSessions } from "../apps/projects/project-agent-runtime";
 import { resetAdkPathWithRelaunch } from "../lib/adk-path-reset";
 import {
+	AgentSettingsReloadError,
 	agentKeyExists,
 	applyModelSelectionToConfig,
 	buildNaiaConfigEnv,
 	getAdkPath,
+	isNaiaConfigHydrationPending,
 	listNaiaAssets,
+	reloadAgentSettings as reloadPersistedAgentSettings,
 	resetAdkPathBinding,
 	resetNaiaPersistedSettings,
+	subscribeNaiaConfigHydration,
 	toLocalBlobUrl,
 	writeAgentKeyStrictAtPath,
 	writeAgentSecretAtPath,
@@ -38,7 +57,78 @@ import {
 	getDefaultVoiceForAvatar,
 } from "../lib/avatar-presets";
 import { effectiveAvatarProviderFromConfig } from "../lib/avatar/nva-gate";
+import { setBroadcastBridgeSnapshot } from "../lib/broadcast-audio-bridge";
 import { detectGpuVramGb } from "../lib/capabilities/gpu";
+import {
+	buildDesktopOAuthLoginParams,
+	isMasWebCore,
+	usesWebAgentCore,
+} from "../lib/web-runtime/mas-web-core";
+import {
+	getMediaFormatBadge,
+	isRetiredWebBackground,
+	isWebMode,
+	WEB_BACKGROUND_ASSETS,
+	WEB_DEFAULT_BACKGROUND,
+	WEB_DEFAULT_VRM,
+	WEB_NVA_ASSETS,
+} from "../lib/web-runtime/web-assets";
+import {
+	clearWebAgentLogs,
+	formatLogBytes,
+	getWebAgentLogsStats,
+	getWebLogRetention,
+	openWebAgentLogsInExplorer,
+	pruneWebAgentLogs,
+	setWebLogRetention,
+	type WebAgentLogsStats,
+	type WebLogRetentionPolicy,
+} from "../lib/web-runtime/web-agent-logs";
+import {
+	isWebAuthenticated,
+	logoutWebSession,
+} from "../lib/web-runtime/web-auth";
+import { hasUserOpfsFiles } from "../lib/web-runtime/web-opfs-zip-backup";
+import { WebLogoutBackupModal } from "./WebLogoutBackupModal";
+import { WebWorkspaceZipBackupSection } from "./WebWorkspaceZipBackupSection";
+import { redeemWebCoupon } from "../lib/web-runtime/web-coupon";
+import { openWebLoginPrompt } from "../lib/web-runtime/web-login-prompt";
+import {
+	formatWebStorageSummaryLine,
+	getWebStoragePersistState,
+	requestWebPersistentStorage,
+	subscribeWebStoragePersistState,
+} from "../lib/web-runtime/web-storage-persist";
+import {
+	getWebModelStatus,
+	setWebModelStatus,
+} from "../lib/web-runtime/web-model-status";
+import { readNavigatorGpu } from "../lib/web-runtime/webgpu-check";
+import {
+	KIOSK_DEMO_ENABLE_TOOLS,
+	KIOSK_DEMO_ENVIRONMENT_AWARENESS,
+	KIOSK_DEMO_ENVIRONMENT_TERMINAL_INPUT,
+	KIOSK_DEMO_THINKING_LEVEL,
+	KIOSK_DEMO_TTS_VOICE,
+} from "../lib/config-seed";
+import { isKioskDemo } from "../lib/kiosk-demo/flag";
+import {
+	WEB_LLM_MODEL_IDS,
+	WEB_LLM_MODEL_PREF_KEY,
+	evictWebLlmModelCache,
+	formatWebLlmModelLabel,
+	getSafeLocalStorage,
+	isWebLlmModelId,
+	isWebLlmProfile,
+	readWebLlmProfilePreference,
+	resolvePreviousWebLlmModel,
+	writeCachedWebLlmModel,
+	writeWebLlmProfilePreference,
+	type WebLlmModelId,
+	type WebLlmProfile,
+} from "../lib/web-runtime/webllm-model";
+import { isWebSpeechAvailable } from "../lib/stt";
+import { resolveWebConversationsDir } from "../lib/web-runtime/web-workspace-commands";
 import { deriveSettingsSlots } from "../lib/capabilities/slots";
 import {
 	isRecommendedLocalValue,
@@ -73,6 +163,7 @@ import {
 	NAIA_WEB_BASE_URL,
 	type SttProviderId,
 	type ThemeId,
+	type ThinkingLevel,
 	type TtsProviderId,
 	clearAllowedTools,
 	loadConfig,
@@ -81,15 +172,19 @@ import {
 	resolveThinkingLevel,
 	saveConfig,
 	saveConfigSecure,
-	type ThinkingLevel,
 } from "../lib/config";
 import {
 	type AgentFact,
 	deleteAgentFact,
 	exportMemoryBackup,
-	watchAgentFacts,
+	getAllAgentFacts,
+	getMemoryPendingCount,
 	importMemoryBackup,
 } from "../lib/db";
+import {
+	paymentLinksHiddenNow,
+	usePaymentLinksHidden,
+} from "../lib/distribution";
 import {
 	ENVIRONMENT_APP_ID,
 	environmentSession,
@@ -103,8 +198,9 @@ import {
 	setLocale,
 	t,
 } from "../lib/i18n";
-import { DevicePairingSection } from "./DevicePairingSection";
-import { SmallLlmSection } from "./SmallLlmSection";
+import { formatCreditBalance } from "../lib/credits-usage";
+import { formatModelPrice } from "../lib/llm/model-label";
+
 import {
 	fetchLabBalancePayload,
 	isLabBalanceUnauthorized,
@@ -116,7 +212,6 @@ import { diffConfigs, fetchLabConfig, pushConfigToLab } from "../lib/lab-sync";
 import {
 	type LlmModelMeta,
 	type ModelSortMode,
-	applyNaiaModelMetadata,
 	fetchGatewayModelCatalog,
 	fetchNaiaModelMetadata,
 	fetchNaiaPricing,
@@ -140,9 +235,65 @@ import {
 	readConfiguredLlmRoles,
 	writeConfiguredLlmRole,
 } from "../lib/llm/roles";
+import {
+	type NaiaModelCatalogMetadata,
+	WEB_SUPPORTED_LLM_PROVIDER_IDS,
+	getNaiaModelDisplayLabel,
+	reconcileNaiaModels,
+} from "../lib/llm/registry";
 import { Logger } from "../lib/logger";
+import { naiaWebUrl } from "../lib/naia-instance-urls";
 import { OAUTH_CALLBACK_URL } from "../lib/oauth-callback-url";
+import {
+	type ModelPullError,
+	type ModelPullErrorCode,
+	type ModelPullProgress,
+	type ModelPullSnapshot,
+	type ModelPullStartResponse,
+	type OllamaRuntimeSnapshot,
+	type QwenModelPolicy,
+	cancelOllamaModelPull,
+	fetchOllamaModelCatalog,
+	fetchOllamaModelPullStatus,
+	fetchOllamaRuntimeSnapshot,
+	isManagedOllamaHost,
+	ollamaAdmissionMessageKey,
+	ollamaModelPullErrorMessageKey,
+	ollamaModelPullStateMessageKey,
+	ollamaServerStateMessageKey,
+	retryOllamaModelPull,
+	startOllamaModelPull,
+} from "../lib/ollama-runtime";
+import {
+	getOllamaThinkingUnsupportedStatus,
+	matchesOllamaThinkingUnsupportedStatus,
+	subscribeOllamaThinkingUnsupportedStatus,
+} from "../lib/ollama-thinking-status";
 import { DEFAULT_PERSONA, FORMALITY_LOCALES } from "../lib/persona";
+import {
+	composePersona,
+	readPersonaFields,
+	withPersonaFields,
+} from "../lib/persona-fields";
+import {
+	themePatch,
+	loadWebThemeBackgroundUrl,
+	probeThemeMedia,
+	resolveWebThemeBackground,
+	resolveCardRole,
+	type CharacterTheme,
+} from "../lib/character-theme";
+import {
+	applyCardToConfig,
+	backupPersonaForDisable,
+	readUserPersona,
+	releaseCardFromConfig,
+	syncEffectivePersona,
+	personaLooksCardDerived,
+	restorePersonaAfterEnable,
+	withoutPersonaOverwrite,
+} from "../lib/effective-persona";
+import { CharacterThemeSettings } from "./CharacterThemeSettings";
 import {
 	type ProactiveSpeechSettings,
 	toSpeechProfileCommandInput,
@@ -157,16 +308,32 @@ import {
 	SLOT_GROUPS,
 	type SlotId,
 	applyNaiaSlotDefaults,
+	hasSmallModelSetting,
 	deriveGate,
 	effectiveMainRole,
 	effectiveTtsProvider,
 	readSlots,
 } from "../lib/slots/model";
 import { listSttProviders } from "../lib/stt/registry";
-import { listTtsProviderMetas } from "../lib/tts/registry";
+import {
+	getTtsProviderMeta,
+	browserVoicesToTtsVoiceMetas,
+	groupTtsVoicesForLocale,
+	listTtsProviderMetas,
+} from "../lib/tts/registry";
+import { resolveEffectiveTtsProvider } from "../lib/tts/resolve-web-tts-provider";
 import { synthesizeTts } from "../lib/tts/synthesize";
+import type { TtsVoiceMeta } from "../lib/tts/types";
 import type { ModelCapability, ProviderId } from "../lib/types";
+import {
+	UI_FONT_SCALE_IDS,
+	type UiFontScaleId,
+	applyUiFontScale,
+	normalizeUiFontScale,
+	scaledFontSize,
+} from "../lib/ui-font-scale";
 import { type UpdateInfo, checkForUpdate } from "../lib/updater";
+import { beginUsageLogin, finishUsageLogin, usage } from "../lib/usage-runtime";
 import { type VoiceHostGpu, voiceHostProfile } from "../lib/voice/host-profile";
 import {
 	clearLocalVoiceAccessToken,
@@ -176,22 +343,88 @@ import { useAppStore } from "../stores/app";
 import { useAvatarStore } from "../stores/avatar";
 import { useCascadeAvatarStore } from "../stores/cascade-avatar";
 import { useChatStore } from "../stores/chat";
-import { clearSavedCamera } from "./AvatarCanvas";
+import { clearSavedCamera } from "../lib/avatar/camera-actions";
+import { DevicePairingSection } from "./DevicePairingSection";
 import { KnowledgeSettingsTab } from "./KnowledgeSettingsTab";
 import {
 	ProactiveSpeechSettingsSection,
 	RadioDjSettingsCard,
 } from "./ProactiveSpeechSettingsSection";
 import { RefAudioSection } from "./RefAudioSection";
+import { WebGpuVoxCpm2SettingsSection } from "./WebGpuVoxCpm2SettingsSection";
+import {
+	checkWebGpuVoxCpm2Eligibility,
+	enforceWebGpuVoiceVramGuard,
+	isWebGpuVoxCpm2Enabled,
+} from "../lib/tts/webgpu-voxcpm2";
+import { useWebModelStatus } from "./WebModelStatusBar";
+import { WEB_SETTINGS_ASSETS_CHANGED_EVENT } from "../lib/web-runtime/web-nva-archive";
+import { subscribeLocalBridgeWebFs } from "../lib/web-runtime/web-fs";
+import { WEB_ADK_PATH } from "../lib/web-runtime/web-adk-path";
+import { isNotFoundError } from "../lib/web-runtime/web-adk-policy";
+import {
+	WebSettingsAssetImportError,
+	canDeleteWebSettingsAsset,
+	getWebBackgroundMediaType,
+	importWebSettingsAsset,
+	removeWebSettingsAsset,
+	resolveWebBackgroundSelection,
+	resolveWebNvaSelection,
+	webNvaImportErrorInfo,
+} from "../lib/web-runtime/web-settings-assets";
+import { listWebUploadedNvaModels } from "../lib/web-runtime/web-nva-archive";
+
+const WebVisualAgentSlugSettings = lazy(() => import("./WebVisualAgentSlugSettings"));
+import { SmallLlmSection } from "./SmallLlmSection";
+import { UsageSettings } from "./UsageConsentGate";
 
 const SkillsTab = lazy(() =>
 	import("./SkillsTab").then(({ SkillsTab }) => ({ default: SkillsTab })),
 );
 
-const LLM_PROVIDERS = listLlmProviders();
 
 function vramTierLabelKey(_id: VramTierId) {
 	return "settings.vramTier.windows-voice-6g" as const;
+}
+
+function normalizeOllamaModelPullError(
+	value: unknown,
+	fallbackStage: string,
+): ModelPullError {
+	const record =
+		value && typeof value === "object"
+			? (value as Record<string, unknown>)
+			: {};
+	const code =
+		typeof record.code === "string"
+			? (record.code as ModelPullErrorCode)
+			: "pull_http_failed";
+	return {
+		code,
+		stage: typeof record.stage === "string" ? record.stage : fallbackStage,
+		retryable: record.retryable === true,
+		...(typeof record.operationId === "string"
+			? { operationId: record.operationId }
+			: {}),
+		...(typeof record.requiredBytes === "number"
+			? { requiredBytes: record.requiredBytes }
+			: {}),
+		...(typeof record.availableBytes === "number"
+			? { availableBytes: record.availableBytes }
+			: {}),
+	};
+}
+
+function formatModelBytes(bytes: number): string {
+	if (!Number.isFinite(bytes) || bytes < 0) return "";
+	const units = ["B", "KiB", "MiB", "GiB"];
+	let size = bytes;
+	let unit = 0;
+	while (size >= 1024 && unit < units.length - 1) {
+		size /= 1024;
+		unit += 1;
+	}
+	return `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(size)} ${units[unit]}`;
 }
 
 type CodexPreflightStatus =
@@ -259,51 +492,54 @@ function isVoxCpm2InstallationStatus(
 	);
 }
 
+type ModelThinkingConfig = AppConfig & { mainModelThinkingLevels?: Record<string, ThinkingLevel> };
+const modelThinkingKey = (provider: string, model: string) => JSON.stringify([provider, model]);
+
+function writeMainModelSelection(config: AppConfig, role: LlmRoleConfig, previous: AppConfig = config): AppConfig {
+	const levels = { ...(previous as ModelThinkingConfig).mainModelThinkingLevels };
+	const prior = readConfiguredLlmRoles(previous).main;
+	if (prior?.provider && prior.model) {
+		const level = prior.thinkingLevel ?? previous.thinkingLevel;
+		if (level) levels[modelThinkingKey(prior.provider, prior.model)] = level;
+	}
+	const key = role.provider && role.model ? modelThinkingKey(role.provider, role.model) : "";
+	const storedOrPrior = (key && levels[key]) || (prior?.provider === role.provider && prior?.model === role.model ? prior?.thinkingLevel : undefined);
+	// 웹 모드 nextain 선택: 저장된 개별 override가 없으면 모델별 기본 추론 강도 적용.
+	const webDefault = role.provider === "nextain" && role.model && isWebMode() && !isKioskDemo() ? defaultThinkingLevel(role.model) : undefined;
+	const level = storedOrPrior ?? webDefault;
+	const selection = { ...role };
+	delete selection.thinkingLevel;
+	const updated = writeConfiguredLlmRole(config, "main", { ...selection, ...(level ? { thinkingLevel: level } : {}) });
+	return { ...updated, mainModelThinkingLevels: levels, thinkingLevel: level || "off", enableThinking: Boolean(level && level !== "off") } as ModelThinkingConfig;
+}
+
 function buildNaiaLoginConfig(
 	current: AppConfig | null,
 	nextNaiaKey: string,
 	nextNaiaUserId: string,
+	models?: readonly LlmModelMeta[],
 ): AppConfig {
-	const nextModel =
-		current?.provider === "nextain" && current.model
-			? current.model
-			: getDefaultLlmModel("nextain");
+	const main = current ? effectiveMainRole(current) : undefined;
+	const hasMain = Boolean(main?.provider && main.model);
 	const base: AppConfig = current ?? {
 		provider: "nextain",
-		model: nextModel,
+		model: "",
 		apiKey: "",
 		locale: getLocale(),
 	};
-
-	// FR-SLOT.3 / R2-1: naia 게이트 통과 → 미설정 슬롯에 Gemini 기본값 자동 적용.
-	// applyNaiaSlotDefaults 는 비파괴(사용자가 이미 설정한 슬롯은 보존). §9 #5 모델 문자열 SoT.
 	const withNaiaKey: AppConfig = {
 		...base,
-		provider: "nextain",
-		model: nextModel,
-		apiKey: "",
+		provider: hasMain ? main!.provider as ProviderId : "nextain",
+		model: hasMain ? main!.model! : "",
+		apiKey: base.apiKey ?? "",
 		naiaKey: nextNaiaKey,
 		naiaUserId: nextNaiaUserId || undefined,
 		voice: base.voice ?? getDefaultVoiceForAvatar(base.vrmModel),
 	};
-	// A Settings-tab Naia login is an explicit main-brain selection. Keep the
-	// structured role mirror in lockstep with the top-level provider/model;
-	// otherwise a previous Gemini main role remains authoritative to the Agent.
-	const withNaiaMain = writeConfiguredLlmRole(withNaiaKey, "main", {
-		provider: "nextain",
-		model: nextModel,
-	});
-	return applyNaiaSlotDefaults(withNaiaMain);
+	return applyNaiaSlotDefaults(withNaiaKey, models);
 }
-const BG_VIDEO_EXTS = new Set(["mp4", "webm", "mov", "ogg", "avi"]);
-const BG_IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "gif", "avif"]);
-
-function getBackgroundMediaType(path: string): "image" | "video" | "" {
-	const ext = path.split("?")[0].split(".").pop()?.toLowerCase() ?? "";
-	if (BG_VIDEO_EXTS.has(ext)) return "video";
-	if (BG_IMAGE_EXTS.has(ext)) return "image";
-	return "";
-}
+/** 배경 미디어 종류 판정은 단일 계약(getWebBackgroundMediaType)을 쓴다. */
+const getBackgroundMediaType = getWebBackgroundMediaType;
 
 // Fallback voice lists for Edge TTS
 const ALL_EDGE_VOICES: string[] = [
@@ -426,9 +662,11 @@ const LOCALES: { id: Locale; label: string }[] = [
 function LocalePicker({
 	value,
 	onChange,
+	disabled = false,
 }: {
 	value: Locale;
 	onChange: (locale: Locale) => void;
+	disabled?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	const selected = LOCALES.find((locale) => locale.id === value) ?? LOCALES[1];
@@ -453,8 +691,10 @@ function LocalePicker({
 				// 커스텀 드롭다운으로 바꾸면서 값이 이름표 안에만 남아, 밖에서는
 				// 무엇이 골라져 있는지 알 수 없게 됐다.
 				data-value={value}
+				disabled={disabled}
 				aria-controls="locale-select-options"
 				aria-expanded={open}
+				data-usage-event="settings-tab.set-open-1.click"
 				onClick={() => setOpen((current) => !current)}
 			>
 				<span>{selected.label}</span>
@@ -467,6 +707,8 @@ function LocalePicker({
 							type="button"
 							key={locale.id}
 							aria-pressed={locale.id === value}
+							disabled={disabled}
+							data-usage-event="settings-tab.on-change-2.click"
 							onClick={() => {
 								onChange(locale.id);
 								setOpen(false);
@@ -493,6 +735,13 @@ function normalizeLocalPath(path: string): string {
 		return path.replace(/^file:\/\//, "");
 	}
 }
+
+const UI_FONT_SCALE_LABEL_KEYS = {
+	small: "settings.fontScaleSmall",
+	normal: "settings.fontScaleNormal",
+	large: "settings.fontScaleLarge",
+	xlarge: "settings.fontScaleXLarge",
+} as const satisfies Record<UiFontScaleId, string>;
 
 const THEMES: { id: ThemeId; label: string; preview: string }[] = [
 	{
@@ -588,7 +837,11 @@ function DeviceSelect({
 
 	return (
 		<div ref={ref} className="device-select">
-			<div className="device-select-trigger" onClick={() => setOpen((v) => !v)}>
+			<div
+				className="device-select-trigger"
+				data-usage-event="settings-tab.set-open-3.click"
+				onClick={() => setOpen((v) => !v)}
+			>
 				<span>{label}</span>
 				<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
 					<path fill="currentColor" d="M2 4l4 4 4-4" />
@@ -598,6 +851,7 @@ function DeviceSelect({
 				<div className="device-select-dropdown">
 					<div
 						className={`device-select-option${!value ? " selected" : ""}`}
+						data-usage-event="settings-tab.on-change-4.click"
 						onClick={() => {
 							onChange("");
 							setOpen(false);
@@ -609,6 +863,7 @@ function DeviceSelect({
 						<div
 							key={o.value}
 							className={`device-select-option${o.value === value ? " selected" : ""}`}
+							data-usage-event="settings-tab.on-change-5.click"
 							onClick={() => {
 								onChange(o.value);
 								setOpen(false);
@@ -622,6 +877,80 @@ function DeviceSelect({
 		</div>
 	);
 }
+
+/** Localized provider price tag; the Naia credit tag follows the UI language. */
+function ttsPricingLabel(p: { id: string; pricing?: string }): string {
+	if (p.id !== "nextain") return p.pricing ?? "";
+	return isWebMode() ? "Naia Cr" : t("tts.pricingNaiaCredits");
+}
+
+async function openNvaAvatarCreator(): Promise<void> {
+	if (isWebMode() && !isKioskDemo() && !isWebAuthenticated()) {
+		openWebLoginPrompt("studio");
+		return;
+	}
+	const url = naiaWebUrl(`${getLocale()}/studio/nva/create`, NAIA_WEB_BASE_URL);
+	Logger.debug("SettingsTab", "Opening NVA avatar creator", { url });
+	if (isWebMode()) {
+		if (typeof window !== "undefined" && typeof window.open === "function") {
+			window.open(url, "_blank", "noopener,noreferrer");
+		}
+		return;
+	}
+	try {
+		await openUrl(url);
+	} catch (error) {
+		Logger.warn("SettingsTab", "Failed to open NVA avatar creator", {
+			error: String(error),
+		});
+	}
+}
+
+export function getWebSettingsTtsProviderOptions(params: {
+	bridgePaired: boolean;
+	currentProvider?: TtsProviderId;
+}): TtsProviderId[] {
+	const options: TtsProviderId[] = ["nextain", "browser"];
+	if (params.bridgePaired || params.currentProvider === "naia-local-bridge") {
+		options.push("naia-local-bridge");
+	}
+	return options;
+}
+
+export function resolveSettingsTabTtsProvider(params: {
+	configured?: TtsProviderId;
+	webAgentCore: boolean;
+	kioskDemo: boolean;
+	fallback?: TtsProviderId;
+}): TtsProviderId {
+	if (params.kioskDemo) {
+		return params.configured === "browser" ? "browser" : "nextain";
+	}
+	if (params.webAgentCore) {
+		if (
+			params.configured === "nextain" ||
+			params.configured === "naia-local-bridge" ||
+			params.configured === "browser"
+		) {
+			return params.configured;
+		}
+		return "browser";
+	}
+	return params.configured ?? params.fallback ?? "edge";
+}
+
+type PersonaSaveOverrides = {
+	agentName?: string;
+	userName?: string;
+	honorific?: string;
+	speechStyle?: string;
+	persona?: string;
+	personality?: string;
+	tone?: string;
+	rules?: string;
+	greeting?: string;
+	personaDisabled?: boolean;
+};
 
 function subscribeWorkspace(changed: () => void) {
 	window.addEventListener("naia-adk-path-changed", changed);
@@ -640,7 +969,15 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	boundPath: string | null;
 	loginAdkPathRef: { current: string | null };
 }) {
-	const [activeSettingsTab, setActiveSettingsTab] = useState<
+	const localeHydrating = useSyncExternalStore(
+		subscribeNaiaConfigHydration,
+		isNaiaConfigHydrationPending,
+		() => false,
+	);
+	const paymentLinksHidden = usePaymentLinksHidden();
+	const requestedSettingsTab = useAppStore((s) => s.requestedSettingsTab);
+	const setRequestedSettingsTab = useAppStore((s) => s.setRequestedSettingsTab);
+	type SettingsTabId =
 		| "profile"
 		| "brain"
 		| "voice"
@@ -649,8 +986,18 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		| "memory"
 		| "knowledge"
 		| "skills"
-		| "general"
-	>("profile");
+		| "general";
+	const [activeSettingsTab, setActiveSettingsTab] = useState<SettingsTabId>(
+		() => (requestedSettingsTab as SettingsTabId | null) ?? "profile",
+	);
+	useEffect(() => {
+		if (!requestedSettingsTab) return;
+		setActiveSettingsTab(requestedSettingsTab as SettingsTabId);
+		setRequestedSettingsTab(null);
+	}, [requestedSettingsTab, setRequestedSettingsTab]);
+	useEffect(() => {
+		usage.record("settings.tab.open", activeSettingsTab);
+	}, [activeSettingsTab]);
 	// 통합 "AI 모델" 탭의 backend 축(main/small/embedding 공통): naia 계정 / 외부 API / 로컬(embedding=임베드).
 	// 기존 provider·memoryLlm·memoryEmbedding state 에서 파생 표시 + 변경 시 해당 state 갱신(재사용, 중복 state 없음).
 	const [agentHealthStatus, setAgentHealthStatus] = useState<
@@ -666,6 +1013,43 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [claudePreflightStatus, setClaudePreflightStatus] =
 		useState<CodexPreflightStatus>("idle");
 	const existing = loadConfig();
+	const displaySmallRole = (config: AppConfig): LlmRoleConfig => {
+		const roles = readConfiguredLlmRoles(config);
+		const role = roles.sub?.inherit === "memory" ? roles.memory : roles.sub;
+		if (
+			usesWebAgentCore() &&
+			role?.provider &&
+			!WEB_SUPPORTED_LLM_PROVIDER_IDS.some((id) => id === role.provider)
+		) {
+			Logger.debug("SettingsTab", "Using main model in web picker", { provider: role.provider });
+			return { inherit: "main" };
+		}
+		return role ?? { inherit: "main" };
+	};
+	const catalogModels = useRef<readonly LlmModelMeta[] | undefined>(undefined);
+	const naiaMetadataRef = useRef<Map<string, NaiaModelCatalogMetadata> | null>(
+		null,
+	);
+	const lastSyncedWorkspace = useRef(getAdkPath());
+	const [smallRole, setSmallRole] = useState<LlmRoleConfig>(() => existing ? displaySmallRole(existing) : { inherit: "main" });
+	const [smallSortMode, setSmallSortMode] = useState<ModelSortMode>("recommended");
+	function applyCatalogSmallDefault(config: AppConfig): AppConfig {
+		if (catalogModels.current === undefined) return config;
+		let updated = config;
+		if ((!config.provider || config.provider === "nextain") && config.llmRoles?.main?.provider !== "" && !config.model && !config.llmRoles?.main?.model) {
+			const withDefaults = applyNaiaSlotDefaults(config, catalogModels.current);
+			if (withDefaults.llmRoles?.main?.model) {
+				updated = writeConfiguredLlmRole(updated, "main", withDefaults.llmRoles.main);
+			}
+		}
+		if (!hasSmallModelSetting(updated)) {
+			updated = writeConfiguredLlmRole(updated, "sub", defaultSmallModel(catalogModels.current));
+		}
+		if (updated === config) return config;
+		saveConfig(updated);
+		void writeNaiaConfig(updated as unknown as Record<string, unknown>);
+		return updated;
+	}
 	const setAvatarModelPath = useAvatarStore((s) => s.setModelPath);
 	const setAvatarBackgroundImage = useAvatarStore((s) => s.setBackgroundImage);
 	const setBackgroundVideoUrl = useAvatarStore((s) => s.setBackgroundVideoUrl);
@@ -684,10 +1068,11 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [savedVrmModel, setSavedVrmModel] = useState(
 		normalizeLocalPath(existing?.vrmModel ?? DEFAULT_AVATAR_MODEL),
 	);
-	const initialMainRole = existing ? effectiveMainRole(existing) : {};
+	const initialMainRole = effectiveMainRole(existing ?? ({} as AppConfig));
 	const initProvider = (initialMainRole.provider ?? "") as ProviderId;
 	const savedModel = initialMainRole.model;
 	const [provider, setProvider] = useState<ProviderId>(initProvider);
+	const webModelStatus = useWebModelStatus();
 	const modelValid =
 		savedModel &&
 		(initProvider === "ollama" ||
@@ -695,13 +1080,42 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			(getLlmProvider(initProvider)?.models.some((m) => m.id === savedModel) ??
 				false));
 	const [model, setModel] = useState(
-		modelValid ? savedModel : getDefaultLlmModel(initProvider),
+		usesWebAgentCore() && initProvider === "webllm" && webModelStatus.model
+			? webModelStatus.model
+			: modelValid
+				? savedModel
+				: getDefaultLlmModel(initProvider),
 	);
-	const [configSecretsSettled, setConfigSecretsSettled] = useState(false);
-	const [naiaKey, setNaiaKeyState] = useState(existing?.naiaKey ?? "");
+	const [webGpuVoxCpm2Enabled, setWebGpuVoxCpm2Enabled] = useState<boolean>(
+		() => isWebGpuVoxCpm2Enabled(),
+	);
+	useEffect(() => {
+		if (usesWebAgentCore() && provider === "webllm" && webGpuVoxCpm2Enabled) {
+			void enforceWebGpuVoiceVramGuard("webllm").then((disabled) => {
+				if (disabled) setWebGpuVoxCpm2Enabled(false);
+			});
+		}
+	}, [provider, webGpuVoxCpm2Enabled]);
+	useEffect(() => {
+		if (usesWebAgentCore() && provider === "webllm" && webModelStatus.model) {
+			setModel(webModelStatus.model);
+		}
+	}, [provider, webModelStatus.model]);
+	const [naiaKey, setNaiaKeyState] = useState(
+		existing?.naiaKey ||
+			(isWebMode() && typeof localStorage !== "undefined"
+				? localStorage.getItem("naia-remote-key")?.trim() ?? ""
+				: ""),
+	);
 	const [secureNaiaCredentialReady, setSecureNaiaCredentialReady] =
 		useState(false);
 	const naiaCredentialEpochRef = useRef(0);
+	const [configSecretsSettled, setConfigSecretsSettled] = useState(false);
+	// Until this workspace's native store replies, an empty key is ambiguous.
+	// A premature model change would be discarded as a signed-out selection.
+	const awaitingNaiaCredential =
+		provider === "nextain" && !!boundPath && !isWebMode() &&
+		!naiaKey && !configSecretsSettled;
 	// SettingsTab remains mounted while the Shell starts.  The workspace config
 	// hydrates asynchronously, so its initial state can otherwise keep showing
 	// the bootstrap provider even after the agent has loaded the workspace's
@@ -710,12 +1124,25 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	// their persisted selection rather than being reverted.
 	useEffect(() => {
 		const syncMainBrainFromConfig = () => {
-			const cfg = loadConfig();
-			if (!cfg) return;
+			const loaded = loadConfig();
+			if (!loaded) return;
+			lastSyncedWorkspace.current = getAdkPath();
+			const cfg = applyCatalogSmallDefault(loaded);
+			setSmallRole(displaySmallRole(cfg));
 			const mainRole = effectiveMainRole(cfg);
 			if (!mainRole.provider) return;
 			const nextProvider = mainRole.provider as ProviderId;
 			setProvider(nextProvider);
+			if (usesWebAgentCore() && nextProvider === "webllm") {
+				const runtimeModel = getWebModelStatus().model;
+				setModel(
+					runtimeModel ||
+						(typeof mainRole.model === "string" && mainRole.model.trim()
+							? mainRole.model
+							: getDefaultLlmModel(nextProvider)),
+				);
+				return;
+			}
 			setModel(
 				typeof mainRole.model === "string" && mainRole.model.trim()
 					? mainRole.model
@@ -738,15 +1165,22 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		existing?.locale ?? getLocale(),
 	);
 	const [theme, setTheme] = useState<ThemeId>(existing?.theme ?? "midnight");
+	const [uiFontScale, setUiFontScale] = useState<UiFontScaleId>(() =>
+		normalizeUiFontScale(existing?.uiFontScale),
+	);
 	const [vrmModel, setVrmModel] = useState(savedVrmModel);
 	const [naiaVrms, setNaiaVrms] = useState<string[]>([]);
 	const [naiaBgs, setNaiaBgs] = useState<string[]>([]);
 	const [naiaNvas, setNaiaNvas] = useState<string[]>([]);
 	const [avatarProvider, setAvatarProvider] = useState<
 		"vrm" | "naia-video-avatar"
-	>(existing?.avatarProvider ?? "naia-video-avatar");
+	>(
+		existing?.avatarProvider ??
+			(usesWebAgentCore() ? "vrm" : "naia-video-avatar"),
+	);
 	const [nvaModel, setNvaModel] = useState(existing?.nvaModel ?? "");
 	const [activeBgPath, setActiveBgPath] = useState<string>("");
+	const [pendingBgPath, setPendingBgPath] = useState<string | null>(null);
 	const [backgroundVideoFilename, setBackgroundVideoFilename] = useState<
 		string | undefined
 	>(existing?.backgroundVideo);
@@ -760,21 +1194,116 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		normalizeLocalPath(existing?.backgroundImage ?? ""),
 	);
 	const defaultVoiceForProvider = getDefaultTtsVoiceForAvatar(
-		existing?.ttsProvider ?? "edge",
+		existing?.ttsProvider ?? (usesWebAgentCore() ? "browser" : "edge"),
 		existing?.vrmModel,
 	);
 	const [ttsVoice, setTtsVoice] = useState(
-		existing?.ttsVoice ?? defaultVoiceForProvider,
+		isKioskDemo()
+			? existing?.ttsProvider === "browser"
+				? (existing?.ttsVoice ?? "")
+				: KIOSK_DEMO_TTS_VOICE
+			: existing?.ttsVoice ?? (usesWebAgentCore() ? "" : defaultVoiceForProvider),
 	);
+	// 웹판 Naia Cloud 기본 목소리: 키오스크는 지나, 일반 웹판은 드래곤 HD 첫 목소리(온보딩과 같음).
+	const webCloudVoice = isKioskDemo()
+		? KIOSK_DEMO_TTS_VOICE
+		: (getTtsProviderMeta("nextain")?.voices?.[0]?.id ?? "");
 	// 기본값은 `effectiveTtsProvider` 한 곳에서 정한다 — 프로파일 카드도 같은 함수를
 	// 읽는다. 여기에만 두면 카드가 "미설정" 이라 적는 동안 이 드롭다운은 Edge 를
-	// 보여 준다(#575).
-	const [ttsProvider, setTtsProvider] = useState<TtsProviderId>(
-		effectiveTtsProvider((existing ?? {}) as AppConfig),
+	// 보여 준다(#575). 웹판은 브라우저 내장 합성("browser")과 Naia Cloud TTS("nextain")
+	// 둘 중 하나다. 키오스크 시연판은 nextain, 일반 웹판은 browser 가 기본이다.
+	const [ttsProvider, setTtsProvider] = useState<TtsProviderId>(() =>
+		resolveSettingsTabTtsProvider({
+			configured: existing?.ttsProvider,
+			webAgentCore: usesWebAgentCore(),
+			kioskDemo: isKioskDemo(),
+			fallback: effectiveTtsProvider((existing ?? {}) as AppConfig),
+		}),
 	);
+	const [bridgePaired, setBridgePaired] = useState<boolean>(() =>
+		Boolean(getLocalBridgeToken()),
+	);
+	useEffect(() => {
+		const refreshBridgePaired = () => {
+			setBridgePaired(Boolean(getLocalBridgeToken()));
+		};
+		const unsubCleared = onLocalBridgeTokenCleared(refreshBridgePaired);
+		window.addEventListener("naia-config-changed", refreshBridgePaired);
+		return () => {
+			unsubCleared();
+			window.removeEventListener("naia-config-changed", refreshBridgePaired);
+		};
+	}, []);
 	const [sttProvider, setSttProvider] = useState<SttProviderId>(
-		existing?.sttProvider ?? "",
+		existing?.sttProvider ?? (usesWebAgentCore() ? "web-speech" : ""),
 	);
+	const [browserSpeechVoices, setBrowserSpeechVoices] = useState<
+		SpeechSynthesisVoice[]
+	>([]);
+	const [webStorageState, setWebStorageState] = useState(() =>
+		getWebStoragePersistState(),
+	);
+	const [webLogRetention, setWebLogRetentionState] =
+		useState<WebLogRetentionPolicy>(() => getWebLogRetention());
+	const [webLogStats, setWebLogStats] = useState<WebAgentLogsStats>({
+		fileCount: 0,
+		totalBytes: 0,
+		files: [],
+		latestFile: null,
+	});
+	const [webLogBusy, setWebLogBusy] = useState(false);
+	const [showWebLogoutBackupModal, setShowWebLogoutBackupModal] =
+		useState(false);
+	useEffect(() => {
+		if (!isWebMode()) return;
+		const unsubStorage = subscribeWebStoragePersistState(() => {
+			setWebStorageState(getWebStoragePersistState());
+		});
+		void requestWebPersistentStorage();
+		return () => {
+			unsubStorage();
+		};
+	}, []);
+	useEffect(() => {
+		if (!isWebMode() || activeSettingsTab !== "general") return;
+		let cancelled = false;
+		void getWebAgentLogsStats()
+			.then((stats) => {
+				if (!cancelled) setWebLogStats(stats);
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, [activeSettingsTab]);
+	useEffect(() => {
+		if (
+			!usesWebAgentCore() ||
+			typeof window === "undefined" ||
+			!("speechSynthesis" in window)
+		)
+			return;
+		const synth = window.speechSynthesis;
+		if (!synth || typeof synth.getVoices !== "function") return;
+		const refreshVoices = () => {
+			try {
+				setBrowserSpeechVoices(synth.getVoices() ?? []);
+			} catch {
+				setBrowserSpeechVoices([]);
+			}
+		};
+		refreshVoices();
+		const prevHandler = synth.onvoiceschanged;
+		synth.onvoiceschanged = (ev) => {
+			refreshVoices();
+			if (typeof prevHandler === "function") prevHandler.call(synth, ev);
+		};
+		return () => {
+			if (synth.onvoiceschanged !== prevHandler) {
+				synth.onvoiceschanged = prevHandler;
+			}
+		};
+	}, []);
 	const [sttModel, setSttModel] = useState(existing?.sttModel ?? "");
 	const [sttModels, setSttModels] = useState<SttModelInfo[]>([]);
 	const [sttDownloading, setSttDownloading] = useState<string | null>(null);
@@ -788,6 +1317,24 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			const cfg = loadConfig();
 			setAvatarProvider(effectiveAvatarProviderFromConfig(cfg, detectedVramGb));
 			setNvaModel(cfg?.nvaModel ?? "");
+			if (cfg?.vrmModel !== undefined) {
+				const nextVrm = normalizeLocalPath(cfg.vrmModel);
+				setVrmModel(nextVrm);
+				setSavedVrmModel(nextVrm);
+			}
+			if (cfg?.backgroundVideo !== undefined) {
+				setBackgroundVideoFilename(cfg.backgroundVideo);
+			}
+			if (cfg && usesWebAgentCore() && !isKioskDemo()) {
+				setTtsProvider(
+					resolveSettingsTabTtsProvider({
+						configured: cfg.ttsProvider,
+						webAgentCore: true,
+						kioskDemo: false,
+					}),
+				);
+				setTtsVoice(cfg.ttsVoice ?? "");
+			}
 		};
 		window.addEventListener("naia-config-changed", syncAvatarFromConfig);
 		return () =>
@@ -800,7 +1347,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [sttDownloadProgress, setSttDownloadProgress] = useState(0);
 
 	const [ttsEnabled, setTtsEnabledState] = useState(
-		existing?.ttsEnabled ?? false,
+		existing?.ttsEnabled ?? true,
 	);
 	// One setter owns both surfaces. The previous pair of opposing effects could
 	// leave Settings off while the persisted profile and voice runtime were on.
@@ -825,7 +1372,27 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			cancelled = true;
 		};
 	}, [provider]);
-	const [persona, setPersona] = useState(existing?.persona ?? DEFAULT_PERSONA);
+	const initialFields = existing ? readPersonaFields(existing) : undefined;
+	// "직접 쓰기(고급)" 칸. 항목을 한 번도 저장하지 않은 옛 사용자는 긴 글이 여기에 그대로 보인다.
+	const [persona, setPersona] = useState(
+		initialFields
+			? initialFields.direct
+			: ((existing ? readUserPersona(existing) : undefined) ?? DEFAULT_PERSONA),
+	);
+	const [personaPersonality, setPersonaPersonality] = useState(
+		initialFields?.personality ?? "",
+	);
+	const [personaTone, setPersonaTone] = useState(initialFields?.tone ?? "");
+	const [personaRules, setPersonaRules] = useState(initialFields?.rules ?? "");
+	const [personaGreeting, setPersonaGreeting] = useState(
+		initialFields?.greeting ?? "",
+	);
+	const [personaAdvancedOpen, setPersonaAdvancedOpen] = useState(
+		!initialFields && persona.trim() !== DEFAULT_PERSONA.trim(),
+	);
+	// 저장이 화면에 반영됐는지 한 줄로 알린다.
+	const [personaSavedAt, setPersonaSavedAt] = useState("");
+	const [personaSaveError, setPersonaSaveError] = useState(false);
 	const [personaDisabled, setPersonaDisabled] = useState(
 		existing?.personaDisabled ?? false,
 	);
@@ -835,16 +1402,24 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [speechStyle, setSpeechStyle] = useState(
 		existing?.speechStyle ?? "casual",
 	);
-	const [enableTools, setEnableTools] = useState(existing?.enableTools ?? true);
+	const [enableTools, setEnableTools] = useState(
+		isKioskDemo() ? KIOSK_DEMO_ENABLE_TOOLS : (existing?.enableTools ?? true),
+	);
 	// #502 (FR-ENV-ATTENTION.4): 작업 표면 인지는 사용자가 직접 고른다.
 	// 설정 파일에만 있고 화면에 없으면 "사용자에게 옵셔널하게"가 아니다.
 	const [environmentAwareness, setEnvironmentAwareness] =
-		useState<EnvironmentAwareness>(existing?.environmentAwareness ?? "auto");
+		useState<EnvironmentAwareness>(
+			isKioskDemo()
+				? KIOSK_DEMO_ENVIRONMENT_AWARENESS
+				: (existing?.environmentAwareness ?? "auto"),
+		);
 	const [environmentTerminalInput, setEnvironmentTerminalInput] = useState(
-		existing?.environmentTerminalInput === true,
+		isKioskDemo()
+			? KIOSK_DEMO_ENVIRONMENT_TERMINAL_INPUT
+			: existing?.environmentTerminalInput === true,
 	);
 	const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(() =>
-		resolveThinkingLevel(existing),
+		isKioskDemo() ? KIOSK_DEMO_THINKING_LEVEL : resolveThinkingLevel(existing),
 	);
 	const workspaceRoot = existing?.workspaceRoot || getAdkPath() || "";
 	const [voice, setVoice] = useState(
@@ -853,14 +1428,82 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [dynamicModels, setDynamicModels] = useState<
 		Record<string, LlmModelMeta[]>
 	>(getStaticModelsRecord);
-	const [naiaModelsSettled, setNaiaModelsSettled] = useState(false);
+
 	const [modelSortMode, setModelSortMode] = useState<ModelSortMode>(
-		existing?.modelSortMode ?? "price",
+		existing?.modelSortMode ?? "recommended",
 	);
 	const [ollamaHost, setOllamaHost] = useState(
 		existing?.ollamaHost ?? DEFAULT_OLLAMA_HOST,
 	);
 	const [ollamaConnected, setOllamaConnected] = useState(false);
+	const [ollamaRuntime, setOllamaRuntime] =
+		useState<OllamaRuntimeSnapshot | null>(null);
+	const [ollamaModelPolicy, setOllamaModelPolicy] =
+		useState<QwenModelPolicy | null>(null);
+	const [ollamaModelPolicyError, setOllamaModelPolicyError] = useState(false);
+	const [ollamaPullTag, setOllamaPullTag] = useState("");
+	const [ollamaPullSnapshot, setOllamaPullSnapshot] =
+		useState<ModelPullSnapshot | null>(null);
+	const [ollamaPullProgress, setOllamaPullProgress] =
+		useState<ModelPullProgress | null>(null);
+	const [ollamaPullError, setOllamaPullError] = useState<ModelPullError | null>(
+		null,
+	);
+	const [ollamaPullConfirming, setOllamaPullConfirming] = useState(false);
+	const [ollamaPullBusy, setOllamaPullBusy] = useState(false);
+	const [ollamaPullCancelBusy, setOllamaPullCancelBusy] = useState(false);
+	const ollamaPullActiveRef = useRef<{
+		operationId: string;
+		tag: string;
+	} | null>(null);
+	const ollamaPullPendingTagRef = useRef<string | null>(null);
+	const ollamaPullQueuedEventsRef = useRef<
+		Array<
+			| { kind: "state"; payload: ModelPullSnapshot }
+			| { kind: "progress"; payload: ModelPullProgress }
+		>
+	>([]);
+	const ollamaPullOriginRef = useRef<{
+		operationId: string | null;
+		tag: string;
+		host: string;
+		model: string;
+		selectionRevision: number;
+	} | null>(null);
+	const ollamaPullSelectionRevisionRef = useRef(0);
+	const ollamaSelectionRef = useRef({ provider, host: ollamaHost, model });
+	ollamaSelectionRef.current = { provider, host: ollamaHost, model };
+	const ollamaThinkingUnsupportedStatus = useSyncExternalStore(
+		subscribeOllamaThinkingUnsupportedStatus,
+		getOllamaThinkingUnsupportedStatus,
+		() => null,
+	);
+	const [ollamaRuntimeBusy, setOllamaRuntimeBusy] = useState(false);
+	const ollamaRuntimeRevisionRef = useRef(0);
+	const ollamaRuntimeStartPending = [
+		"checking_host",
+		"installing",
+		"reserving",
+		"starting",
+		"stopping",
+	].includes(ollamaRuntime?.serverState ?? "");
+	const priorOllamaProviderRef = useRef<ProviderId>(provider);
+	const [bridgeBrainSelected, setBridgeBrainSelected] = useState<boolean>(
+		() => getWebChatEngine() === "local-bridge",
+	);
+	useEffect(() => {
+		const syncBridgeSelection = () => {
+			setBridgeBrainSelected(getWebChatEngine() === "local-bridge");
+		};
+		window.addEventListener("naia-web-chat-engine-changed", syncBridgeSelection);
+		return () => {
+			window.removeEventListener(
+				"naia-web-chat-engine-changed",
+				syncBridgeSelection,
+			);
+		};
+	}, []);
+	const priorOllamaHostRef = useRef(ollamaHost);
 	const [vllmHost, setVllmHost] = useState(
 		existing?.vllmHost ?? DEFAULT_VLLM_HOST,
 	);
@@ -1064,10 +1707,9 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			let installation = await refreshVoxCpm2Installation();
 			if (!installation?.canStart) {
 				setCascadeMsg(t("voice.hostEngineInstalling"));
-				const installed = await invoke<unknown>(
-					"install_voxcpm2_runtime",
-					{ gpuIndex: existing?.localVoiceGpuIndex ?? null },
-				);
+				const installed = await invoke<unknown>("install_voxcpm2_runtime", {
+					gpuIndex: existing?.localVoiceGpuIndex ?? null,
+				});
 				if (isVoxCpm2InstallationStatus(installed))
 					setVoxCpm2Installation(installed);
 				installation = await refreshVoxCpm2Installation();
@@ -1114,11 +1756,17 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 				? false
 				: cfg.localVoiceEnabled,
 			ttsEnabled: shouldNormalizeBlockedLocal ? false : cfg.ttsEnabled,
-			ttsProvider: shouldNormalizeBlockedLocal ? "edge" : cfg.ttsProvider,
+			ttsProvider: shouldNormalizeBlockedLocal
+				? usesWebAgentCore()
+					? "browser"
+					: "edge"
+				: cfg.ttsProvider,
 			...restoreMigrationNotice,
 		};
 		saveConfig(fallbackConfig);
-		setTtsProvider(fallbackConfig.ttsProvider ?? "edge");
+		setTtsProvider(
+			fallbackConfig.ttsProvider ?? (usesWebAgentCore() ? "browser" : "edge"),
+		);
 		setTtsEnabled(fallbackConfig.ttsEnabled === true);
 		setVllmTtsHost(fallbackConfig.vllmTtsHost ?? DEFAULT_LOCAL_VOICE_HOST);
 		setCascadeRunning(false);
@@ -1212,6 +1860,71 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			transaction: localVoiceTransactionRef.current,
 		});
 		if (cascadeRunning) {
+			const cfg = loadConfig();
+			if (!cfg) return false;
+			const isLocalHostUrl = /^(https?:\/\/)?(localhost|127\.0\.0\.1)([:/]|$)/i;
+			const currentHost = cfg.vllmTtsHost?.trim();
+			const ttsHost =
+				!currentHost || isLocalHostUrl.test(currentHost)
+					? DEFAULT_LOCAL_VOICE_HOST
+					: currentHost;
+			const voiceConfig = {
+				...cfg,
+				localVoiceEnabled: true,
+				ttsProvider: "naia-local-voice" as const,
+				ttsEnabled: true,
+				vllmTtsHost: ttsHost,
+			};
+			saveConfig(voiceConfig);
+			setTtsProvider("naia-local-voice");
+			setTtsEnabled(true);
+			setVllmTtsHost(ttsHost);
+			try {
+				await writeNaiaConfig({
+					...voiceConfig,
+					...(naiaKey ? { naiaKey } : {}),
+				} as unknown as Record<string, unknown>);
+				const manifest = await writeSlotsManifest(
+					voiceConfig,
+					detectedVramGb ?? undefined,
+				);
+				if (!manifest)
+					throw new Error("Local voice slots manifest write failed");
+			} catch (error) {
+				Logger.warn(
+					"Settings",
+					"ensureLocalVoiceReady:running-config-save-failed",
+					{
+						error: String(error),
+					},
+				);
+				// Restore the in-memory and persisted selection before reporting failure.
+				saveConfig(cfg);
+				setTtsProvider(
+					cfg.ttsProvider ?? (usesWebAgentCore() ? "browser" : "edge"),
+				);
+				setTtsEnabled(cfg.ttsEnabled === true);
+				setVllmTtsHost(cfg.vllmTtsHost ?? DEFAULT_LOCAL_VOICE_HOST);
+				try {
+					await writeNaiaConfig({
+						...cfg,
+						...(naiaKey ? { naiaKey } : {}),
+					} as unknown as Record<string, unknown>);
+					await writeSlotsManifest(cfg, detectedVramGb ?? undefined);
+				} catch (rollbackError) {
+					Logger.warn(
+						"Settings",
+						"ensureLocalVoiceReady:running-config-rollback-failed",
+						{ error: String(rollbackError) },
+					);
+				}
+				surfaceLocalVoiceRevert(
+					`${t("settings.cascadeError")}: ${String(error)} — ${t(
+						"settings.localVoiceSelectionReverted",
+					)}`,
+				);
+				return false;
+			}
 			// The engine is already running (auto-start / a prior selection), but the
 			// webview may never have captured its facade URL + per-launch token — then
 			// RefAudioSection, preview, upload and synthesis all 401 (empty palette,
@@ -1321,11 +2034,10 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		} catch (e) {
 			if (!stillBound()) return false;
 			setVoxcpm2Progress(null);
-			const errorCode = e instanceof Error ? e.message.trim() : String(e).trim();
-			const loginRequired =
-				errorCode === "voxcpm2_naia_member_login_required";
-			const entitlementRejected =
-				errorCode === "voxcpm2_entitlement_rejected";
+			const errorCode =
+				e instanceof Error ? e.message.trim() : String(e).trim();
+			const loginRequired = errorCode === "voxcpm2_naia_member_login_required";
+			const entitlementRejected = errorCode === "voxcpm2_entitlement_rejected";
 			if (originalConfig) {
 				try {
 					await rollbackLocalVoiceSelection(
@@ -1605,6 +2317,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [gatewayUrl] = useState(existing?.gatewayUrl ?? "");
 	const [gatewayToken] = useState(existing?.gatewayToken ?? "");
 	const [error, setError] = useState("");
+	const webModelSelectionRevision = useRef(0);
 	const [saved, setSaved] = useState(false);
 	const [isPreviewing, setIsPreviewing] = useState(false);
 	const [dynamicTtsVoices, setDynamicTtsVoices] = useState<
@@ -1613,6 +2326,8 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [factList, setFactList] = useState<{ path: string | null; rows: AgentFact[] }>({ path: null, rows: [] });
 	const facts = factList.path === getAdkPath() ? factList.rows : [];
 	const [backupNote, setBackupNote] = useState("");
+	const [memoryPending, setMemoryPending] = useState(0);
+	const [memoryReadError, setMemoryReadError] = useState(false);
 
 	// Memory adapter settings
 	const [memoryAdapter, setMemoryAdapter] = useState<"local" | "qdrant">(
@@ -1645,6 +2360,12 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [memoryEmbeddingModel, setMemoryEmbeddingModel] = useState(
 		existing?.memoryEmbeddingModel ?? "",
 	);
+	const [memoryEmbeddingRevision, setMemoryEmbeddingRevision] = useState(
+		existing?.memoryEmbeddingRevision ?? "",
+	);
+	const [memoryEmbeddingDimensions, setMemoryEmbeddingDimensions] = useState(
+		existing?.memoryEmbeddingDimensions ?? 1536,
+	);
 	const [smallLlmRev, setSmallLlmRev] = useState(0);
 	// 보조·전문가·기억 LLM 역할 편집기 제거 (에픽 #589 할 일 2·3, #598): 나이아 로그인은
 	// 모델 하나만 알고, 두뇌 화면에는 역할 편집기를 그리지 않는다. main 역할만 정본으로 남는다.
@@ -1655,6 +2376,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		"idle" | "exporting" | "importing" | "done" | "error"
 	>("idle");
 	const [backupError, setBackupError] = useState("");
+	const [transferStatus, setTransferStatus] = useState<"idle" | "exporting" | "error">("idle");
 
 	const [allowedTools, setAllowedTools] = useState<string[]>(
 		existing?.allowedTools ?? [],
@@ -1669,6 +2391,14 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	> | null>(null);
 	const labSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const labBrowserVisibleRef = useRef(false);
+
+	// 웹판 설정 자산 가져오기: 파일 선택→검사→브라우저 저장→목록 갱신→선택 적용.
+	const bgFileInputRef = useRef<HTMLInputElement>(null);
+	const nvaFileInputRef = useRef<HTMLInputElement>(null);
+	const [webAssetBusy, setWebAssetBusy] = useState<
+		"background" | "nva-files" | null
+	>(null);
+	const [webUploadedNvas, setWebUploadedNvas] = useState<string[]>([]);
 
 	// A profile can have been saved before its automatic slot wiring was
 	// available (or while the app was being restarted). Reconcile it once after
@@ -1786,11 +2516,19 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			return resolveProvider(matched[1]);
 		};
 
+		const catalogWorkspace = getAdkPath();
 		async function fetchModels() {
 			try {
 				// E1 셸-직결: 게이트웨이 `/v1/pricing` 전체 카탈로그(구 skill_config directToolCall 대체 — 신코어
 				// tool_request 미지원. nextain(vertexai) 가격은 별도 fetchNaiaPricing 가 다룸 → 아래 dedup 로 중복 회피).
 				const models = await fetchGatewayModelCatalog(LAB_GATEWAY_URL);
+				const candidates: LlmModelMeta[] = (models ?? []).filter(m => ["azure", "vertexai", "upstage", "clova", "motif", "anthropic"].includes(m.provider.toLowerCase())).map(m => ({ id: normalizeModelId(m.id), label: m.id, capabilities: ["llm"] }));
+				catalogModels.current = candidates;
+				const current = loadConfig();
+				if ((getAdkPath() === catalogWorkspace || getAdkPath() === lastSyncedWorkspace.current) && current) {
+					const updated = applyCatalogSmallDefault(current);
+					setSmallRole(displaySmallRole(updated));
+				}
 				if (models && models.length > 0) {
 					const grouped = Object.fromEntries(
 						Object.entries(getStaticModelsRecord()).map(([k, v]) => [
@@ -1802,26 +2540,37 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					for (const m of models) {
 						if (!m || typeof m.id !== "string") continue;
 						const modelId = normalizeModelId(m.id);
-						const priceStr = m.price
-							? ` ($${m.price.input ?? "?"} / $${m.price.output ?? "?"})`
-							: "";
-						const label = `${m.name || modelId}${priceStr}`;
+						const label = m.name || modelId;
 
 						const pushModel = (key: string) => {
 							// #602: 제거된 공급자로 매핑되면 grouped[key] 가 없으므로 건너뛴다.
 							if (!grouped[key]) return;
-							if (!grouped[key].some((x) => x.id === modelId)) {
+							const existingIdx = grouped[key].findIndex((x) => x.id === modelId);
+							const nextPricing =
+								m.price?.input != null && m.price?.output != null
+									? { pricing: [m.price.input, m.price.output] as [number, number] }
+									: {};
+							if (existingIdx === -1) {
 								grouped[key].push({
 									id: modelId,
-									label,
+									label:
+										key === "nextain" && !m.name
+											? getNaiaModelDisplayLabel(modelId)
+											: label,
 									capabilities: ["llm"] as const,
+									...nextPricing,
 								});
+							} else if (nextPricing.pricing) {
+								grouped[key][existingIdx] = {
+									...grouped[key][existingIdx],
+									...nextPricing,
+								};
 							}
 						};
 
 						// Models the Naia gateway serves under its own route (Azure:
 						// grok/deepseek/gpt/claude, Vertex: gemini, and the Korean
-						// domestic direct providers Upstage: solar, CLOVA: HCX) all
+						// domestic providers Upstage: solar, CLOVA: HCX, Motif) all
 						// group under the single "nextain" provider — mirrors the
 						// Naia-route set in fetchNaiaPricing.
 						const NAIA_ROUTE_PREFIXES = [
@@ -1829,6 +2578,8 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							"vertexai",
 							"upstage",
 							"clova",
+							"motif",
+							"anthropic",
 						];
 						const mappedProvider = NAIA_ROUTE_PREFIXES.includes(
 							m.provider.toLowerCase(),
@@ -1838,14 +2589,53 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						if (mappedProvider) pushModel(mappedProvider);
 					}
 
-					setDynamicModels(grouped);
+					setDynamicModels((prev) => {
+						const mergedNextain = mergeCatalogModels(
+							grouped.nextain ?? [],
+							prev.nextain ?? [],
+						);
+						return {
+							...prev,
+							...grouped,
+							nextain:
+								naiaMetadataRef.current !== null
+									? reconcileNaiaModels(mergedNextain, naiaMetadataRef.current)
+									: mergedNextain,
+							// vLLM/Ollama lists come from their own hosts, not this catalog.
+							// The catalog can land after that discovery; its static (empty)
+							// lists must not wipe the discovered models and blank the model.
+							...(prev.vllm?.length ? { vllm: prev.vllm } : {}),
+							...(prev.ollama?.length ? { ollama: prev.ollama } : {}),
+						};
+					});
 				}
 			} catch {
-				// Fallback to static registry models
+				catalogModels.current = [];
+				const current = loadConfig();
+				if ((getAdkPath() === catalogWorkspace || getAdkPath() === lastSyncedWorkspace.current) && current) {
+					const updated = applyCatalogSmallDefault(current);
+					setSmallRole(displaySmallRole(updated));
+				}
 			}
 		}
 		fetchModels();
 	}, []);
+
+	useEffect(() => {
+		const previousProvider = priorOllamaProviderRef.current;
+		priorOllamaProviderRef.current = provider;
+		if (previousProvider === "ollama" && provider !== "ollama") {
+			void invoke("ollama_runtime_stop").catch(() => undefined);
+		}
+	}, [provider]);
+
+	useEffect(() => {
+		const previousHost = priorOllamaHostRef.current;
+		priorOllamaHostRef.current = ollamaHost;
+		if (provider === "ollama" && previousHost !== ollamaHost) {
+			void invoke("ollama_runtime_stop").catch(() => undefined);
+		}
+	}, [provider, ollamaHost]);
 
 	useEffect(() => {
 		if (provider !== "ollama") return;
@@ -1861,8 +2651,345 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	}, [provider, ollamaHost]);
 
 	useEffect(() => {
+		if (provider !== "ollama") {
+			setOllamaRuntime(null);
+			return;
+		}
+		let disposed = false;
+		let unlisten: (() => void) | undefined;
+		void listen<OllamaRuntimeSnapshot>(
+			"ollama_runtime_state_changed",
+			({ payload }) => {
+				if (!disposed) {
+					ollamaRuntimeRevisionRef.current += 1;
+					setOllamaRuntime(payload);
+				}
+			},
+		)
+			.then((cleanup) => {
+				if (disposed) cleanup();
+				else unlisten = cleanup;
+			})
+			.catch(() => undefined);
+		const revision = ollamaRuntimeRevisionRef.current;
+		void fetchOllamaRuntimeSnapshot(ollamaHost)
+			.then((snapshot) => {
+				if (!disposed && ollamaRuntimeRevisionRef.current === revision)
+					setOllamaRuntime(snapshot);
+			})
+			.catch(() => {
+				if (!disposed && ollamaRuntimeRevisionRef.current === revision)
+					setOllamaRuntime(null);
+			});
+		return () => {
+			disposed = true;
+			unlisten?.();
+		};
+	}, [provider, ollamaHost]);
+
+	useEffect(() => {
+		if (provider !== "ollama") return;
+		let disposed = false;
+		setOllamaModelPolicyError(false);
+		void fetchOllamaModelCatalog()
+			.then((policy) => {
+				if (!disposed && Array.isArray(policy?.candidates)) {
+					setOllamaModelPolicy(policy);
+					setOllamaPullTag((current) =>
+						current &&
+						policy.candidates.some((candidate) => candidate.tag === current)
+							? current
+							: (policy.defaultModelTag ?? ""),
+					);
+					setOllamaModelPolicyError(false);
+				} else if (!disposed) {
+					setOllamaModelPolicy(null);
+					setOllamaModelPolicyError(true);
+				}
+			})
+			.catch(() => {
+				if (!disposed) {
+					setOllamaModelPolicy(null);
+					setOllamaModelPolicyError(true);
+				}
+			});
+		return () => {
+			disposed = true;
+		};
+	}, [provider]);
+
+	function applyOllamaPullSnapshot(snapshot: ModelPullSnapshot) {
+		setOllamaPullSnapshot(snapshot);
+		setOllamaPullError(snapshot.error);
+		if (snapshot.state !== "ready") return;
+		const origin = ollamaPullOriginRef.current;
+		if (
+			!origin ||
+			!origin.operationId ||
+			origin.operationId !== snapshot.operationId ||
+			origin.tag !== snapshot.tag
+		) {
+			return;
+		}
+		void fetchOllamaModels(origin.host).then(({ models, connected }) => {
+			if (!mountedRef.current) return;
+			setOllamaConnected(connected);
+			if (models.length > 0)
+				setDynamicModels((previous) => ({ ...previous, ollama: models }));
+			const current = ollamaSelectionRef.current;
+			if (
+				current.provider === "ollama" &&
+				current.host.trim() === origin.host.trim() &&
+				ollamaPullSelectionRevisionRef.current === origin.selectionRevision &&
+				models.some((candidate) => candidate.id === snapshot.tag)
+			) {
+				setModel(snapshot.tag);
+				const persistedConfig = loadConfig();
+				const legacySelection = applyModelSelectionToConfig(
+					persistedConfig as Record<string, unknown> | null,
+					"ollama",
+					snapshot.tag,
+				);
+				const persistedMainRole = persistedConfig
+					? readConfiguredLlmRoles(persistedConfig).main
+					: undefined;
+				const mainRole: LlmRoleConfig = {
+					provider: "ollama",
+					model: snapshot.tag,
+										...(persistedMainRole?.provider === "ollama" &&
+					persistedMainRole.credentialRef !== undefined
+						? { credentialRef: persistedMainRole.credentialRef }
+						: {}),
+					...(persistedMainRole?.provider === "ollama" &&
+					persistedMainRole.baseUrl !== undefined
+						? { baseUrl: persistedMainRole.baseUrl }
+						: {}),
+				};
+				const nextSelection = writeMainModelSelection(
+					legacySelection as unknown as AppConfig,
+					mainRole,
+					persistedConfig ?? undefined,
+				);
+				setThinkingLevel(resolveThinkingLevel(nextSelection));
+				saveConfig(
+					nextSelection as unknown as Parameters<typeof saveConfig>[0],
+				);
+				void writeNaiaConfig(
+					nextSelection as unknown as Record<string, unknown>,
+				);
+			}
+		});
+	}
+
+	useEffect(() => {
+		if (provider !== "ollama") return;
+		let disposed = false;
+		let unlistenState: (() => void) | undefined;
+		let unlistenProgress: (() => void) | undefined;
+		const handleSnapshot = (payload: ModelPullSnapshot) => {
+			const active = ollamaPullActiveRef.current;
+			if (!active) {
+				if (
+					ollamaPullPendingTagRef.current === payload.tag &&
+					ollamaPullQueuedEventsRef.current.length < 32
+				) {
+					ollamaPullQueuedEventsRef.current.push({ kind: "state", payload });
+				}
+				return;
+			}
+			if (
+				payload.operationId === active.operationId &&
+				payload.tag === active.tag
+			) {
+				applyOllamaPullSnapshot(payload);
+			}
+		};
+		const handleProgress = (payload: ModelPullProgress) => {
+			const active = ollamaPullActiveRef.current;
+			if (!active) {
+				if (
+					ollamaPullPendingTagRef.current === payload.tag &&
+					ollamaPullQueuedEventsRef.current.length < 32
+				) {
+					ollamaPullQueuedEventsRef.current.push({ kind: "progress", payload });
+				}
+				return;
+			}
+			if (
+				payload.operationId === active.operationId &&
+				payload.tag === active.tag
+			) {
+				setOllamaPullProgress(payload);
+			}
+		};
+		void listen<ModelPullSnapshot>(
+			"ollama_model_pull_state_changed",
+			({ payload }) => {
+				if (!disposed) handleSnapshot(payload);
+			},
+		)
+			.then((cleanup) => {
+				if (disposed) cleanup();
+				else unlistenState = cleanup;
+			})
+			.catch(() => undefined);
+		void listen<ModelPullProgress>(
+			"ollama_model_pull_progress",
+			({ payload }) => {
+				if (!disposed) handleProgress(payload);
+			},
+		)
+			.then((cleanup) => {
+				if (disposed) cleanup();
+				else unlistenProgress = cleanup;
+			})
+			.catch(() => undefined);
+		return () => {
+			disposed = true;
+			unlistenState?.();
+			unlistenProgress?.();
+		};
+	}, [provider]);
+
+	useEffect(() => {
+		if (
+			provider !== "ollama" ||
+			!ollamaPullTag ||
+			!isManagedOllamaHost(ollamaHost) ||
+			ollamaRuntime?.serverState !== "ready_managed"
+		) {
+			return;
+		}
+		let disposed = false;
+		void fetchOllamaModelPullStatus(ollamaPullTag)
+			.then((snapshot) => {
+				if (disposed || snapshot.tag !== ollamaPullTag) return;
+				const active = ollamaPullActiveRef.current;
+				if (
+					active &&
+					active.tag === snapshot.tag &&
+					active.operationId !== snapshot.operationId
+				)
+					return;
+				setOllamaPullSnapshot(snapshot);
+				setOllamaPullError(snapshot.error);
+				if (snapshot.operationId) {
+					ollamaPullActiveRef.current = {
+						operationId: snapshot.operationId,
+						tag: snapshot.tag,
+					};
+				}
+			})
+			.catch((error: unknown) => {
+				if (!disposed) {
+					setOllamaPullError(normalizeOllamaModelPullError(error, "status"));
+				}
+			});
+		return () => {
+			disposed = true;
+		};
+	}, [provider, ollamaHost, ollamaPullTag, ollamaRuntime?.serverState]);
+
+	function beginOllamaModelPull(tag: string, retry: boolean) {
+		const policy = ollamaModelPolicy;
+		if (
+			provider !== "ollama" ||
+			!isManagedOllamaHost(ollamaHost) ||
+			ollamaRuntime?.serverState !== "ready_managed" ||
+			!policy ||
+			policy.pullStartPolicy !== "user_confirmed_exact_tag" ||
+			policy.diskSpaceMultiplier === null ||
+			policy.modelStoreOverride === null ||
+			policy.modelStoreAvailableBytes === null ||
+			!policy.candidates.some(
+				(candidate) =>
+					candidate.tag === tag && candidate.minimumFreeBytes !== null,
+			)
+		) {
+			return;
+		}
+		setOllamaPullBusy(true);
+		setOllamaPullError(null);
+		setOllamaPullProgress(null);
+		ollamaPullActiveRef.current = null;
+		ollamaPullQueuedEventsRef.current = [];
+		ollamaPullPendingTagRef.current = tag;
+		ollamaPullOriginRef.current = {
+			operationId: null,
+			tag,
+			host: ollamaHost,
+			model,
+			selectionRevision: ollamaPullSelectionRevisionRef.current,
+		};
+		const request = retry
+			? retryOllamaModelPull(tag)
+			: startOllamaModelPull(tag, tag);
+		void request
+			.then((response: ModelPullStartResponse) => {
+				const origin = ollamaPullOriginRef.current;
+				if (!origin || origin.tag !== tag) return;
+				ollamaPullOriginRef.current = {
+					...origin,
+					operationId: response.operationId,
+				};
+				ollamaPullActiveRef.current = {
+					operationId: response.operationId,
+					tag,
+				};
+				ollamaPullPendingTagRef.current = null;
+				applyOllamaPullSnapshot(response.snapshot);
+				const queued = ollamaPullQueuedEventsRef.current;
+				ollamaPullQueuedEventsRef.current = [];
+				for (const event of queued) {
+					if (event.kind === "state") {
+						if (
+							event.payload.operationId === response.operationId &&
+							event.payload.tag === tag
+						) {
+							applyOllamaPullSnapshot(event.payload);
+						}
+					} else if (
+						event.payload.operationId === response.operationId &&
+						event.payload.tag === tag
+					) {
+						setOllamaPullProgress(event.payload);
+					}
+				}
+			})
+			.catch((error: unknown) => {
+				ollamaPullPendingTagRef.current = null;
+				ollamaPullQueuedEventsRef.current = [];
+				setOllamaPullError(
+					normalizeOllamaModelPullError(error, retry ? "retry" : "start"),
+				);
+			})
+			.finally(() => setOllamaPullBusy(false));
+	}
+
+	function cancelOllamaModelPullNow() {
+		const active = ollamaPullActiveRef.current;
+		if (!active) return;
+		setOllamaPullCancelBusy(true);
+		void cancelOllamaModelPull(active.operationId)
+			.then((snapshot) => {
+				if (
+					snapshot.operationId === active.operationId &&
+					snapshot.tag === active.tag
+				) {
+					applyOllamaPullSnapshot(snapshot);
+				}
+			})
+			.catch((error: unknown) => {
+				setOllamaPullError(normalizeOllamaModelPullError(error, "cancel"));
+			})
+			.finally(() => setOllamaPullCancelBusy(false));
+	}
+
+	useEffect(() => {
 		if (provider !== "vllm") return;
+		let active = true;
 		fetchVllmModels(vllmHost).then(({ models, connected }) => {
+			if (!active) return;
 			setVllmConnected(connected);
 			if (models.length > 0) {
 				setDynamicModels((prev) => ({ ...prev, vllm: models }));
@@ -1876,41 +3003,38 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 				}
 			}
 		});
+		return () => {
+			active = false;
+		};
 	}, [provider, vllmHost]);
 
 	// Fetch live Naia pricing from gateway (DB = SoT).
 	// Runs when provider switches to "nextain" so the displayed price always
 	// matches what the gateway actually charges.
 	useEffect(() => {
-		if (provider !== "nextain") {
-			setNaiaModelsSettled(false);
-			return;
-		}
+		if (provider !== "nextain") return;
 		let active = true;
-		setNaiaModelsSettled(false);
-		// Pricing (DB SoT) + capability catalog (#365: gateway SoT for caps).
-		// If the catalog fetch fails, models keep their static capabilities.
-		Promise.all([
-			fetchNaiaPricing(LAB_GATEWAY_URL),
-			fetchNaiaModelMetadata(LAB_GATEWAY_URL),
-		])
-			.then(([liveModels, metadata]) => {
-				if (!active) return;
-				// Apply gateway capabilities even if pricing failed (the two are
-				// independent): override the priced live models, or fall back to the
-				// existing static nextain models when pricing is unavailable.
-				if (!liveModels && !metadata) return;
-				setDynamicModels((prev) => ({
+		// Pricing (DB SoT) + live model catalog (/v1/models = single SoT for nextain).
+		// Decoupled so slow or failing /v1/pricing never blocks live /v1/models synthesis.
+		fetchNaiaModelMetadata(LAB_GATEWAY_URL).then((metadata) => {
+			if (!active) return;
+			naiaMetadataRef.current = metadata;
+			if (!metadata) return;
+			setDynamicModels((prev) => ({
+				...prev,
+				nextain: reconcileNaiaModels(prev.nextain ?? [], metadata),
+			}));
+		});
+		fetchNaiaPricing(LAB_GATEWAY_URL).then((liveModels) => {
+			if (!active || !liveModels) return;
+			setDynamicModels((prev) => {
+				const merged = mergeCatalogModels(prev.nextain ?? [], liveModels);
+				return {
 					...prev,
-					nextain: applyNaiaModelMetadata(
-						liveModels ?? prev.nextain ?? [],
-						metadata,
-					),
-				}));
-			})
-			.finally(() => {
-				if (active) setNaiaModelsSettled(true);
+					nextain: reconcileNaiaModels(merged, naiaMetadataRef.current),
+				};
 			});
+		});
 		return () => {
 			active = false;
 		};
@@ -2102,7 +3226,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 				)
 					return;
 				setApiKey(cfg.apiKey ?? "");
-						setMemoryEmbeddingApiKey(cfg.memoryEmbeddingApiKey ?? "");
+				setMemoryEmbeddingApiKey(cfg.memoryEmbeddingApiKey ?? "");
 				setQdrantApiKey(cfg.qdrantApiKey ?? "");
 				setGatewayTtsApiKey("");
 				if (!cfg.naiaKey) return;
@@ -2126,13 +3250,22 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [labBalance, setLabBalance] = useState<number | null>(null);
 	const [labBalanceLoading, setLabBalanceLoading] = useState(false);
 	const [labBalanceError, setLabBalanceError] = useState(false);
+	const [couponInput, setCouponInput] = useState("");
+	const [couponSubmitting, setCouponSubmitting] = useState(false);
+	const [couponFeedback, setCouponFeedback] = useState<{
+		kind: "success" | "error";
+		text: string;
+	} | null>(null);
 	// #402: a 401 means the stored key itself is invalid, not a transient
 	// fetch failure — the account must flip to a re-login state instead of
 	// staying "connected" with a retryable balance error.
 	const [naiaKeyUnauthorized, setNaiaKeyUnauthorized] = useState(false);
 	// #402: a chat completion 401 (surfaced via ChatArea's error handling)
 	// must flip this same account state, not just a balance-fetch 401.
-	useEffect(() => onNaiaKeyUnauthorized(() => setNaiaKeyUnauthorized(true)), []);
+	useEffect(
+		() => onNaiaKeyUnauthorized(() => setNaiaKeyUnauthorized(true)),
+		[],
+	);
 	const mountedRef = useRef(true);
 	useEffect(() => {
 		// React StrictMode runs effect setup → cleanup → setup in development.
@@ -2145,26 +3278,25 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	}, []);
 
 	const startLabLogin = async () => {
+		if (isWebMode() && !isKioskDemo()) {
+			openWebLoginPrompt("cloud-llm");
+			return;
+		}
+		beginUsageLogin("settings");
 		loginAdkPathRef.current = getAdkPath();
 		setLabWaiting(true);
-		const timeout = window.setTimeout(() => setLabWaiting(false), 180_000);
+		const timeout = window.setTimeout(() => {
+			finishUsageLogin("settings", "timeout");
+			setLabWaiting(false);
+		}, 300_000);
 		try {
 			const state = await invoke<string>("generate_oauth_state").catch(
 				() => "",
 			);
-			const params = new URLSearchParams({
-				redirect: "desktop",
-				// www.naia.land buildLoginRedirect requires BOTH redirect=desktop
-				// AND app=naia-os (2026-05-28 security gate) — without `app` it
-				// redirects to /dashboard and the desktop callback never fires.
-				app: "naia-os",
-				source: "desktop",
-				// #341 옵션 B — Linux dev:tauri 의 naia:// 미등록 우회.
-				// 운영 웹 측이 redirect_uri 받으면 그 URL 로 redirect;
-				// 받지 못해도 기존 deep-link path 가 fallback.
-				redirect_uri: OAUTH_CALLBACK_URL,
+			const params = buildDesktopOAuthLoginParams({
+				state,
+				callbackUrl: OAUTH_CALLBACK_URL,
 			});
-			if (state) params.set("state", state);
 			Logger.info("SettingsTab", "[lab-login] opening system browser");
 			await openUrl(
 				`${getNaiaWebBaseUrl()}/${locale}/login?${params.toString()}`,
@@ -2172,6 +3304,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 				Logger.error("SettingsTab", "[lab-login] openUrl failed", {
 					error: String(e),
 				});
+				finishUsageLogin("settings", "browser_open");
 				window.clearTimeout(timeout);
 				setLabWaiting(false);
 			});
@@ -2179,6 +3312,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			Logger.error("SettingsTab", "[lab-login] unexpected error", {
 				error: String(e),
 			});
+			finishUsageLogin("settings", "browser_open");
 			window.clearTimeout(timeout);
 			setLabWaiting(false);
 		}
@@ -2193,9 +3327,59 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [resetClearHistory, setResetClearHistory] = useState(false);
 	const [showLabDisconnect, setShowLabDisconnect] = useState(false);
 	const [_showReOnboarding, _setShowReOnboarding] = useState(false);
-
+	const [pendingWebModelSwitch, setPendingWebModelSwitch] = useState<{
+		from: string;
+		to: WebLlmModelId;
+		nextSel: AppConfig;
+	} | null>(null);
+	const [evictingWebModel, setEvictingWebModel] = useState(false);
+	const [webLlmProfilePref, setWebLlmProfilePref] = useState<
+		WebLlmProfile | "auto"
+	>(() => readWebLlmProfilePreference(getSafeLocalStorage()));
 
 	useEffect(() => {
+		if (!isWebMode()) return;
+		if (webModelStatus.phase === "ready" && webModelStatus.model) {
+			writeCachedWebLlmModel(
+				typeof localStorage !== "undefined" ? localStorage : null,
+				webModelStatus.model,
+			);
+		}
+	}, [webModelStatus.phase, webModelStatus.model]);
+
+	useEffect(() => {
+		if (isKioskDemo() || !isSettingsActive || activeSettingsTab !== "memory" || !boundPath) return;
+		let alive = true;
+		const refresh = async () => {
+			try {
+				const [latest, pending] = await Promise.all([
+					getAllAgentFacts(boundPath),
+					getMemoryPendingCount(),
+				]);
+				if (alive && boundPath === getAdkPath()) {
+					setFactList({ path: boundPath, rows: latest ?? [] });
+					setMemoryPending(pending ?? 0);
+					setMemoryReadError(false);
+				}
+			} catch (err) {
+				if (alive) setMemoryReadError(true);
+				Logger.warn("SettingsTab", "Failed to load agent memory facts", {
+					error: String(err),
+				});
+			}
+		};
+		void refresh();
+		const timer = window.setInterval(() => {
+			void refresh();
+		}, 2000);
+		return () => {
+			alive = false;
+			window.clearInterval(timer);
+		};
+	}, [isSettingsActive, activeSettingsTab, boundPath]);
+
+	useEffect(() => {
+		if (isWebMode() || isKioskDemo()) return;
 		void invoke<{state:string;full:string|null;check:number;sensitive:boolean}|null>("personal_backup_health")
 			.then((status) => {
 				if (!status) return;
@@ -2211,16 +3395,57 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 				].filter(Boolean).join(" · "));
 			}).catch(() => {});
 	}, []);
-	useEffect(() => {
-		if (!isSettingsActive || activeSettingsTab !== "memory") return;
-		return watchAgentFacts(
-			getAdkPath,
-			(path, rows) => setFactList({ path, rows }),
-			() => Logger.warn("SettingsTab", "Failed to load agent memory facts"),
-		);
-	}, [isSettingsActive, activeSettingsTab]);
 
 	// Fetch Lab balance for a given key
+	const handleRedeemWebCoupon = async () => {
+		if (couponSubmitting) return;
+		setCouponSubmitting(true);
+		setCouponFeedback(null);
+		try {
+			const res = await redeemWebCoupon(couponInput, { language: locale });
+			if (!mountedRef.current) return;
+			if (res.ok) {
+				setCouponInput("");
+				const text =
+					res.grantedCredits !== undefined
+						? t("settings.couponSuccessWithCredits", {
+								credits: formatCreditBalance(res.grantedCredits),
+							})
+						: t("settings.couponSuccess");
+				setCouponFeedback({ kind: "success", text });
+				if (naiaKey) {
+					void fetchLabBalance(naiaKey);
+				}
+			} else if (res.code === "empty_input" || res.code === "invalid_input") {
+				setCouponFeedback({ kind: "error", text: t("settings.couponEmpty") });
+			} else if (res.code === "already_redeemed") {
+				setCouponFeedback({
+					kind: "error",
+					text: t("settings.couponAlreadyRedeemed"),
+				});
+			} else if (res.code === "unauthorized") {
+				setCouponFeedback({
+					kind: "error",
+					text: t("settings.couponUnauthorized"),
+				});
+			} else if (res.code === "invalid_or_expired") {
+				setCouponFeedback({
+					kind: "error",
+					text: t("settings.couponInvalidOrExpired"),
+				});
+			} else {
+				setCouponFeedback({
+					kind: "error",
+					text: res.message || t("settings.couponError"),
+				});
+			}
+		} finally {
+			if (mountedRef.current) {
+				setCouponSubmitting(false);
+			}
+		}
+	};
+
 	const LAB_BALANCE_FETCH_TIMEOUT_MS = 8_000;
 
 	async function fetchLabBalance(
@@ -2283,6 +3508,8 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		fetchLabBalance(naiaKey);
 	}, [naiaKey]);
 
+	useEffect(() => () => finishUsageLogin("settings", "cancel"), []);
+
 	// Listen for Lab auth deep-link callback
 	useEffect(() => {
 		const unlisten = listen<{ naiaKey: string; naiaUserId?: string }>(
@@ -2300,6 +3527,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					!capturedSecureStorePath
 				) {
 					setLabWaiting(false);
+					finishUsageLogin("settings", "validation");
 					setError("The login callback belongs to a different ADK.");
 					return;
 				}
@@ -2310,10 +3538,22 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 				setLabWaiting(true);
 				setError("");
 				try {
+					try {
+						await stopOpenCodeProjectAgentSessions();
+					} catch (error) {
+						Logger.warn(
+							"Settings",
+							"Failed to stop OpenCode sessions before Naia login",
+							{
+								reason: error instanceof Error ? error.message : "stop_failed",
+							},
+						);
+					}
 					const nextConfig = buildNaiaLoginConfig(
 						loadConfig(),
 						nextNaiaKey,
 						nextNaiaUserId,
+						catalogModels.current,
 					);
 					await saveSecretKeyAtPath(
 						"naiaKey",
@@ -2321,19 +3561,24 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						capturedSecureStorePath,
 					);
 					assertCurrentAdk();
-					await writeAgentKeyStrictAtPath(
-						"nextain",
-						"naiaKey",
-						nextNaiaKey,
-						sourceAdkPath,
-					);
+					if (!isMasWebCore()) {
+						await writeAgentKeyStrictAtPath(
+							"nextain",
+							"naiaKey",
+							nextNaiaKey,
+							sourceAdkPath,
+						);
+					}
 					assertCurrentAdk();
 					saveConfig(nextConfig);
 					assertCurrentAdk();
-					await writeNaiaConfigAtPath({
-						...(nextConfig as unknown as Record<string, unknown>),
-						...buildNaiaConfigEnv(nextConfig),
-					}, sourceAdkPath);
+					await writeNaiaConfigAtPath(
+						{
+							...(nextConfig as unknown as Record<string, unknown>),
+							...buildNaiaConfigEnv(nextConfig),
+						},
+						sourceAdkPath,
+					);
 					assertCurrentAdk();
 					await sendAuthUpdateStrict(nextNaiaKey, sourceAdkPath);
 					assertCurrentAdk();
@@ -2347,9 +3592,10 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					await fetchLabBalance(nextNaiaKey, true);
 					assertCurrentAdk();
 
+					finishUsageLogin("settings");
 					setNaiaKeyState(nextNaiaKey);
 					setNaiaUserIdState(nextNaiaUserId);
-					setProvider("nextain");
+					setProvider(nextConfig.provider);
 					setModel(nextConfig.model);
 					setApiKey("");
 					setSecureNaiaCredentialReady(true);
@@ -2383,12 +3629,22 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						}
 					}
 				} catch (activationError) {
+					finishUsageLogin("settings", "storage");
 					Logger.error("SettingsTab", "Naia login activation failed", {
 						error: String(activationError),
 					});
 					setSecureNaiaCredentialReady(false);
 					setLabBalanceError(true);
-					setError(t("cost.labError"));
+					setError(
+						String(activationError).includes("secret_tool_missing") ||
+							String(activationError).includes(
+								"secret-tool failed: No such file",
+							)
+							? t("settings.secretToolMissing")
+							: String(activationError).includes("secret_store_failed")
+								? t("settings.secretStoreFailed")
+								: t("cost.labError"),
+					);
 				} finally {
 					setLabWaiting(false);
 				}
@@ -2406,26 +3662,87 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		setAvatarModelPath(normalized);
 		setSavedVrmModel(normalized);
 		const cfg = loadConfig();
-		if (cfg) saveConfig({ ...cfg, vrmModel: normalized || undefined });
+		if (cfg) {
+			saveConfig({ ...cfg, vrmModel: normalized || undefined });
+			if (usesWebAgentCore()) {
+				void writeNaiaUiConfig({ vrmModel: normalized || undefined });
+			}
+		}
 	}
 
-	function handleNaiaBgSelect(path: string) {
-		const filename = path.split(/[/\\]/).pop() ?? "";
-		setActiveBgPath(path);
-		setBackgroundVideoFilename(filename || undefined);
-		setBackgroundMediaType(getBackgroundMediaType(path));
-		void toLocalBlobUrl(path).then(setBackgroundVideoUrl);
-		const cfg = loadConfig();
-		if (cfg) saveConfig({ ...cfg, backgroundVideo: filename || undefined });
+	// Only the newest read may enqueue a write. UI-config writes themselves are
+	// serialized by adk-store, so the last successful write determines the UI.
+	const bgSelectRevision = useRef(0);
+	const nvaSelectRevision = useRef(0);
+
+	async function persistAssetSelection(patch: Partial<AppConfig>) {
+		const workspace = getAdkPath();
+		if (
+			workspace &&
+			(!(await writeNaiaUiConfig(patch, workspace)) || getAdkPath() !== workspace)
+		) {
+			throw new Error("asset selection was not saved");
+		}
+		const current = loadConfig();
+		const committed = current ? { ...current, ...patch } : null;
+		if (committed) saveConfig(committed);
+		return committed;
 	}
 
-	function handleClearNaiaBg() {
-		setActiveBgPath("");
-		setBackgroundVideoFilename(undefined);
-		setBackgroundMediaType("");
-		setBackgroundVideoUrl("");
-		const cfg = loadConfig();
-		if (cfg) saveConfig({ ...cfg, backgroundVideo: undefined });
+	async function handleNaiaBgSelect(path: string, revision = ++bgSelectRevision.current) {
+		const isLatest = () => revision === bgSelectRevision.current;
+		if (!isLatest()) return;
+		setError("");
+		setPendingBgPath(path);
+		let selectedPath = path;
+		let url = "";
+		let missing = false;
+		try {
+			if (path) {
+				try {
+					url = await toLocalBlobUrl(path);
+				} catch (error) {
+					if (!isLatest()) return;
+					if (!isWebMode() || !isNotFoundError(error)) throw error;
+					missing = true;
+					const paths = await listNaiaAssets("background");
+					if (!isLatest()) return;
+					selectedPath = resolveWebBackgroundSelection(WEB_DEFAULT_BACKGROUND, paths) ?? "";
+					url = selectedPath ? await toLocalBlobUrl(selectedPath) : "";
+					if (!isLatest()) return;
+					setNaiaBgs(paths);
+				}
+			}
+			if (!isLatest()) return;
+			const filename = selectedPath.startsWith(`${WEB_ADK_PATH}/`)
+				? selectedPath
+				: selectedPath.split(/[/\\]/).pop() || undefined;
+			try {
+				await persistAssetSelection({ backgroundVideo: filename });
+			} catch (error) {
+				Logger.warn("SettingsTab", "[background] selection write failed", {
+					error: String(error),
+				});
+				if (isLatest()) setError(t("settings.saveFailed"));
+				return;
+			}
+			setActiveBgPath(selectedPath);
+			setBackgroundVideoFilename(filename);
+			setBackgroundMediaType(selectedPath ? getBackgroundMediaType(selectedPath) : "");
+			setBackgroundVideoUrl(url);
+			if (missing && isLatest()) setError(t("settings.webAssetMissing"));
+		} catch (error) {
+			Logger.warn("SettingsTab", "[background] media or list read failed", {
+				error: String(error),
+			});
+			if (isLatest()) setError(t("settings.webAssetFailed"));
+		} finally {
+			if (isLatest()) setPendingBgPath(null);
+		}
+	}
+
+	function handleClearNaiaBg(revision?: number) {
+		return handleNaiaBgSelect("", revision);
 	}
 
 	// #12: Import file (Downloads → naia-settings/{subdir}/)
@@ -2496,12 +3813,144 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			} else {
 				setNaiaBgs(paths);
 				if (activeBgPath && activeBgPath.endsWith(filename))
-					handleClearNaiaBg();
+					void handleClearNaiaBg();
 			}
 		} catch (e) {
 			Logger.warn("SettingsTab", "[delete-asset] failed", {
 				error: String(e),
 			});
+		}
+	}
+
+	function webAssetErrorKey(
+		code: string,
+	):
+		| "settings.webAssetUnsupported"
+		| "settings.webAssetTooLarge"
+		| "settings.webAssetInvalidNva"
+		| "settings.webAssetUnplayable"
+		| "settings.webAssetQuota"
+		| "settings.webAssetFailed" {
+		switch (code) {
+			case "unsupported":
+			case "unsupported_browser":
+				return "settings.webAssetUnsupported";
+			case "too_large":
+				return "settings.webAssetTooLarge";
+			case "invalid_nva":
+				return "settings.webAssetInvalidNva";
+			case "unplayable":
+				return "settings.webAssetUnplayable";
+			case "quota":
+				return "settings.webAssetQuota";
+			default:
+				return "settings.webAssetFailed";
+		}
+	}
+
+	// 웹판 설정 자산 가져오기: 파일 선택→검사→브라우저 저장→목록 갱신→선택
+	// 적용→다시 열기. 저장이 끝나기 전에는 적용 성공을 표시하지 않는다. 파일
+	// 대화상자를 취소하면(file == null) 기존 선택을 그대로 둔다.
+	async function handleWebImportAsset(
+		kind: "background" | "nva-files",
+		file: File | null,
+	) {
+		if (!file || webAssetBusy) return;
+		const revision = kind === "background"
+			? ++bgSelectRevision.current
+			: ++nvaSelectRevision.current;
+		if (kind === "background") setPendingBgPath(null);
+		setError("");
+		setWebAssetBusy(kind);
+		try {
+			const storedPath = await importWebSettingsAsset(kind, file);
+			if (kind === "background") {
+				const paths = await listNaiaAssets("background");
+				setNaiaBgs(paths);
+				await handleNaiaBgSelect(storedPath, revision);
+			} else {
+				const [paths, uploaded] = await Promise.all([
+					listNaiaAssets("nva-files"),
+					listWebUploadedNvaModels(),
+				]);
+				setNaiaNvas(paths);
+				setWebUploadedNvas(uploaded);
+				const entry =
+					resolveWebNvaSelection(storedPath, paths) ??
+					storedPath.split(/[/\\]/).filter(Boolean).pop() ??
+					storedPath;
+				await persistVideoAvatarSelection(entry, revision);
+			}
+		} catch (error) {
+			const code =
+				error instanceof WebSettingsAssetImportError ? error.code : "write_failed";
+			Logger.warn("SettingsTab", "[web-import-asset] failed", {
+				kind,
+				name: file.name,
+				code,
+			});
+			// `.nva`는 어디서 멈췄는지 원인별로 알린다. 목록에 안 생긴 이유를
+			// 그대로 보여준다.
+			if (kind === "nva-files" && code === "invalid_nva") {
+				const info = webNvaImportErrorInfo(error);
+				setError(info.params ? t(info.key, info.params) : t(info.key));
+			} else {
+				setError(t(webAssetErrorKey(code)));
+			}
+		} finally {
+			setWebAssetBusy(null);
+		}
+	}
+
+	// 웹판 사용자 자산 삭제. 번들은 목록에 남아 있으므로 지우지 않는다.
+	async function handleWebDeleteAsset(
+		kind: "background" | "nva-files",
+		storedIdentifier: string,
+	) {
+		if (!storedIdentifier) return;
+		if (!globalThis.confirm(t("settings.deleteAssetConfirm"))) return;
+		// 번들은 지우지 않는다: 배경은 사용자 식별자만, NVA는 업로드 목록에만
+		// 있는 항목만 대상으로 한다.
+		if (!canDeleteWebSettingsAsset(kind, storedIdentifier, webUploadedNvas)) {
+			setError(t("settings.webAssetFailed"));
+			return;
+		}
+		const revision = kind === "background"
+			? ++bgSelectRevision.current
+			: ++nvaSelectRevision.current;
+		if (kind === "background") setPendingBgPath(null);
+		try {
+			const target =
+				kind === "background"
+					? storedIdentifier
+					: `${WEB_ADK_PATH}/naia-settings/nva-files/${
+							resolveWebNvaSelection(storedIdentifier, naiaNvas) ??
+							storedIdentifier.split(/[/\\]/).filter(Boolean).pop() ??
+							storedIdentifier
+						}`;
+			await removeWebSettingsAsset(target);
+			if (kind === "background") {
+				const paths = await listNaiaAssets("background");
+				setNaiaBgs(paths);
+				if (activeBgPath === storedIdentifier) await handleClearNaiaBg(revision);
+			} else {
+				const [paths, uploaded] = await Promise.all([
+					listNaiaAssets("nva-files"),
+					listWebUploadedNvaModels(),
+				]);
+				setNaiaNvas(paths);
+				setWebUploadedNvas(uploaded);
+				if (revision === nvaSelectRevision.current && !resolveWebNvaSelection(nvaModel, paths)) {
+					await persistAssetSelection({ nvaModel: "" });
+					setNvaModel("");
+				}
+			}
+		} catch (error) {
+			Logger.warn("SettingsTab", "[web-delete-asset] failed", {
+				kind,
+				error: String(error),
+			});
+			setError(t("settings.webAssetFailed"));
 		}
 	}
 
@@ -2524,13 +3973,181 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		} as unknown as Record<string, unknown>);
 	}
 
-	const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "low", "high"];
+	async function persistCharacterSettings(patch: Partial<AppConfig>) {
+		const path = getAdkPath() || (isWebMode() ? "opfs://naia-adk" : null);
+		const cfg = loadConfig() ?? existing;
+		if (!path || !cfg) throw new Error("workspace required");
+		const priorFields = Object.fromEntries(
+			Object.keys(patch).map((key) => [key, cfg[key as keyof AppConfig]]),
+		);
+		// Publish the pending selection before asynchronous persistence so another
+		// UI preference writer cannot enqueue the previous card as a full config.
+		saveConfig({ ...cfg, ...patch });
+		try {
+			await writeNaiaConfigAtPath(
+				{ ...cfg, ...patch } as unknown as Record<string, unknown>,
+				path,
+			);
+			if (
+				!isWebMode() &&
+				patch.uiPreferences &&
+				!(await writeNaiaUiConfig({ uiPreferences: patch.uiPreferences }, path))
+			) {
+				throw new Error("card preferences write failed");
+			}
+		} catch (error) {
+			if (!isWebMode()) {
+				if (getAdkPath() === path)
+					saveConfig({ ...loadConfig()!, ...priorFields });
+				// A partial config/UI write must not silently switch the active card.
+				await writeNaiaConfigAtPath(
+					cfg as unknown as Record<string, unknown>,
+					path,
+				).catch(() => {});
+				throw error;
+			}
+		}
+		if (!isWebMode() && getAdkPath() !== path)
+			throw new Error("workspace changed");
+		// Merge only our fields after the async write, preserving unrelated UI edits.
+		saveConfig({ ...(loadConfig() ?? cfg), ...patch });
+	}
+
+	async function applyCharacterTheme(
+		selected: CharacterTheme,
+		extra: Partial<AppConfig> = {},
+	) {
+		const bgRevision = ++bgSelectRevision.current;
+		const nvaRevision = ++nvaSelectRevision.current;
+		const isCurrent = () =>
+			bgRevision === bgSelectRevision.current && nvaRevision === nvaSelectRevision.current;
+		setPendingBgPath(null);
+		if (isWebMode()) {
+			const nvaInstalled =
+				WEB_NVA_ASSETS.includes(selected.nvaModel) ||
+				naiaNvas.some(
+					(path) => path.split(/[/\\]/).pop() === selected.nvaModel,
+				);
+			if (!nvaInstalled) throw new Error("NVA is not installed");
+			const resolvedBg = resolveWebThemeBackground(
+				selected.backgroundVideo,
+				naiaBgs,
+			);
+			// 사용자 배경은 전체 식별자로 저장해야 동명 번들과 겹치지 않는다.
+			const storedThemeBg = resolvedBg.url.startsWith(`${WEB_ADK_PATH}/`)
+				? resolvedBg.url
+				: resolvedBg.filename;
+			const bgUrl = await loadWebThemeBackgroundUrl(selected.backgroundVideo, naiaBgs);
+			try {
+				if (!isCurrent()) throw new Error("asset selection changed");
+				await persistCharacterSettings({
+					...themePatch(selected),
+					backgroundVideo: storedThemeBg,
+					...extra,
+				});
+				if (!isCurrent()) throw new Error("asset selection changed");
+			} catch (error) {
+				if (bgUrl.startsWith("blob:")) URL.revokeObjectURL(bgUrl);
+				throw error;
+			}
+			setAvatarProvider("naia-video-avatar");
+			setNvaModel(selected.nvaModel);
+			setTtsProvider(selected.ttsProvider);
+			setTtsVoice(selected.ttsVoice);
+			setActiveBgPath(resolvedBg.url);
+			setBackgroundVideoFilename(storedThemeBg);
+			setBackgroundMediaType(getBackgroundMediaType(resolvedBg.url));
+			// 영속 식별자와 렌더링 URL을 구분한다. 사용자 OPFS 식별자는
+			// Blob URL로 변환해야 렌더러가 표시한다.
+			setBackgroundVideoUrl(bgUrl);
+			return;
+		}
+		const sourceAdk = getAdkPath();
+		if (
+			!naiaNvas.some((path) => path.split(/[/\\]/).pop() === selected.nvaModel)
+		)
+			throw new Error("NVA is not installed");
+		const bg = selected.backgroundVideo
+			? naiaBgs.find((p) => p.split(/[/\\]/).pop() === selected.backgroundVideo)
+			: undefined;
+		if (selected.backgroundVideo && !bg)
+			throw new Error("background is not installed");
+		// Keep the old renderer/voice/background active while validating candidates.
+		const { parseNvaManifest, resolveNvaAssetPath } = await import(
+			"../lib/nva"
+		);
+		const directory = `${sourceAdk}/naia-settings/nva-files/${selected.nvaModel}`;
+		const encoded = await invoke<string>("read_local_binary", {
+			path: `${directory}/manifest.json`,
+			allowedBase: sourceAdk,
+		});
+		const manifest = parseNvaManifest(
+			new TextDecoder().decode(
+				Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0)),
+			),
+		);
+		const clips = new Set<string>();
+		function collect(value: unknown): void {
+			if (!value || typeof value !== "object") return;
+			for (const [key, item] of Object.entries(value)) {
+				if (key === "clip" && typeof item === "string") clips.add(item);
+				else collect(item);
+			}
+		}
+		collect(manifest);
+		if (clips.size > 200) throw new Error("too many theme clips");
+		for (const clip of clips) {
+			if (getAdkPath() !== sourceAdk) throw new Error("workspace changed");
+			const url = await toLocalBlobUrl(resolveNvaAssetPath(directory, clip));
+			try {
+				await probeThemeMedia(url, "video");
+			} finally {
+				if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+			}
+		}
+		const bgUrl = bg ? await toLocalBlobUrl(bg) : "";
+		try {
+			if (bg)
+				await probeThemeMedia(
+					bgUrl,
+					getBackgroundMediaType(bg) === "video" ? "video" : "image",
+				);
+		} catch (error) {
+			if (bgUrl.startsWith("blob:")) URL.revokeObjectURL(bgUrl);
+			throw error;
+		}
+		try {
+			if (getAdkPath() !== sourceAdk || !isCurrent()) throw new Error("asset selection changed");
+			await persistCharacterSettings({ ...themePatch(selected), ...extra });
+			if (getAdkPath() !== sourceAdk || !isCurrent()) throw new Error("asset selection changed");
+		} catch (error) {
+			if (bgUrl.startsWith("blob:")) URL.revokeObjectURL(bgUrl);
+			throw error;
+		}
+		setAvatarProvider("naia-video-avatar");
+		setNvaModel(selected.nvaModel);
+		setTtsProvider(selected.ttsProvider);
+		setTtsVoice(selected.ttsVoice);
+		setActiveBgPath(bg ?? "");
+		setBackgroundVideoFilename(selected.backgroundVideo);
+		setBackgroundMediaType(bg ? getBackgroundMediaType(bg) : "");
+		setBackgroundVideoUrl(bgUrl);
+	}
+
+	const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "low", "high", "xhigh", "max"];
 
 	function handleThinkingChange(level: ThinkingLevel) {
+		if (isKioskDemo()) {
+			return;
+		}
 		setThinkingLevel(level);
+		const cfg = loadConfig();
+		const main = cfg ? readConfiguredLlmRoles(cfg).main : undefined;
 		persistConfig({
 			thinkingLevel: level,
 			enableThinking: level !== "off",
+			...(cfg && main ? { llmRoles: { ...cfg.llmRoles, main: { ...main, thinkingLevel: level } },
+				...(main.provider && main.model ? { mainModelThinkingLevels: { ...(cfg as ModelThinkingConfig).mainModelThinkingLevels, [modelThinkingKey(main.provider, main.model)]: level } } : {}) } : {}),
 		});
 	}
 
@@ -2547,7 +4164,9 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			e.preventDefault();
 			const idx = THINKING_LEVELS.indexOf(currentLevel);
 			targetLevel =
-				THINKING_LEVELS[(idx - 1 + THINKING_LEVELS.length) % THINKING_LEVELS.length];
+				THINKING_LEVELS[
+					(idx - 1 + THINKING_LEVELS.length) % THINKING_LEVELS.length
+				];
 		}
 		if (targetLevel) {
 			handleThinkingChange(targetLevel);
@@ -2559,18 +4178,214 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		}
 	}
 
-
-	function persistVideoAvatarSelection(nextNva?: string) {
+	async function persistVideoAvatarSelection(
+		nextNva?: string,
+		revision = ++nvaSelectRevision.current,
+	) {
+		if (revision !== nvaSelectRevision.current) return;
 		const selectedNva = nextNva || nvaModel || DEFAULT_NVA_MODEL;
-		setAvatarProvider("naia-video-avatar");
-		setNvaModel(selectedNva);
-		persistConfig({
-			avatarProvider: "naia-video-avatar",
-			nvaModel: selectedNva,
+		try {
+			const workspace = getAdkPath();
+			const committed = await persistAssetSelection({
+				avatarProvider: "naia-video-avatar",
+				nvaModel: selectedNva,
+			});
+			if (revision !== nvaSelectRevision.current) return;
+			setAvatarProvider("naia-video-avatar");
+			setNvaModel(selectedNva);
+			if (workspace && committed) {
+				if (!isWebMode()) {
+					void writeSlotsManifest(
+						{ ...committed, ...(naiaKey ? { naiaKey } : {}) },
+						detectedVramGb ?? undefined,
+						workspace,
+					).catch((error: unknown) =>
+						Logger.warn("SettingsTab", "[nva] slots manifest write failed", {
+							error: String(error),
+						}),
+					);
+				}
+				void reloadPersistedAgentSettings().catch(() => {
+					if (revision === nvaSelectRevision.current) setError(t("settings.saveFailed"));
+				});
+			}
+		} catch (error) {
+			Logger.warn("SettingsTab", "[nva] selection write failed", { error: String(error) });
+			if (revision === nvaSelectRevision.current) setError(t("settings.saveFailed"));
+		}
+	}
+
+	async function applyWebMainModel(next: AppConfig, preference?: WebLlmModelId) {
+		const revision = ++webModelSelectionRevision.current;
+		const isLatest = () => revision === webModelSelectionRevision.current;
+		const isCurrent = () =>
+			isLatest() && loadConfig()?.provider === next.provider;
+		const previous = loadConfig();
+		const previousStatus = getWebModelStatus();
+		Logger.debug("SettingsTab", "Applying browser model selection", {
+			provider: next.provider,
+			model: next.model,
 		});
+		setError("");
+		if (next.provider === "webllm") {
+			setWebModelStatus({ phase: "checking", progress: 0 });
+		}
+		try {
+			saveConfig(next);
+			await writeNaiaConfig(next as unknown as Record<string, unknown>);
+		} catch (error) {
+			if (!isLatest()) return;
+			if (next.provider === "webllm") setWebModelStatus(previousStatus);
+			const current = loadConfig();
+			if (previous && current?.provider === next.provider && current?.model === next.model) {
+				saveConfig({
+					...current,
+					provider: previous.provider,
+					model: previous.model,
+					llmRoles: { ...current.llmRoles, main: previous.llmRoles?.main },
+					thinkingLevel: previous.thinkingLevel,
+					enableThinking: previous.enableThinking,
+					webAutoDefaultModel: previous.webAutoDefaultModel,
+				});
+			}
+			const restored = loadConfig();
+			if (restored) {
+				setProvider(restored.provider as ProviderId);
+				setModel(restored.model);
+				setThinkingLevel(resolveThinkingLevel(restored));
+			}
+			Logger.warn("SettingsTab", "Browser model selection could not be saved", {
+				error: String(error),
+			});
+			setError(t("settings.saveFailed"));
+			return;
+		}
+		if (!isCurrent()) return;
+		try {
+			const [{ startWebModel }, { getStartableAgentBridge }] = await Promise.all([
+				import("../lib/web-runtime/model-start"),
+				import("../lib/web-runtime/agent-bridge"),
+			]);
+			if (!isCurrent()) return;
+			const bridge = getStartableAgentBridge();
+			if (next.provider !== "webllm") {
+				bridge.start({ model: null });
+				return;
+			}
+			if (preference) {
+				try {
+					localStorage.setItem(WEB_LLM_MODEL_PREF_KEY, preference);
+				} catch {
+					// The selected model is already recorded in the workspace.
+				}
+			}
+			await startWebModel({
+				gpu: readNavigatorGpu(),
+				storage: typeof localStorage !== "undefined" ? localStorage : null,
+				engineKind: import.meta.env.VITE_NAIA_WEB_LLM,
+				buildModel: import.meta.env.VITE_NAIA_WEB_LLM_MODEL,
+				preferredModel: preference,
+				isCurrent,
+				bridge,
+			});
+		} catch (error) {
+			if (!isCurrent()) return;
+			Logger.warn("SettingsTab", "Browser model could not be started", {
+				error: String(error),
+			});
+			if (next.provider === "webllm") {
+				setWebModelStatus({ phase: "error", errorKind: "load-failed" });
+			}
+			setError(t("settings.saveFailed"));
+		}
+	}
+
+	async function handleConfirmWebModelSwitch() {
+		const pending = pendingWebModelSwitch;
+		if (!pending || evictingWebModel) return;
+		setEvictingWebModel(true);
+		const storage = typeof localStorage !== "undefined" ? localStorage : null;
+		try {
+			const evictResult = await evictWebLlmModelCache(pending.from);
+			const evictIncomplete =
+				!evictResult.deletedViaWebLlm && evictResult.deletedCacheEntries === 0;
+			if (evictIncomplete) {
+				Logger.warn("SettingsTab", "WebLLM cache eviction removed 0 entries", {
+					from: pending.from,
+					to: pending.to,
+					errors: evictResult.errors,
+				});
+			}
+			setPendingWebModelSwitch(null);
+			await applyWebMainModel(pending.nextSel, pending.to);
+			if (loadConfig()?.model === pending.to) {
+				writeCachedWebLlmModel(storage, pending.to);
+				setModel(pending.to);
+				setThinkingLevel(resolveThinkingLevel(pending.nextSel));
+			}
+			if (evictIncomplete) {
+				setError(t("settings.saveFailed"));
+			}
+		} catch (error) {
+			Logger.warn("SettingsTab", "WebLLM model switch failed", {
+				from: pending.from,
+				to: pending.to,
+				error: String(error),
+			});
+			writeCachedWebLlmModel(storage, pending.from);
+			setPendingWebModelSwitch(null);
+			setError(t("settings.saveFailed"));
+		} finally {
+			setEvictingWebModel(false);
+		}
+	}
+
+	async function handleWebLlmProfileChange(nextValue: string) {
+		const nextPref: WebLlmProfile | "auto" = isWebLlmProfile(nextValue)
+			? nextValue
+			: "auto";
+		const storage = getSafeLocalStorage();
+		writeWebLlmProfilePreference(storage, nextPref);
+		setWebLlmProfilePref(nextPref);
+		if (!usesWebAgentCore() || provider !== "webllm") return;
+		const revision = ++webModelSelectionRevision.current;
+		const isCurrent = () => revision === webModelSelectionRevision.current;
+		try {
+			const [{ startWebModel }, { getStartableAgentBridge }] = await Promise.all([
+				import("../lib/web-runtime/model-start"),
+				import("../lib/web-runtime/agent-bridge"),
+			]);
+			if (!isCurrent()) return;
+			const activeModel = isWebLlmModelId(model) ? model : undefined;
+			await startWebModel({
+				gpu: readNavigatorGpu(),
+				storage,
+				engineKind: import.meta.env.VITE_NAIA_WEB_LLM,
+				buildModel: import.meta.env.VITE_NAIA_WEB_LLM_MODEL,
+				preferredModel: activeModel,
+				preferredProfile: nextPref === "auto" ? undefined : nextPref,
+				isCurrent,
+				bridge: getStartableAgentBridge(),
+			});
+		} catch (error) {
+			if (!isCurrent()) return;
+			Logger.warn("SettingsTab", "WebLLM profile switch failed", {
+				profile: nextPref,
+				error: String(error),
+			});
+			setError(t("settings.saveFailed"));
+		}
 	}
 
 	function handleProviderChange(id: ProviderId) {
+		if (isKioskDemo()) {
+			return;
+		}
+		if (usesWebAgentCore() && isNaiaConfigHydrationPending()) {
+			setError(t("settings.saveFailed"));
+			return;
+		}
+		ollamaPullSelectionRevisionRef.current += 1;
 		setProvider(id);
 		// Provider switch resets all CLI readiness state (#605 defect fix).
 		setCodexPreflightStatus("idle");
@@ -2587,22 +4402,50 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		}
 		// UC-MODEL-SELECT contract: persist the provider/model switch so the gRPC
 		// agent reloads with it (prev. only Save persisted → stale provider/model).
-		const selectedModel =
+		let selectedModel =
 			id !== "ollama"
 				? getDefaultLlmModel(id)
 				: ((loadConfig()?.model as string | undefined) ?? "");
+		if (usesWebAgentCore() && id !== provider) {
+			try {
+				if (provider === "nextain" && model)
+					localStorage.setItem("naia-web-nextain-model", model);
+				if (id === "nextain")
+					selectedModel =
+						localStorage.getItem("naia-web-nextain-model") || selectedModel;
+				if (id === "webllm") {
+					const saved = localStorage.getItem(WEB_LLM_MODEL_PREF_KEY);
+					if (isWebLlmModelId(saved)) selectedModel = saved;
+				}
+			} catch {
+				/* Storage can be unavailable. */
+			}
+		}
 		const legacySelection = applyModelSelectionToConfig(
 			loadConfig() as Record<string, unknown> | null,
 			id,
 			selectedModel,
 		);
-		const provSel = writeConfiguredLlmRole(
+		// No model yet (vLLM before discovery): keep the last valid selection on
+		// disk; Apply persists the switch once a model is chosen.
+		if (!selectedModel) return;
+		const provSel = writeMainModelSelection(
 			legacySelection as unknown as AppConfig,
-			"main",
 			{ provider: id, model: selectedModel },
+			loadConfig() ?? undefined,
 		);
-		saveConfig(provSel as unknown as Parameters<typeof saveConfig>[0]);
-		void writeNaiaConfig(provSel as unknown as Record<string, unknown>);
+		if (usesWebAgentCore()) provSel.webAutoDefaultModel = false;
+		setThinkingLevel(resolveThinkingLevel(provSel));
+		if (
+			usesWebAgentCore() &&
+			id !== provider &&
+			(id === "webllm" || provider === "webllm")
+		) {
+			void applyWebMainModel(provSel);
+		} else {
+			saveConfig(provSel);
+			void writeNaiaConfig(provSel as unknown as Record<string, unknown>);
+		}
 	}
 
 	async function checkCliReadiness(
@@ -2642,11 +4485,95 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		await checkCliReadiness("claude", setClaudePreflightStatus);
 	}
 
+	const [localeSaving, setLocaleSaving] = useState(false);
+	const localeSavingRef = useRef(false);
+	const [localeReloadPending, setLocaleReloadPending] = useState(false);
+	const [localeRetrying, setLocaleRetrying] = useState(false);
+
 	async function handleLocaleChange(id: Locale) {
-		await setLocale(id);
-		setLocaleState(id);
-		// 활성 음성 세션(naia-omni)에 새 인식 언어를 즉시 핀(재연결 없음). ChatArea 이 수신.
-		window.dispatchEvent(new CustomEvent("naia:locale-change", { detail: id }));
+		if (localeSavingRef.current) return;
+		localeSavingRef.current = true;
+		setError("");
+		setLocaleReloadPending(false);
+		if (isNaiaConfigHydrationPending()) {
+			setError(t("settings.saveFailed"));
+			localeSavingRef.current = false;
+			return;
+		}
+		const previousLocale = locale;
+		const current = loadConfig();
+		const adkPath = getAdkPath();
+		if (!current || !adkPath) {
+			setError(t("settings.saveFailed"));
+			localeSavingRef.current = false;
+			return;
+		}
+		const updated = { ...current, locale: id };
+		setLocaleSaving(true);
+		try {
+			await setLocale(id);
+			setLocaleState(id);
+			saveConfig(updated);
+			await writeNaiaConfigAtPath(
+				updated as unknown as Record<string, unknown>,
+				adkPath,
+			);
+			// Pin active speech recognition only after the persisted locale is
+			// committed, so failed writes cannot split voice and screen languages.
+			window.dispatchEvent(
+				new CustomEvent("naia:locale-change", { detail: id }),
+			);
+		} catch (error) {
+			if (error instanceof AgentSettingsReloadError) {
+				// config.json is already committed. Keep UI/cache/voice aligned with it
+				// and expose an explicit retry for the running Agent.
+				window.dispatchEvent(
+					new CustomEvent("naia:locale-change", { detail: id }),
+				);
+				setLocaleReloadPending(true);
+				setError(t("settings.agentReloadFailed"));
+				return;
+			}
+			await setLocale(previousLocale).catch((rollbackError: unknown) => {
+				Logger.warn(
+					"SettingsTab",
+					"Failed to reload prior locale after save error",
+					{
+						locale: previousLocale,
+						error:
+							rollbackError instanceof Error
+								? rollbackError.message
+								: String(rollbackError),
+					},
+				);
+			});
+			setLocaleState(previousLocale);
+			saveConfig(current);
+			Logger.error("SettingsTab", "Failed to persist locale selection", {
+				locale: id,
+				error: error instanceof Error ? error.message : String(error),
+			});
+			setError(t("settings.saveFailed"));
+		} finally {
+			localeSavingRef.current = false;
+			setLocaleSaving(false);
+		}
+	}
+
+	async function retryLocaleAgentReload() {
+		if (localeSavingRef.current) return;
+		localeSavingRef.current = true;
+		setLocaleRetrying(true);
+		try {
+			await reloadPersistedAgentSettings();
+			setLocaleReloadPending(false);
+			setError("");
+		} catch {
+			setError(t("settings.agentReloadFailed"));
+		} finally {
+			localeSavingRef.current = false;
+			setLocaleRetrying(false);
+		}
 	}
 
 	function handleThemeChange(id: ThemeId) {
@@ -2663,33 +4590,140 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		if (current) saveConfig({ ...current, theme: id });
 	}
 
-	// Load VRM list from naia-settings
+	function handleUiFontScaleChange(id: UiFontScaleId) {
+		setUiFontScale(id);
+		// 테마와 같은 경로: 즉시 적용 + 저장 단추 없이 바로 저장(FR-UI-FONT-SCALE.1).
+		applyUiFontScale(id);
+		const current = loadConfig();
+		if (current) saveConfig({ ...current, uiFontScale: id });
+	}
+
+	function handleUiFontScaleKeyDown(
+		e: React.KeyboardEvent<HTMLButtonElement>,
+		currentId: UiFontScaleId,
+	) {
+		const idx = UI_FONT_SCALE_IDS.indexOf(currentId);
+		let target: UiFontScaleId | null = null;
+		if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+			target = UI_FONT_SCALE_IDS[(idx + 1) % UI_FONT_SCALE_IDS.length];
+		} else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+			target =
+				UI_FONT_SCALE_IDS[
+					(idx - 1 + UI_FONT_SCALE_IDS.length) % UI_FONT_SCALE_IDS.length
+				];
+		} else if (e.key === "Home") {
+			target = UI_FONT_SCALE_IDS[0];
+		} else if (e.key === "End") {
+			target = UI_FONT_SCALE_IDS[UI_FONT_SCALE_IDS.length - 1];
+		}
+		if (!target) return;
+		e.preventDefault();
+		handleUiFontScaleChange(target);
+		const group = e.currentTarget.parentElement;
+		const next = group?.querySelector<HTMLButtonElement>(
+			`[data-ui-font-scale-option="${target}"]`,
+		);
+		next?.focus();
+	}
+
+	// Load VRM list from naia-settings (and refresh on asset/FS switches)
 	useEffect(() => {
-		listNaiaAssets("vrm-files").then((paths) => {
-			const vrms = paths.filter((p) => p.toLowerCase().endsWith(".vrm"));
-			setNaiaVrms(vrms);
-		});
+		const refreshVrfs = () => {
+			listNaiaAssets("vrm-files").then((paths) => {
+				const vrms = paths.filter((p) => p.toLowerCase().endsWith(".vrm"));
+				setNaiaVrms(vrms);
+			});
+		};
+		refreshVrfs();
+		const unsubscribeFs = subscribeLocalBridgeWebFs(refreshVrfs);
+		window.addEventListener(WEB_SETTINGS_ASSETS_CHANGED_EVENT, refreshVrfs);
+		return () => {
+			unsubscribeFs();
+			window.removeEventListener(WEB_SETTINGS_ASSETS_CHANGED_EVENT, refreshVrfs);
+		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
-	// Load background list from naia-settings
+	// Load background list from naia-settings (and refresh when web OPFS assets change)
 	useEffect(() => {
-		const savedFilename = existing?.backgroundVideo as string | undefined;
-		listNaiaAssets("background").then((paths) => {
-			setNaiaBgs(paths);
-			if (savedFilename) {
-				const match = paths.find((p) => p.endsWith(savedFilename));
-				if (match) setActiveBgPath(match);
+		const rawSavedFilename = existing?.backgroundVideo as string | undefined;
+		const savedFilename =
+			isWebMode() && isRetiredWebBackground(rawSavedFilename)
+				? WEB_DEFAULT_BACKGROUND
+				: (rawSavedFilename ??
+					(isWebMode() ? WEB_DEFAULT_BACKGROUND : undefined));
+		const refreshBgs = () => {
+			// 목록 조회가 실패하면 기존 목록·선택을 보존한다.
+			void listNaiaAssets("background")
+				.then((paths) => {
+					setNaiaBgs(paths);
+					if (savedFilename) {
+						// 끝부분 일치(endsWith)로는 동명 파일을 잘못 고른다.
+						const match =
+							resolveWebBackgroundSelection(savedFilename, paths) ??
+							(isWebMode()
+								? resolveWebBackgroundSelection(WEB_DEFAULT_BACKGROUND, paths)
+								: undefined);
+						if (match) setActiveBgPath(match);
+					}
+				})
+				.catch((listError: unknown) => {
+					Logger.warn("SettingsTab", "[background] list failed", {
+						error: String(listError),
+					});
+				});
+		};
+		refreshBgs();
+		if (!isWebMode() || typeof window === "undefined") return;
+		const unsubscribeFs = subscribeLocalBridgeWebFs(refreshBgs);
+		window.addEventListener(WEB_SETTINGS_ASSETS_CHANGED_EVENT, refreshBgs);
+		return () => {
+			unsubscribeFs();
+			window.removeEventListener(
+				WEB_SETTINGS_ASSETS_CHANGED_EVENT,
+				refreshBgs,
+			);
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	useEffect(() => {
+		if (!backgroundVideoFilename || naiaBgs.length === 0) return;
+		const match = resolveWebBackgroundSelection(backgroundVideoFilename, naiaBgs);
+		if (match) setActiveBgPath(match);
+	}, [backgroundVideoFilename, naiaBgs]);
+
+	// Load .nva directory list from naia-settings (and refresh when web OPFS assets change)
+	useEffect(() => {
+		const refreshNvas = () => {
+			void listNaiaAssets("nva-files")
+				.then((paths) => {
+					setNaiaNvas(paths);
+				})
+				.catch((listError: unknown) => {
+					Logger.warn("SettingsTab", "[nva] list failed", {
+						error: String(listError),
+					});
+				});
+			if (isWebMode()) {
+				void listWebUploadedNvaModels()
+					.then((uploaded) => {
+						setWebUploadedNvas(uploaded);
+					})
+					.catch(() => {});
 			}
-		});
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
-
-	// Load .nva directory list from naia-settings
-	useEffect(() => {
-		listNaiaAssets("nva-files").then((paths) => {
-			setNaiaNvas(paths);
-		});
+		};
+		refreshNvas();
+		if (!isWebMode() || typeof window === "undefined") return;
+		const unsubscribeFs = subscribeLocalBridgeWebFs(refreshNvas);
+		window.addEventListener(WEB_SETTINGS_ASSETS_CHANGED_EVENT, refreshNvas);
+		return () => {
+			unsubscribeFs();
+			window.removeEventListener(
+				WEB_SETTINGS_ASSETS_CHANGED_EVENT,
+				refreshNvas,
+			);
+		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
@@ -2705,11 +4739,15 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 
 	// Persist TTS voice/provider changes immediately (without full handleSave)
 	function persistTtsVoice(voice: string) {
-		setTtsVoice(voice);
+		const nextVoice =
+			isKioskDemo() && ttsProvider === "nextain"
+				? KIOSK_DEMO_TTS_VOICE
+				: voice;
+		setTtsVoice(nextVoice);
 		// Provider changes are persisted immediately before this callback runs.
 		// Read the current config through the same path so a static or asynchronously
 		// fetched voice cannot write the render-time `existing` snapshot back over it.
-		persistConfig({ ttsVoice: voice });
+		persistConfig({ ttsVoice: nextVoice });
 		debouncedLabSync();
 	}
 	async function selectProfileTtsProvider(next: TtsProviderId) {
@@ -2728,6 +4766,28 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		return t("settings.voicePreviewText");
 	}
 
+	function speakBrowserPreview(previewText: string, voiceId?: string): void {
+		if (
+			typeof window === "undefined" ||
+			!("speechSynthesis" in window) ||
+			typeof SpeechSynthesisUtterance === "undefined"
+		) {
+			throw new Error(t("webSpeech.synthesisUnsupported"));
+		}
+		window.speechSynthesis.cancel();
+		const utter = new SpeechSynthesisUtterance(previewText);
+		if (voiceId && typeof window.speechSynthesis.getVoices === "function") {
+			const matched = window.speechSynthesis
+				.getVoices()
+				.find((v) => v.voiceURI === voiceId || v.name === voiceId);
+			if (matched) {
+				utter.voice = matched;
+				if (matched.lang) utter.lang = matched.lang;
+			}
+		}
+		window.speechSynthesis.speak(utter);
+	}
+
 	async function handleVoicePreview() {
 		if (isPreviewing) return;
 		setError("");
@@ -2738,39 +4798,107 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			);
 			const isOmni = modelMeta?.capabilities.includes("omni") ?? false;
 
+			const effectiveNaiaKey =
+				naiaKey ||
+				(usesWebAgentCore() && typeof localStorage !== "undefined"
+					? localStorage.getItem("naia-remote-key")?.trim() ?? ""
+					: "");
+
 			// Resolve the effective TTS provider / voice / credentials, then
 			// synthesize shell-side (#363). The agent's skill_tts was never a real
 			// synthesizer, so preview routes through the same path as live voice.
+			const resolvedProvider = resolveEffectiveTtsProvider(
+				{ ttsProvider },
+				effectiveNaiaKey || undefined,
+			);
+
 			let synthProvider: TtsProviderId;
 			let synthVoice: string | undefined;
 
-			if (isOmni && provider === "nextain") {
+			if (resolvedProvider === "naia-local-bridge") {
+				synthProvider = "naia-local-bridge";
+				synthVoice = ttsVoice;
+			} else if (isOmni && provider === "nextain") {
 				const voiceName = voice || getDefaultVoiceForAvatar(existing?.vrmModel);
 				synthProvider = "nextain";
-				synthVoice =
-					voiceName === "hyunsu"
+				synthVoice = isKioskDemo()
+					? KIOSK_DEMO_TTS_VOICE
+					: voiceName === "hyunsu"
 						? "ko-KR-Hyunsu:DragonHDLatestNeural"
 						: "ko-KR-SunHi:DragonHDLatestNeural";
 			} else {
-				synthProvider = (ttsProvider || "edge") as TtsProviderId;
-				synthVoice = ttsVoice;
+				synthProvider = resolvedProvider;
+				synthVoice =
+					isKioskDemo() && synthProvider === "nextain"
+						? KIOSK_DEMO_TTS_VOICE
+						: ttsVoice;
 			}
 
-			if (synthProvider === "nextain" && !naiaKey) {
+			if (synthProvider === "browser") {
+				speakBrowserPreview(getPreviewText(synthVoice), synthVoice);
+				return;
+			}
+
+			if (synthProvider === "nextain" && !effectiveNaiaKey) {
 				setError(t("settings.ttsPreviewLoginRequired"));
 				return;
 			}
 
-			const { audioBase64 } = await synthesizeTts({
-				text: getPreviewText(synthVoice),
-				voice: synthVoice,
-				provider: synthProvider,
-				naiaKey: naiaKey || undefined,
-				gatewayUrl: LAB_GATEWAY_URL,
-				vllmHost: existing?.vllmHost,
-			});
-			const audio = new Audio(`data:audio/mp3;base64,${audioBase64}`);
-			await audio.play();
+			try {
+				const { audioBase64 } = await synthesizeTts({
+					text: getPreviewText(synthVoice),
+					voice: synthVoice,
+					provider: synthProvider,
+					naiaKey: effectiveNaiaKey || undefined,
+					gatewayUrl: LAB_GATEWAY_URL,
+					vllmHost: existing?.vllmHost,
+				});
+				const audioMime = audioBase64.startsWith("UklGR") ? "wav" : "mp3";
+				const audio = new Audio(`data:audio/${audioMime};base64,${audioBase64}`);
+				await audio.play();
+			} catch (synthErr) {
+				if (synthProvider === "naia-local-bridge") {
+					const fallbackProvider = resolveEffectiveTtsProvider(
+						{ ttsProvider },
+						effectiveNaiaKey || undefined,
+						{ ignoreBridge: true },
+					);
+					if (fallbackProvider === "browser") {
+						speakBrowserPreview(getPreviewText(synthVoice), synthVoice);
+						return;
+					}
+					if (
+						fallbackProvider !== "naia-local-bridge" &&
+						(fallbackProvider !== "nextain" || Boolean(effectiveNaiaKey))
+					) {
+						const { audioBase64 } = await synthesizeTts({
+							text: getPreviewText(synthVoice),
+							voice: synthVoice,
+							provider: fallbackProvider,
+							naiaKey: effectiveNaiaKey || undefined,
+							gatewayUrl: LAB_GATEWAY_URL,
+							vllmHost: existing?.vllmHost,
+							skipBridgeVoice: true,
+						});
+						const audioMime = audioBase64.startsWith("UklGR") ? "wav" : "mp3";
+						const audio = new Audio(
+							`data:audio/${audioMime};base64,${audioBase64}`,
+						);
+						await audio.play();
+						return;
+					}
+				}
+				if (
+					isKioskDemo() &&
+					typeof window !== "undefined" &&
+					"speechSynthesis" in window &&
+					typeof SpeechSynthesisUtterance !== "undefined"
+				) {
+					speakBrowserPreview(getPreviewText(synthVoice), synthVoice);
+					return;
+				}
+				throw synthErr;
+			}
 		} catch (err) {
 			setError(
 				`${t("settings.ttsPreviewFailed")}: ${err instanceof Error ? err.message : String(err)}`,
@@ -2797,7 +4925,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		}
 		clearSavedCamera();
 		await invoke("reset_window_state").catch(() => {});
-		if (resetClearHistory) {
+		if (resetClearHistory || isWebMode()) {
 			useChatStore.getState().newConversation();
 			resetGatewaySession().catch(() => {}); // agent skill_sessions(실 도구) — gateway 아님, 유지
 			// (reset_gateway_data 제거됨 2026-06-12 — 죽은 gateway 데이터)
@@ -2850,7 +4978,18 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		if (merged.agentName) setAgentName(merged.agentName);
 		if (merged.honorific !== undefined) setHonorific(merged.honorific ?? "");
 		if (merged.speechStyle) setSpeechStyle(merged.speechStyle);
-		if (merged.persona) setPersona(merged.persona ?? DEFAULT_PERSONA);
+		if (merged.persona) {
+			const mergedFields = readPersonaFields(merged);
+			setPersona(
+				mergedFields
+					? mergedFields.direct
+					: (readUserPersona(merged) ?? DEFAULT_PERSONA),
+			);
+			setPersonaPersonality(mergedFields?.personality ?? "");
+			setPersonaTone(mergedFields?.tone ?? "");
+			setPersonaRules(mergedFields?.rules ?? "");
+			setPersonaGreeting(mergedFields?.greeting ?? "");
+		}
 		if (merged.locale) setLocaleState(merged.locale);
 		if (merged.theme) setTheme(merged.theme);
 		if (merged.sttProvider) setSttProvider(merged.sttProvider);
@@ -2862,41 +5001,117 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		setSyncDialogOnlineConfig(null);
 	}
 
-	function savePersonaFields(overrides?: {
-		agentName?: string;
-		userName?: string;
-		honorific?: string;
-		speechStyle?: string;
-		persona?: string;
-		personaDisabled?: boolean;
-	}) {
+	function savePersonaFields(overrides?: PersonaSaveOverrides) {
+		try {
+			savePersonaFieldsUnsafe(overrides);
+		} catch {
+			setPersonaSavedAt("");
+			setPersonaSaveError(true);
+		}
+	}
+
+	function savePersonaFieldsUnsafe(overrides?: PersonaSaveOverrides) {
+		setPersonaSaveError(false);
+		const failAsync = () => {
+			setPersonaSavedAt("");
+			setPersonaSaveError(true);
+		};
 		const cfg = loadConfig();
 		if (!cfg) return;
 		const disabled = overrides?.personaDisabled ?? personaDisabled;
+		const stamp = new Date().toLocaleTimeString([], {
+			hour: "2-digit",
+			minute: "2-digit",
+		});
+		const fieldValues = {
+			personality: overrides?.personality ?? personaPersonality,
+			tone: overrides?.tone ?? personaTone,
+			rules: overrides?.rules ?? personaRules,
+			greeting: overrides?.greeting ?? personaGreeting,
+			direct: overrides?.persona ?? persona,
+		};
+		const nameValue = (overrides?.agentName ?? agentName).trim();
+		const draft = {
+			agentName: nameValue || undefined,
+			userName: (overrides?.userName ?? userName).trim() || undefined,
+			honorific: (overrides?.honorific ?? honorific).trim() || undefined,
+			speechStyle: overrides?.speechStyle ?? speechStyle,
+			persona:
+				composePersona({ ...fieldValues, agentName: nameValue }).trim() ||
+				undefined,
+			uiPreferences: ((cfg.uiPreferences ?? {}) as Record<string, unknown>),
+		};
 		// 끄면 성격에 해당하는 것을 파일에서 비운다. 값을 남겨두면 코어가
 		// config.json 에서 그대로 조립해 프롬프트에 넣는다 — 셸에서만 끄는 것으로는
 		// 부족하다. 에이전트는 페르소나가 없으면 아무것도 붙이지 않는다.
-		const updated = disabled
-			? {
-					...cfg,
-					personaDisabled: true,
-					agentName: (overrides?.agentName ?? agentName).trim() || undefined,
-					userName: undefined,
-					honorific: undefined,
-					speechStyle: undefined,
-					persona: undefined,
-				}
-			: {
-					...cfg,
-					personaDisabled: undefined,
-					agentName: (overrides?.agentName ?? agentName).trim() || undefined,
-					userName: (overrides?.userName ?? userName).trim() || undefined,
-					honorific: (overrides?.honorific ?? honorific).trim() || undefined,
-					speechStyle: overrides?.speechStyle ?? speechStyle,
-					persona: (overrides?.persona ?? persona).trim() || undefined,
-				};
+		// 이전 값은 별도 값에 백업해 두었다가 다시 켤 때 되돌린다.
+		if (disabled) {
+			const backed = backupPersonaForDisable({ ...draft, personaDisabled: false });
+			// 사용자 글은 보존 키에도 남긴다(config.json persona 는 비운다).
+			const updated = syncEffectivePersona(
+				{ ...cfg, ...backed },
+				{ userPersona: draft.persona ?? "" },
+			);
+			saveConfig(updated);
+			writeNaiaConfig(updated as unknown as Record<string, unknown>).catch(failAsync);
+			// 화면 값도 비운다. 저장 버튼이 낡은 값으로 되살리지 않게 한다.
+			setUserName("");
+			setHonorific("");
+			setSpeechStyle("casual");
+			setPersona("");
+			setPersonaSavedAt(stamp);
+			return;
+		}
+		const restored = restorePersonaAfterEnable({ ...draft, personaDisabled: false });
+		// 끄기 전 백업에서 되돌아온 값이면 보존해 둔 항목 값으로 다시 맞춘다.
+		const fromBackup = (restored.persona ?? "") !== (draft.persona ?? "");
+		if (fromBackup) {
+			const kept = readPersonaFields(cfg);
+			if (kept) Object.assign(fieldValues, kept);
+			else {
+				fieldValues.personality = "";
+				fieldValues.tone = "";
+				fieldValues.rules = "";
+				fieldValues.direct = restored.persona ?? "";
+			}
+			restored.persona =
+				composePersona({
+					...fieldValues,
+					agentName: restored.agentName ?? "",
+				}).trim() || undefined;
+		}
+		// config.json persona 는 "지금 쓰는 값"(카드가 켜져 있으면 카드 역할),
+		// 입력 칸 값(항목별 값 + 조립 글)은 보존 키에 둔다.
+		const updated = withPersonaFields(
+			{ ...cfg, ...restored },
+			{ ...fieldValues, agentName: restored.agentName ?? "" },
+		);
 		saveConfig(updated);
-		void writeNaiaConfig(updated as unknown as Record<string, unknown>);
+		writeNaiaConfig(updated as unknown as Record<string, unknown>).catch(failAsync);
+		// 백업에서 돌아온 값이면 화면에도 반영한다.
+		setAgentName(restored.agentName ?? "");
+		setUserName(restored.userName ?? "");
+		setHonorific(restored.honorific ?? "");
+		if (restored.speechStyle) setSpeechStyle(restored.speechStyle);
+		setPersona(fieldValues.direct);
+		setPersonaPersonality(fieldValues.personality);
+		setPersonaTone(fieldValues.tone);
+		setPersonaRules(fieldValues.rules);
+		setPersonaGreeting(fieldValues.greeting);
+		setPersonaSavedAt(stamp);
+	}
+
+	/** 항목들을 조립한 글. 기본 페르소나 글 그대로면 비운다(저장하지 않는다). */
+	function assembledPersonaForSave(): string | undefined {
+		const composed = composePersona({
+			agentName: agentName.trim(),
+			personality: personaPersonality,
+			tone: personaTone,
+			rules: personaRules,
+			greeting: personaGreeting,
+			direct: persona,
+		}).trim();
+		return composed && composed !== DEFAULT_PERSONA.trim() ? composed : undefined;
 	}
 
 	async function handleSave() {
@@ -2924,12 +5139,23 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			setError(t("settings.apiKeyRequired"));
 			return;
 		}
+		// An empty main model is an incomplete llmRoles.main the agent rejects
+		// (vLLM has no default; discovery may not have answered yet).
+		if (!model.trim()) {
+			setError(t("settings.modelRequired"));
+			return;
+		}
 		const defaultVrm = DEFAULT_AVATAR_MODEL;
 		const savedAvatarProvider: AppConfig["avatarProvider"] = avatarProvider;
+		const savedModelId =
+			usesWebAgentCore() && provider === "webllm" && webModelStatus.model
+				? webModelStatus.model
+				: model;
 		let newConfig: AppConfig = {
 			...existing,
 			provider,
-			model,
+			model: savedModelId,
+			webAutoDefaultModel: usesWebAgentCore() ? false : existing?.webAutoDefaultModel,
 			modelSortMode,
 			apiKey: isNextainProvider ? "" : resolvedApiKey,
 			naiaKey: naiaKey || undefined,
@@ -2950,17 +5176,26 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			sttModel: sttModel || undefined,
 			// Legacy focus is not persisted; the profile configures voice services only.
 			ttsEnabled,
-			ttsVoice,
+			ttsVoice:
+				isKioskDemo() && ttsProvider === "nextain"
+					? KIOSK_DEMO_TTS_VOICE
+					: ttsVoice,
 			ttsProvider,
-			persona:
-				persona.trim() !== DEFAULT_PERSONA.trim() ? persona.trim() : undefined,
+			persona: assembledPersonaForSave() || undefined,
 			userName: userName.trim() || undefined,
 			agentName: agentName.trim() || undefined,
 			honorific: honorific.trim() || undefined,
 			speechStyle,
-			enableTools,
-			thinkingLevel,
-			enableThinking: thinkingLevel !== "off",
+			enableTools: isKioskDemo() ? KIOSK_DEMO_ENABLE_TOOLS : enableTools,
+			thinkingLevel: isKioskDemo() ? KIOSK_DEMO_THINKING_LEVEL : thinkingLevel,
+			enableThinking:
+				(isKioskDemo() ? KIOSK_DEMO_THINKING_LEVEL : thinkingLevel) !== "off",
+			...(isKioskDemo()
+				? {
+						environmentAwareness: KIOSK_DEMO_ENVIRONMENT_AWARENESS,
+						environmentTerminalInput: KIOSK_DEMO_ENVIRONMENT_TERMINAL_INPUT,
+					}
+				: {}),
 			gatewayUrl:
 				enableTools &&
 				gatewayUrl.trim() &&
@@ -2975,10 +5210,12 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			vllmHost:
 				provider === "vllm" ? vllmHost.trim() || undefined : existing?.vllmHost,
 			naiaLocalUrl: naiaLocalUrl.trim() || undefined,
-			voice: isOmniModel(provider, model) ? voice : existing?.voice,
+			voice: isOmniModel(provider, savedModelId) ? voice : existing?.voice,
 			sttInputDeviceId: sttInputDeviceId || undefined,
 			ttsOutputDeviceId: ttsOutputDeviceId || undefined,
 			// Memory settings
+			memoryEmbeddingRevision: memoryEmbeddingRevision.trim() || undefined,
+			memoryEmbeddingDimensions,
 			memoryAdapter,
 			memoryEmbeddingProvider,
 			memoryOfflineModel:
@@ -3007,6 +5244,31 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			qdrantApiKey:
 				memoryAdapter === "qdrant" ? qdrantApiKey || undefined : undefined,
 		};
+		// 전체 저장도 카드 규칙을 지킨다: 입력 칸 값은 보존 키로, config.json
+		// persona 는 카드가 켜져 있으면 카드 역할로 쓴다.
+		const personaBase = {
+			...newConfig,
+			personaDisabled,
+			uiPreferences: (loadConfig() ?? existing)?.uiPreferences,
+		};
+		newConfig = personaDisabled
+			? syncEffectivePersona(personaBase)
+			: withPersonaFields(personaBase, {
+					agentName: agentName.trim(),
+					personality: personaPersonality,
+					tone: personaTone,
+					rules: personaRules,
+					greeting: personaGreeting,
+					direct: persona,
+				});
+		if (!personaDisabled) {
+			// 기본 글만 있으면 보존 키도 비운다(예전 동작과 같다).
+			const kept = (assembledPersonaForSave() ?? "").trim();
+			newConfig.uiPreferences = {
+				...newConfig.uiPreferences,
+				b2cUserPersona: kept,
+			};
+		}
 		const persistedConfig = loadConfig() ?? existing;
 		const persistedMainRole = persistedConfig
 			? readConfiguredLlmRoles(persistedConfig).main
@@ -3014,8 +5276,9 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		const mainProviderUnchanged = persistedMainRole?.provider === provider;
 		const mainRole: LlmRoleConfig = {
 			provider,
-			model,
-			...(mainProviderUnchanged && persistedMainRole?.credentialRef !== undefined
+			model: savedModelId,
+						...(mainProviderUnchanged &&
+			persistedMainRole?.credentialRef !== undefined
 				? { credentialRef: persistedMainRole.credentialRef }
 				: {}),
 			...(mainProviderUnchanged && persistedMainRole?.baseUrl !== undefined
@@ -3024,7 +5287,10 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		};
 		// 저장은 main 역할만 정본으로 갱신한다. 보조·전문가·기억 역할 편집기는
 		// 제거됐고(에픽 #589), 옛 config 의 해당 역할 필드는 roles.ts 가 무손실로 보존한다.
-		newConfig = writeConfiguredLlmRole(newConfig, "main", mainRole);
+		newConfig = writeMainModelSelection(newConfig, mainRole, persistedConfig ?? newConfig);
+		if (persistedConfig?.llmRoles?.sub || persistedConfig?.subLlmProvider) {
+			newConfig = writeConfiguredLlmRole(newConfig, "sub", readConfiguredLlmRoles(persistedConfig).sub!);
+		}
 		try {
 			await saveConfigSecure(newConfig);
 			// Agent reload resolves credentials from its OS-backed store. Commit all
@@ -3097,20 +5363,26 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		// Push webhook URLs + Discord defaults to the agent (#260). Replaces
 		// per-chat_request webhook field transmission with a one-shot config
 		// update so credentials don't appear in every stdio frame.
-		void sendNotifyConfig({
-			slackWebhookUrl: newConfig.slackWebhookUrl,
-			googleChatWebhookUrl: newConfig.googleChatWebhookUrl,
-		}, applyAdkPath);
-		// Push all per-session credentials (#260 follow-up). Empty strings
-		// clear the corresponding cached entry on the agent — keeps the cache
-		// in sync with what the user just saved.
-		void sendCredsUpdate({
-			keys: newConfig.provider
-				? { [newConfig.provider]: newConfig.apiKey ?? "" }
-				: {},
-			ttsKeys: {},
-			gatewayToken: newConfig.gatewayToken ?? "",
-		}, applyAdkPath);
+		void sendNotifyConfig(
+			{
+				slackWebhookUrl: newConfig.slackWebhookUrl,
+				googleChatWebhookUrl: newConfig.googleChatWebhookUrl,
+			},
+			applyAdkPath,
+		);
+		// Naia account credentials are synced separately via sendAuthUpdate.
+		// Empty provider API keys clear the corresponding agent cache entry.
+		void sendCredsUpdate(
+			{
+				keys:
+					newConfig.provider && !isNextainProvider
+						? { [newConfig.provider]: newConfig.apiKey ?? "" }
+						: {},
+				ttsKeys: {},
+				gatewayToken: newConfig.gatewayToken ?? "",
+			},
+			applyAdkPath,
+		);
 		await setLocale(locale);
 		setAvatarModelPath(vrmModel);
 		setAvatarBackgroundImage(backgroundImage);
@@ -3126,7 +5398,25 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		}
 	}
 
-	const providerModels = dynamicModels[provider] ?? [];
+	const activeBrainModel =
+		usesWebAgentCore() && provider === "webllm" && webModelStatus.model
+			? webModelStatus.model
+			: model;
+	const providerModels = useMemo<LlmModelMeta[]>(() => {
+		const base = dynamicModels[provider] ?? [];
+		if (base.length > 0) return base;
+		if (usesWebAgentCore() && provider === "webllm") {
+			return (
+				getLlmProvider("webllm")?.models ??
+				WEB_LLM_MODEL_IDS.map((id) => ({
+					id,
+					label: formatWebLlmModelLabel(id),
+					capabilities: ["llm"],
+				}))
+			);
+		}
+		return base;
+	}, [dynamicModels, provider]);
 	const availableProviderModels = useMemo(
 		() =>
 			provider === "nextain"
@@ -3149,53 +5439,60 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		(candidate) => !candidate.capabilities.includes("asr"),
 	);
 	const hideModelPicker =
-		provider !== "ollama" && shouldHideModelPicker(displayedProviderModels);
+		isKioskDemo() ||
+		(provider !== "ollama" && shouldHideModelPicker(displayedProviderModels));
 	const singleProviderModel = selectableProviderModels[0];
-	const selectedModelMeta = availableProviderModels.find((m) => m.id === model);
-	const hasSelectedModel = Boolean(selectedModelMeta);
-	const shouldReplaceUnavailableSelectedModel =
-		provider === "nextain" && Boolean(model) && !hasSelectedModel;
+	// A config event can hydrate an empty legacy model after discovery finished.
+	// Keep the hidden control's actual value aligned with its displayed choice.
 	useEffect(() => {
 		if (
-			provider === "nextain" &&
-			configSecretsSettled &&
-			naiaModelsSettled &&
-			shouldReplaceUnavailableSelectedModel &&
-			displayedProviderModels[0]
+			!isKioskDemo() &&
+			(provider !== "nextain" || configSecretsSettled) &&
+			hideModelPicker &&
+			singleProviderModel &&
+			model !== singleProviderModel.id
 		) {
-			const replacement = displayedProviderModels[0];
-			setModel(replacement.id);
-			if (naiaKey) {
-				const legacySelection = applyModelSelectionToConfig(
-					loadConfig() as Record<string, unknown> | null,
-					provider,
-					replacement.id,
-				);
-				const nextSelection = writeConfiguredLlmRole(
-					legacySelection as unknown as AppConfig,
-					"main",
-					{ provider, model: replacement.id },
-				);
-				saveConfig(
-					nextSelection as unknown as Parameters<typeof saveConfig>[0],
-				);
-				void writeNaiaConfig(
-					nextSelection as unknown as Record<string, unknown>,
-				);
-			}
+			setModel(singleProviderModel.id);
 		}
-	}, [
-		provider,
-		model,
-		naiaKey,
-		configSecretsSettled,
-		naiaModelsSettled,
-		shouldReplaceUnavailableSelectedModel,
-		displayedProviderModels,
-	]);
+	}, [hideModelPicker, singleProviderModel?.id, model, provider, configSecretsSettled]);
+
+	const selectedModelMeta = availableProviderModels.find(
+		(m) => m.id === activeBrainModel,
+	);
+	const renderModelPrice = (usd: number) => {
+		const amount = formatModelPrice(usd, t);
+		return isWebMode() ? <span className="credit-amount">{amount}</span> : amount;
+	};
+	const hasSelectedModel = Boolean(selectedModelMeta);
+	const selectedOllamaPullCandidate = ollamaModelPolicy?.candidates.find(
+		(candidate) => candidate.tag === ollamaPullTag,
+	);
+	const ollamaPullActive = ["preflight", "pulling", "verifying"].includes(
+		ollamaPullSnapshot?.state ?? "",
+	);
+	const ollamaPullPolicyReady = Boolean(
+		ollamaModelPolicy &&
+			ollamaModelPolicy.pullStartPolicy === "user_confirmed_exact_tag" &&
+			ollamaModelPolicy.diskSpaceMultiplier !== null &&
+			ollamaModelPolicy.modelStoreOverride !== null &&
+			ollamaModelPolicy.modelStoreAvailableBytes !== null &&
+			selectedOllamaPullCandidate &&
+			selectedOllamaPullCandidate.minimumFreeBytes !== null,
+	);
+	const canStartOllamaModelPull = Boolean(
+		provider === "ollama" &&
+			isManagedOllamaHost(ollamaHost) &&
+			ollamaRuntime?.serverState === "ready_managed" &&
+			selectedOllamaPullCandidate &&
+			ollamaPullPolicyReady &&
+			!ollamaPullActive &&
+			!ollamaPullBusy,
+	);
+	const currentOllamaPullError =
+		ollamaPullError ?? ollamaPullSnapshot?.error ?? null;
 	const isSelectedOmni =
 		selectedModelMeta?.capabilities.includes("omni") ?? false;
-	const modelIdLower = model?.toLowerCase() ?? "";
+	const modelIdLower = activeBrainModel?.toLowerCase() ?? "";
 	const isSelectedAsr =
 		(selectedModelMeta?.capabilities.includes("asr") ?? false) ||
 		(provider === "vllm" &&
@@ -3252,6 +5549,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		id: SlotId,
 	): "running" | "starting" | "blocked" | "error" | null {
 		if (id === "tts") {
+			if (isKioskDemo() || isWebMode()) return null;
 			if (slotSnapshot.tts.provider !== "naia-local-voice") return null;
 			if (voxcpm2Installation?.canStart === false) return "blocked";
 			return cascadeHealth?.tts_enabled && cascadeHealth.tts
@@ -3268,8 +5566,15 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 
 	function slotValueDisplay(id: SlotId): string {
 		switch (id) {
-			case "main":
-				return `${slotSnapshot.main.provider || "—"} / ${slotSnapshot.main.model || model || "—"}`;
+			case "main": {
+				const effectiveMainModel =
+					isWebMode() &&
+					(slotSnapshot.main.provider === "webllm" || provider === "webllm") &&
+					webModelStatus.model
+						? webModelStatus.model
+						: slotSnapshot.main.model || activeBrainModel || "—";
+				return `${slotSnapshot.main.provider || "—"} / ${effectiveMainModel}`;
+			}
 			case "sub":
 				return slotSnapshot.sub.provider && slotSnapshot.sub.provider !== "none"
 					? `${slotSnapshot.sub.provider}${slotSnapshot.sub.model ? ` / ${slotSnapshot.sub.model}` : ""}`
@@ -3284,6 +5589,18 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					? String(slotSnapshot.stt.provider)
 					: t("settings.slot.notSet");
 			case "tts":
+				if (usesWebAgentCore()) {
+					if (ttsProvider === "browser") {
+						return t("webSpeech.synthesisProvider");
+					}
+					if (ttsProvider === "naia-local-bridge") {
+						return (
+							getTtsProviderMeta("naia-local-bridge")?.name ??
+							"NAIA Local Bridge TTS"
+						);
+					}
+					return "Naia Cloud TTS";
+				}
 				return slotSnapshot.tts.provider
 					? String(slotSnapshot.tts.provider)
 					: t("settings.slot.notSet");
@@ -3313,11 +5630,36 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		}
 		const current = loadConfig();
 		if (!current) return;
-		const next = applyNaiaSlotDefaults(current);
+		const rawNext = applyNaiaSlotDefaults(current, catalogModels.current);
+		const next = isKioskDemo()
+			? {
+					...rawNext,
+					ttsProvider: "nextain" as const,
+					ttsVoice: KIOSK_DEMO_TTS_VOICE,
+				}
+			: usesWebAgentCore()
+				? {
+						...rawNext,
+						ttsProvider:
+							current.ttsProvider === "naia-local-bridge"
+								? ("naia-local-bridge" as const)
+								: ("browser" as const),
+					}
+				: rawNext;
 		saveConfig(next);
 		void writeNaiaConfig(next as unknown as Record<string, unknown>);
 		setProvider(next.provider);
 		setModel(next.model);
+		if (isKioskDemo()) {
+			setTtsProvider("nextain");
+			setTtsVoice(KIOSK_DEMO_TTS_VOICE);
+		} else if (usesWebAgentCore()) {
+			setTtsProvider(
+				next.ttsProvider === "naia-local-bridge"
+					? "naia-local-bridge"
+					: "browser",
+			);
+		}
 		// 보조·기억 역할 편집기는 제거됨(에픽 #589) — main 슬롯만 스테이징에 반영한다.
 		if (next.memoryEmbeddingProvider)
 			setMemoryEmbeddingProvider(next.memoryEmbeddingProvider);
@@ -3338,10 +5680,24 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	// selected (VoxCPM2 GPU voice cloning). Gemini Live is omni too but has no
 	// voice-clone surface, so mounting RefAudioSection there just 404s on
 	// GET /v1/ref-audio. Gate the section on this.
-	const supportsRefAudio =
-		(isSelectedOmni &&
-			(modelIdLower.startsWith("naia-") || provider === "vllm")) ||
-		ttsProvider === "naia-local-voice";
+	// Gate web voice reference strictly to sessions where it actually takes effect
+	// (Naia Omni realtime). Ordinary web chat uses DragonHD until Azure Personal
+	// Voice (Limited Access) is approved.
+	const webGpuVoiceRefActive =
+		isWebMode() &&
+		!isKioskDemo() &&
+		webGpuVoxCpm2Enabled &&
+		checkWebGpuVoxCpm2Eligibility({ activeLlmProvider: provider }).allowed;
+	const isOmniWebVoice =
+		isSelectedOmni || isOmniModel(provider, activeBrainModel ?? "");
+	const webRefAudio =
+		isWebMode() && !isKioskDemo() && (isOmniWebVoice || webGpuVoiceRefActive);
+	const isWebSignedIn = Boolean(naiaKey) || isWebAuthenticated();
+	const supportsRefAudio = isWebMode()
+		? webGpuVoiceRefActive || (webRefAudio && isWebSignedIn)
+		: (isSelectedOmni &&
+				(modelIdLower.startsWith("naia-") || provider === "vllm")) ||
+			ttsProvider === "naia-local-voice";
 	const manualUrl = `${getNaiaWebBaseUrl()}/${locale}/manual`;
 
 	const proactiveSpeechSettings: ProactiveSpeechSettings = {
@@ -3407,12 +5763,14 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 		sttProvider === "vosk" || sttProvider === "whisper";
 
 	return (
-		<div className="settings-tab">
+		<div className="settings-tab" data-clarity-mask="true">
+			{activeSettingsTab === "general" && <UsageSettings />}
 			<div className="settings-tab-bar">
 				<button
 					type="button"
 					data-settings-tab="profile"
 					className={`settings-tab-btn${activeSettingsTab === "profile" ? " settings-tab-btn--active" : ""}`}
+					data-usage-event="settings-tab.set-active-settings-tab-6.click"
 					onClick={() => setActiveSettingsTab("profile")}
 				>
 					{t("settings.tabProfile")}
@@ -3421,6 +5779,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					type="button"
 					data-settings-tab="brain"
 					className={`settings-tab-btn${activeSettingsTab === "brain" ? " settings-tab-btn--active" : ""}`}
+					data-usage-event="settings-tab.set-active-settings-tab-7.click"
 					onClick={() => setActiveSettingsTab("brain")}
 				>
 					{t("settings.tabBrain")}
@@ -3429,6 +5788,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					type="button"
 					data-settings-tab="voice"
 					className={`settings-tab-btn${activeSettingsTab === "voice" ? " settings-tab-btn--active" : ""}`}
+					data-usage-event="settings-tab.set-active-settings-tab-8.click"
 					onClick={() => setActiveSettingsTab("voice")}
 				>
 					{t("settings.tabVoice")}
@@ -3437,6 +5797,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					type="button"
 					data-settings-tab="avatar"
 					className={`settings-tab-btn${activeSettingsTab === "avatar" ? " settings-tab-btn--active" : ""}`}
+					data-usage-event="settings-tab.set-active-settings-tab-9.click"
 					onClick={() => setActiveSettingsTab("avatar")}
 				>
 					{t("settings.tabAvatar")}
@@ -3445,6 +5806,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					type="button"
 					data-settings-tab="persona"
 					className={`settings-tab-btn${activeSettingsTab === "persona" ? " settings-tab-btn--active" : ""}`}
+					data-usage-event="settings-tab.set-active-settings-tab-10.click"
 					onClick={() => setActiveSettingsTab("persona")}
 				>
 					{t("settings.tabPersona")}
@@ -3453,6 +5815,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					type="button"
 					data-settings-tab="memory"
 					className={`settings-tab-btn${activeSettingsTab === "memory" ? " settings-tab-btn--active" : ""}`}
+					data-usage-event="settings-tab.set-active-settings-tab-11.click"
 					onClick={() => setActiveSettingsTab("memory")}
 				>
 					{t("settings.tabMemory")}
@@ -3461,22 +5824,28 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					type="button"
 					data-settings-tab="knowledge"
 					className={`settings-tab-btn${activeSettingsTab === "knowledge" ? " settings-tab-btn--active" : ""}`}
+					data-usage-event="settings-tab.set-active-settings-tab-12.click"
 					onClick={() => setActiveSettingsTab("knowledge")}
 				>
 					{t("settings.tabKnowledge")}
 				</button>
-				<button
-					type="button"
-					data-settings-tab="skills"
-					className={`settings-tab-btn${activeSettingsTab === "skills" ? " settings-tab-btn--active" : ""}`}
-					onClick={() => setActiveSettingsTab("skills")}
-				>
-					{t("settings.tabSkills")}
-				</button>
+				{(import.meta.env.MODE !== "web" || isKioskDemo()) && (
+					<button
+						type="button"
+						data-settings-tab="skills"
+						className={`settings-tab-btn${activeSettingsTab === "skills" ? " settings-tab-btn--active" : ""}`}
+						data-usage-event="settings-tab.set-active-settings-tab-13.click"
+						onClick={() => setActiveSettingsTab("skills")}
+					>
+						{t("settings.tabSkills")}
+					</button>
+				)}
+
 				<button
 					type="button"
 					data-settings-tab="general"
 					className={`settings-tab-btn${activeSettingsTab === "general" ? " settings-tab-btn--active" : ""}`}
+					data-usage-event="settings-tab.set-active-settings-tab-14.click"
 					onClick={() => setActiveSettingsTab("general")}
 				>
 					{t("settings.tabGeneral")}
@@ -3485,24 +5854,50 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			{error && (
 				<div className="settings-error" role="alert">
 					{error}
+					{localeReloadPending && (
+						<button
+							type="button"
+							data-usage-event="settings-tab.button-15.click"
+							onClick={retryLocaleAgentReload}
+							disabled={localeRetrying || localeSaving}
+						>
+							{localeRetrying ? t("settings.saving") : t("common.retry")}
+						</button>
+					)}
 				</div>
 			)}
 			{activeSettingsTab === "general" && (
 				<>
-					<ProactiveSpeechSettingsSection
-						mode="exhibition"
-						value={proactiveSpeechSettings}
-						onSave={saveProactiveSpeechSettings}
-					/>
+					{isWebMode() && <WebPushSettings />}
+					{!isWebMode() && (
+						<ProactiveSpeechSettingsSection
+							mode="exhibition"
+							value={proactiveSpeechSettings}
+							onSave={saveProactiveSpeechSettings}
+						/>
+					)}
 					<div className="settings-field">
 						<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
 							<label htmlFor="locale-select" style={{ margin: 0 }}>
 								{t("settings.language")}
 							</label>
-							<LocalePicker value={locale} onChange={handleLocaleChange} />
+							<LocalePicker
+								value={locale}
+								onChange={handleLocaleChange}
+								disabled={localeSaving || localeRetrying || localeHydrating}
+							/>
+							<span
+								className="settings-hint"
+								role="status"
+								aria-live="polite"
+								aria-atomic="true"
+							>
+								{localeSaving ? t("settings.saving") : ""}
+							</span>
 							<button
 								type="button"
 								className="voice-preview-btn"
+								data-usage-event="settings-tab.open-url-16.click"
 								onClick={() => openUrl(manualUrl).catch(() => {})}
 							>
 								{t("settings.manual")}
@@ -3519,11 +5914,46 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									type="button"
 									className={`theme-swatch ${theme === th.id ? "active" : ""}`}
 									style={{ background: th.preview }}
+									data-usage-event="settings-tab.handle-theme-change-17.click"
 									onClick={() => handleThemeChange(th.id)}
 									title={th.label}
 								/>
 							))}
 						</div>
+					</div>
+
+					{/* UC-UI-FONT-SCALE-20261105: app-wide font size, right below the theme */}
+					<div className="settings-field" data-testid="ui-font-scale-section">
+						{/* biome-ignore lint/a11y/noLabelWithoutControl: names the radiogroup via aria-labelledby, same as thinking-level */}
+						<label id="ui-font-scale-label">{t("settings.fontScale")}</label>
+						<div
+							className="settings-segmented"
+							role="radiogroup"
+							aria-labelledby="ui-font-scale-label"
+						>
+							{UI_FONT_SCALE_IDS.map((id) => {
+								const active = uiFontScale === id;
+								return (
+									<button
+										key={id}
+										type="button"
+										// biome-ignore lint/a11y/useSemanticElements: segmented buttons with roving tabindex, same pattern as thinking-level
+										role="radio"
+										aria-checked={active}
+										tabIndex={active ? 0 : -1}
+										data-ui-font-scale-option={id}
+										data-usage-event="settings-tab.handle-ui-font-scale-change-117.click"
+										data-testid={`ui-font-scale-${id}`}
+										className={`settings-segmented__option${active ? " settings-segmented__option--active" : ""}`}
+										onClick={() => handleUiFontScaleChange(id)}
+										onKeyDown={(e) => handleUiFontScaleKeyDown(e, id)}
+									>
+										{t(UI_FONT_SCALE_LABEL_KEYS[id])}
+									</button>
+								);
+							})}
+						</div>
+						<div className="settings-hint">{t("settings.fontScaleHint")}</div>
 					</div>
 
 					{/* #10: 배경 이미지 — 테마 바로 아래, 드롭다운 방식 (avatar 탭에서 이동) */}
@@ -3533,20 +5963,39 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
 							<select
 								data-testid="settings-bg-select"
-								value={activeBgPath ?? ""}
+								value={pendingBgPath ?? activeBgPath ?? ""}
+								data-usage-event="settings-tab.handle-clear-naia-bg-18.select"
+
 								onChange={(e) => {
 									const v = e.target.value;
-									if (!v) handleClearNaiaBg();
-									else handleNaiaBgSelect(v);
+									if (!v) void handleClearNaiaBg();
+									else void handleNaiaBgSelect(v);
 								}}
 								style={{ flex: 1 }}
+								disabled={webAssetBusy !== null}
 							>
 								<option value="">{t("settings.bgNone")}</option>
 								{naiaBgs.map((path) => {
-									const label = (path.split(/[/\\]/).pop() ?? path).replace(
-										/\.[^.]+$/,
-										"",
-									);
+									const filename = path.split(/[/\\]/).pop() ?? path;
+									const isUserFile =
+										isWebMode() && path.startsWith(`${WEB_ADK_PATH}/`);
+									const webLabel =
+										isWebMode() && !isUserFile
+											? WEB_BACKGROUND_ASSETS.find(
+													(asset) =>
+														asset.url === path ||
+														asset.filename === filename,
+												)?.label
+											: undefined;
+									const formatBadge = getMediaFormatBadge(filename);
+									const baseLabel = webLabel ?? filename.replace(/\.[^.]+$/, "");
+									const taggedLabel = formatBadge
+										? `${baseLabel} [${formatBadge}]`
+										: baseLabel;
+									// 사용자 파일과 내장 파일이 같은 이름이면 출처를 구분한다.
+									const label = isUserFile
+										? `${taggedLabel} (${t("settings.webAssetUserFile")})`
+										: taggedLabel;
 									return (
 										<option key={path} value={path}>
 											{label}
@@ -3554,27 +6003,76 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									);
 								})}
 							</select>
-							<button
-								type="button"
-								className="voice-preview-btn"
-								onClick={() => handleImportAsset("background")}
-							>
-								{t("settings.assetImport")}
-							</button>
-							{activeBgPath &&
-								(() => {
-									const fn = activeBgPath.split(/[/\\]/).pop();
-									return fn ? (
+							{/* WO-03: 데스크톱은 네이티브 대화상자+IPC, 웹은 파일 선택+브라우저 저장. */}
+							{!isWebMode() ? (
+								<>
+									<button
+										type="button"
+										className="voice-preview-btn"
+										data-usage-event="settings-tab.handle-import-asset-19.click"
+										onClick={() => handleImportAsset("background")}
+									>
+										{t("settings.assetImport")}
+									</button>
+									{activeBgPath &&
+										(() => {
+											const fn = activeBgPath.split(/[/\\]/).pop();
+											return fn ? (
+												<button
+													type="button"
+													className="voice-preview-btn"
+													style={{ color: "var(--error-color, #f44)" }}
+													data-usage-event="settings-tab.handle-delete-asset-20.click"
+													onClick={() => handleDeleteAsset("background", fn)}
+												>
+													{t("settings.assetDelete")}
+												</button>
+											) : null;
+										})()}
+								</>
+							) : (
+								!isKioskDemo() && (
+									<>
+										<input
+											ref={bgFileInputRef}
+											type="file"
+											accept="image/*,video/*,.png,.jpg,.jpeg,.webp,.gif,.bmp,.mp4"
+											hidden
+											data-testid="settings-bg-web-file-input"
+											onChange={(event) => {
+												const input = event.currentTarget;
+												const picked = input.files?.[0] ?? null;
+												input.value = "";
+												void handleWebImportAsset("background", picked);
+											}}
+										/>
 										<button
 											type="button"
 											className="voice-preview-btn"
-											style={{ color: "var(--error-color, #f44)" }}
-											onClick={() => handleDeleteAsset("background", fn)}
+											data-testid="settings-bg-web-upload"
+											disabled={webAssetBusy !== null}
+											onClick={() => bgFileInputRef.current?.click()}
+
 										>
-											{t("settings.assetDelete")}
+											{t("settings.assetImport")}
 										</button>
-									) : null;
-								})()}
+										{activeBgPath.startsWith(`${WEB_ADK_PATH}/`) && (
+											<button
+												type="button"
+												className="voice-preview-btn"
+												data-testid="settings-bg-web-delete"
+												style={{ color: "var(--error-color, #f44)" }}
+												disabled={webAssetBusy !== null}
+												onClick={() =>
+													void handleWebDeleteAsset("background", activeBgPath)
+												}
+											>
+												{t("settings.assetDelete")}
+											</button>
+										)}
+									</>
+								)
+							)}
 						</div>
 					</div>
 
@@ -3584,7 +6082,8 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							<code style={{ flex: 1, overflowWrap: "anywhere" }}>
 								{workspaceRoot}
 							</code>
-							{adkRestartRequired ? (
+							{/* WO-03: Hide reset controls without an app restart path. */}
+							{usesWebAgentCore() ? null : adkRestartRequired ? (
 								<div
 									className="settings-error"
 									role="alertdialog"
@@ -3600,6 +6099,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									type="button"
 									className="voice-preview-btn"
 									data-testid="adk-reset-btn"
+									data-usage-event="settings-tab.set-error-21.click"
 									onClick={async () => {
 										setError("");
 										try {
@@ -3607,8 +6107,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 												dev: import.meta.env.DEV,
 												prepareAppRelaunch: () =>
 													invoke("prepare_app_relaunch"),
-												cancelAppRelaunch: () =>
-													invoke("cancel_app_relaunch"),
+												cancelAppRelaunch: () => invoke("cancel_app_relaunch"),
 												resetAdkPathBinding,
 												relaunch: async () => {
 													const { relaunch } = await import(
@@ -3637,24 +6136,75 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						<div className="settings-hint">{t("settings.adkResetHint")}</div>
 					</div>
 
-					<div className="settings-field">
-						<label>카메라 위치 초기화</label>
-						<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-							<button
-								type="button"
-								className="voice-preview-btn"
-								onClick={() => {
-									clearSavedCamera();
-									window.location.reload();
-								}}
+					{isWebMode() && (
+						<div
+							data-testid="settings-data-backup-section"
+							style={{ display: "contents" }}
+						>
+							<div className="settings-section-divider">
+								<span>{t("settings.dataBackupSection")}</span>
+							</div>
+							<div
+								className="settings-field"
+								data-testid="web-storage-persist-section"
 							>
-								기본값으로 (앱 재시작)
-							</button>
+								<label>{t("webStorage.title")}</label>
+								<div
+									className="settings-hint"
+									data-testid="web-storage-persist-status"
+								>
+									{formatWebStorageSummaryLine(webStorageState)}
+								</div>
+							</div>
+							{!isKioskDemo() && (
+								<div className="settings-field" style={{ gridColumn: "1 / -1" }}>
+									<label>{t("settings.memoryTransferLocalLabel")}</label>
+									<div className="settings-hint" style={{ marginBottom: 8 }}>
+										{t("settings.memoryTransferLocalHint")}
+									</div>
+									<button
+										type="button"
+										className="voice-preview-btn"
+										data-testid="memory-transfer-export"
+										disabled={transferStatus === "exporting"}
+										onClick={async () => {
+											setTransferStatus("exporting");
+											try {
+												const { downloadWebTransfer, loadTransfer } =
+													await import("../lib/transfer/entry");
+												const transfer = await loadTransfer();
+												await downloadWebTransfer(
+													transfer,
+													resolveWebConversationsDir(),
+												);
+												setTransferStatus("idle");
+											} catch {
+												setTransferStatus("error");
+											}
+										}}
+									>
+										{transferStatus === "exporting"
+											? "…"
+											: t("settings.memoryTransferExport")}
+									</button>
+									{transferStatus === "error" && (
+										<span role="alert" className="settings-hint">
+											{t("settings.memoryTransferError")}
+										</span>
+									)}
+								</div>
+							)}
+							{!isKioskDemo() && <WebWorkspaceZipBackupSection />}
 						</div>
-						<div className="settings-hint">
-							저장된 카메라 위치를 지우고 기본값으로 돌아갑니다
-						</div>
-					</div>
+					)}
+					{!isKioskDemo() && (
+						<LocalBridgeSettingsSection
+							viewMode="connection-only"
+							onBridgeActivated={() => setBridgeBrainSelected(true)}
+							onBridgeDeactivated={() => setBridgeBrainSelected(false)}
+						/>
+					)}
+					{!isWebMode() && <BroadcastSettingsSection />}
 				</>
 			)}
 			{activeSettingsTab === "avatar" && (
@@ -3665,37 +6215,82 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 
 					{/* #6: Pre-baked NVA selection is independent of the voice runtime and GPU. */}
 					<div className="settings-field">
-						<label>{t("settings.avatarProvider")}</label>
+						<label htmlFor="avatar-provider">{t("settings.avatarProvider")}</label>
 						<select
 							id="avatar-provider"
 							value={effectiveAvatarProvider}
+							data-usage-event="settings-tab.set-avatar-provider-23.select"
 							onChange={(e) => {
 								const next = e.target.value as "vrm" | "naia-video-avatar";
 								// cascade 기동 불가 시 비디오 아바타 선택 차단(정적 사진 폴백을 안 만들기 위함).
-								setAvatarProvider(next);
 								// R6: 비디오 아바타인데 NVA 미지정이면 기본 번들로 채운다(빈 상태 방지).
 								const nextNva =
 									next === "naia-video-avatar"
 										? nvaModel || DEFAULT_NVA_MODEL
 										: nvaModel;
-								if (next === "naia-video-avatar" && !nvaModel)
-									setNvaModel(DEFAULT_NVA_MODEL);
 								// #auto-apply: 적용 버튼 없이 즉시 반영(saveConfig → naia-config-changed → App).
 								if (next === "naia-video-avatar") {
-									persistVideoAvatarSelection(nextNva);
+									void persistVideoAvatarSelection(nextNva);
 								} else {
+									nvaSelectRevision.current++;
+									setAvatarProvider(next);
+									const nextVrm =
+										vrmModel ||
+										(isWebMode() ? WEB_DEFAULT_VRM : (naiaVrms[0] ?? ""));
+									if (!vrmModel && nextVrm) {
+										setVrmModel(nextVrm);
+										setAvatarModelPath(nextVrm);
+										setSavedVrmModel(nextVrm);
+									}
 									persistConfig({
 										avatarProvider: next,
 										nvaModel: undefined,
+										...(nextVrm ? { vrmModel: nextVrm } : {}),
 									});
 								}
 							}}
 						>
-							<option value="vrm">{t("settings.avatarProviderVrm")}</option>
 							<option value="naia-video-avatar">
 								{t("settings.avatarProviderVideo")}
 							</option>
+							<option value="vrm">{t("settings.avatarProviderVrm")}</option>
 						</select>
+						{effectiveAvatarProvider === "vrm" ? (
+							<a
+								className="voice-preview-btn settings-vroid-hub"
+								href="https://hub.vroid.com/"
+								target="_blank"
+								rel="noopener noreferrer"
+								onClick={(e) => {
+									if (isWebMode()) return;
+									e.preventDefault();
+									void openUrl("https://hub.vroid.com/").catch(() => {
+										window.open(
+											"https://hub.vroid.com/",
+											"_blank",
+											"noopener,noreferrer",
+										);
+									});
+								}}
+							>
+								VRoid Hub <span aria-hidden="true">↗</span>
+							</a>
+						) : (
+							<div className="settings-nva-create">
+								<p className="settings-nva-create__description">
+									{t("settings.nvaCreateDesc")}
+								</p>
+								<button
+									type="button"
+									className="voice-preview-btn settings-nva-create__button"
+									aria-label={t("settings.nvaCreate")}
+									title={t("settings.nvaCreate")}
+									onClick={() => void openNvaAvatarCreator()}
+								>
+									{t("settings.nvaCreate")}
+								</button>
+							</div>
+						)}
 					</div>
 
 					{/* VRM picker — shown when avatarProvider === "vrm" */}
@@ -3717,6 +6312,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											key={path}
 											type="button"
 											className={`vrm-list-item${vrmModel === path ? " vrm-list-item--active" : ""}`}
+											data-usage-event="settings-tab.handle-vrm-select-25.click"
 											onClick={() => handleVrmSelect(path)}
 										>
 											<img
@@ -3742,6 +6338,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											key={path}
 											type="button"
 											className={`vrm-list-item${vrmModel === path ? " vrm-list-item--active" : ""}`}
+											data-usage-event="settings-tab.handle-vrm-select-26.click"
 											onClick={() => handleVrmSelect(path)}
 										>
 											{label}
@@ -3749,30 +6346,35 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									);
 								})}
 							</div>
-							{/* #12/#13: 파일 추가 + 삭제 */}
-							<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-								<button
-									type="button"
-									className="voice-preview-btn"
-									onClick={() => handleImportAsset("vrm-files")}
-								>
-									{t("settings.assetImport")}
-								</button>
-								{vrmModel &&
-									(() => {
-										const fn = vrmModel.split(/[/\\]/).pop();
-										return fn ? (
-											<button
-												type="button"
-												className="voice-preview-btn"
-												style={{ color: "var(--error-color, #f44)" }}
-												onClick={() => handleDeleteAsset("vrm-files", fn)}
-											>
-												{t("settings.assetDelete")}
-											</button>
-										) : null;
-									})()}
-							</div>
+							{/* #12/#13: File add/delete (WO-03: web mode uses the bundled catalog). */}
+							{import.meta.env.MODE !== "web" && (
+								<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+									<button
+										type="button"
+										className="voice-preview-btn"
+										data-usage-event="settings-tab.handle-import-asset-27.click"
+										onClick={() => handleImportAsset("vrm-files")}
+									>
+										{t("settings.assetImport")}
+									</button>
+									{vrmModel &&
+										(() => {
+											const fn = vrmModel.split(/[/\\]/).pop();
+											return fn ? (
+												<button
+													type="button"
+													className="voice-preview-btn"
+													style={{ color: "var(--error-color, #f44)" }}
+													data-usage-event="settings-tab.handle-delete-asset-28.click"
+													onClick={() => handleDeleteAsset("vrm-files", fn)}
+												>
+													{t("settings.assetDelete")}
+												</button>
+											) : null;
+										})()}
+								</div>
+							)}
+
 						</div>
 					)}
 
@@ -3790,9 +6392,11 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									<button
 										key={name}
 										type="button"
-										className={`vrm-list-item${nvaModel === name ? " vrm-list-item--active" : ""}`}
+										className={`vrm-list-item${resolveWebNvaSelection(nvaModel, [name]) === name ? " vrm-list-item--active" : ""}`}
+										data-usage-event="settings-tab.button-29.click"
+
 										onClick={() => {
-											persistVideoAvatarSelection(name);
+											void persistVideoAvatarSelection(name);
 											// #auto-apply: 즉시 반영. bare 이름 저장(절대경로 금지 — 뷰어가 경로 결합).
 										}}
 									>
@@ -3800,31 +6404,83 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									</button>
 								))}
 							</div>
-							<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-								<button
-									type="button"
-									className="voice-preview-btn"
-									onClick={() => handleImportAsset("nva-files")}
-								>
-									{t("settings.folderImport")}
-								</button>
-								{nvaModel && (
+							{/* WO-03: 데스크톱은 네이티브 대화상자+IPC, 웹은 파일 선택+브라우저 저장. */}
+							{!isWebMode() ? (
+								<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
 									<button
 										type="button"
 										className="voice-preview-btn"
-										style={{ color: "var(--error-color, #f44)" }}
-										onClick={() => handleDeleteAsset("nva-files", nvaModel)}
+										data-usage-event="settings-tab.handle-import-asset-30.click"
+										onClick={() => handleImportAsset("nva-files")}
+
 									>
-										{t("settings.assetDelete")}
+										{t("settings.folderImport")}
 									</button>
-								)}
-							</div>
+									{nvaModel && (
+										<button
+											type="button"
+											className="voice-preview-btn"
+											style={{ color: "var(--error-color, #f44)" }}
+											onClick={() => handleDeleteAsset("nva-files", nvaModel)}
+										>
+											{t("settings.assetDelete")}
+										</button>
+									)}
+								</div>
+							) : (
+								!isKioskDemo() && (
+									<div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+										<input
+											ref={nvaFileInputRef}
+											type="file"
+											accept=".nva"
+											hidden
+											data-testid="settings-nva-web-file-input"
+											onChange={(event) => {
+												const input = event.currentTarget;
+												const picked = input.files?.[0] ?? null;
+												input.value = "";
+												void handleWebImportAsset("nva-files", picked);
+											}}
+										/>
+										<button
+											type="button"
+											className="voice-preview-btn"
+											data-testid="settings-nva-web-upload"
+											disabled={webAssetBusy !== null}
+											onClick={() => nvaFileInputRef.current?.click()}
+										>
+											{t("settings.folderImport")}
+										</button>
+										{(() => {
+											const selected = nvaModel
+												? resolveWebNvaSelection(nvaModel, webUploadedNvas)
+												: null;
+											return selected ? (
+												<button
+													type="button"
+													className="voice-preview-btn"
+													data-testid="settings-nva-web-delete"
+													style={{ color: "var(--error-color, #f44)" }}
+													disabled={webAssetBusy !== null}
+													onClick={() =>
+														void handleWebDeleteAsset("nva-files", selected)
+													}
+												>
+													{t("settings.assetDelete")}
+												</button>
+											) : null;
+										})()}
+									</div>
+								)
+							)}
 						</div>
 					)}
 				</>
 			)}
 			{activeSettingsTab === "persona" && (
 				<>
+					{/* order: default persona (name, honorific, tone) → character card → theme */}
 					<div className="settings-section-divider">
 						<span>{t("settings.personaSection")}</span>
 					</div>
@@ -3839,6 +6495,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							id="persona-disabled-toggle"
 							type="checkbox"
 							checked={personaDisabled}
+							data-usage-event="settings-tab.set-persona-disabled-32.select"
 							onChange={(e) => {
 								setPersonaDisabled(e.target.checked);
 								savePersonaFields({ personaDisabled: e.target.checked });
@@ -3849,85 +6506,335 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						{t("settings.personaDisabledHint")}
 					</div>
 
-					<div className="settings-field">
-						<label>{t("settings.agentName")}</label>
-						<input
-							type="text"
-							className="settings-input"
-							value={agentName}
-							disabled={personaDisabled}
-							onChange={(e) => setAgentName(e.target.value)}
-							onBlur={(e) => savePersonaFields({ agentName: e.target.value })}
-							placeholder="Naia"
-						/>
-					</div>
-					<div className="settings-field">
-						<label>{t("settings.userName")}</label>
-						<input
-							type="text"
-							className="settings-input"
-							value={userName}
-							disabled={personaDisabled}
-							onChange={(e) => setUserName(e.target.value)}
-							onBlur={(e) => savePersonaFields({ userName: e.target.value })}
-						/>
-					</div>
-					{FORMALITY_LOCALES.has(locale) && (
-						<>
-							<div className="settings-field">
-								<label>{t("settings.honorific")}</label>
-								<input
-									type="text"
-									className="settings-input"
-									value={honorific}
-									disabled={personaDisabled}
-									onChange={(e) => setHonorific(e.target.value)}
-									onBlur={(e) =>
-										savePersonaFields({ honorific: e.target.value })
-									}
-									placeholder={t("onboard.speechStyle.honorificPlaceholder")}
-								/>
+					<div className="settings-persona-form" data-testid="persona-form">
+						<div className="settings-field">
+							<button
+								type="button"
+								className="settings-save-btn"
+								data-testid="persona-example-btn"
+								disabled={personaDisabled}
+								onClick={() => {
+									const ex = {
+										agentName: t("settings.personaExampleName"),
+										personality: t("settings.personaExamplePersonality"),
+										tone: t("settings.personaExampleTone"),
+										rules: t("settings.personaExampleRules"),
+										greeting: t("settings.personaExampleGreeting"),
+									};
+									setAgentName(ex.agentName);
+									setPersonaPersonality(ex.personality);
+									setPersonaTone(ex.tone);
+									setPersonaRules(ex.rules);
+									setPersonaGreeting(ex.greeting);
+									savePersonaFields(ex);
+								}}
+							>
+								{t("settings.personaExampleBtn")}
+							</button>
+							<div className="settings-hint">
+								{t("settings.personaExampleHint")}
 							</div>
-							<div className="settings-field">
-								<label>{t("settings.speechStyle")}</label>
-								<select
-									className="settings-select"
-									data-testid="settings-speech-style"
-									value={speechStyle}
-									disabled={personaDisabled}
-									onChange={(e) => {
-										setSpeechStyle(e.target.value);
-										savePersonaFields({ speechStyle: e.target.value });
-									}}
-								>
-									<option value="casual">
-										{t("onboard.speechStyle.casual")} (Casual)
-									</option>
-									<option value="formal">
-										{t("onboard.speechStyle.formal")} (Formal)
-									</option>
-								</select>
+						</div>
+						<div className="settings-persona-group" data-testid="persona-group-ai">
+							<div className="settings-persona-group-title">
+								{t("settings.personaAiSection")}
 							</div>
-						</>
-					)}
+						<div className="settings-field">
+							<label htmlFor="persona-field-name">{t("settings.agentName")}</label>
+							<input
+								id="persona-field-name"
+								data-testid="persona-field-name"
+								type="text"
+								className="settings-input"
+								value={agentName}
+								disabled={personaDisabled}
+								onChange={(e) => setAgentName(e.target.value)}
+								onBlur={(e) => savePersonaFields({ agentName: e.target.value })}
+								placeholder={t("settings.personaNamePlaceholder")}
+							/>
+							<div className="settings-hint">{t("settings.personaNameHint")}</div>
+						</div>
+						<div className="settings-field">
+							<label htmlFor="persona-field-personality">{t("settings.personaPersonality")}</label>
+							<textarea
+								id="persona-field-personality"
+								data-testid="persona-field-personality"
+								className="settings-persona-textarea"
+								value={personaPersonality}
+								placeholder={t("settings.personaPersonalityPlaceholder")}
+								rows={2}
+								disabled={personaDisabled}
+								onChange={(e) => setPersonaPersonality(e.target.value)}
+								onBlur={(e) => savePersonaFields({ personality: e.target.value })}
+							/>
+							<div className="settings-hint">{t("settings.personaPersonalityHint")}</div>
+						</div>
+						{FORMALITY_LOCALES.has(locale) && (
+						<div className="settings-field">
+							<label>{t("settings.speechStyle")}</label>
+							<select
+								className="settings-select"
+								data-testid="settings-speech-style"
+								value={speechStyle}
+								disabled={personaDisabled}
+								data-usage-event="settings-tab.set-speech-style-33.select"
+								onChange={(e) => {
+									setSpeechStyle(e.target.value);
+									savePersonaFields({ speechStyle: e.target.value });
+								}}
+							>
+								<option value="casual">
+									{t("onboard.speechStyle.casual")}
+								</option>
+								<option value="formal">
+									{t("onboard.speechStyle.formal")}
+								</option>
+							</select>
+						</div>
+						)}
 
-					<div className="settings-field">
-						<label htmlFor="persona-input">{t("settings.persona")}</label>
-						<textarea
-							id="persona-input"
-							className="settings-persona-textarea"
-							value={persona}
-							onChange={(e) => setPersona(e.target.value)}
-							onBlur={(e) => savePersonaFields({ persona: e.target.value })}
-							rows={6}
-							disabled={personaDisabled}
-						/>
-						<div className="settings-hint">{t("settings.personaHint")}</div>
+						<div className="settings-field">
+							<label htmlFor="persona-field-tone">{t("settings.personaTone")}</label>
+							<textarea
+								id="persona-field-tone"
+								data-testid="persona-field-tone"
+								className="settings-persona-textarea"
+								value={personaTone}
+								placeholder={t("settings.personaTonePlaceholder")}
+								rows={2}
+								disabled={personaDisabled}
+								onChange={(e) => setPersonaTone(e.target.value)}
+								onBlur={(e) => savePersonaFields({ tone: e.target.value })}
+							/>
+							<div className="settings-hint">
+								{t(
+									FORMALITY_LOCALES.has(locale)
+										? "settings.personaToneHint"
+										: "settings.personaToneHintPlain",
+								)}
+							</div>
+						</div>
+						<div className="settings-field">
+							<label htmlFor="persona-field-rules">{t("settings.personaRules")}</label>
+							<textarea
+								id="persona-field-rules"
+								data-testid="persona-field-rules"
+								className="settings-persona-textarea"
+								value={personaRules}
+								placeholder={t("settings.personaRulesPlaceholder")}
+								rows={4}
+								disabled={personaDisabled}
+								onChange={(e) => setPersonaRules(e.target.value)}
+								onBlur={(e) => savePersonaFields({ rules: e.target.value })}
+							/>
+							<div className="settings-hint">{t("settings.personaRulesHint")}</div>
+						</div>
+						<div className="settings-field">
+							<label htmlFor="persona-field-greeting">{t("settings.personaGreeting")}</label>
+							<textarea
+								id="persona-field-greeting"
+								data-testid="persona-field-greeting"
+								className="settings-persona-textarea"
+								value={personaGreeting}
+								placeholder={t("settings.personaGreetingPlaceholder")}
+								rows={3}
+								disabled={personaDisabled}
+								onChange={(e) => setPersonaGreeting(e.target.value)}
+								onBlur={(e) => savePersonaFields({ greeting: e.target.value })}
+							/>
+							<div className="settings-hint">{t("settings.personaGreetingHint")}</div>
+						</div>
+						</div>
+						<div className="settings-persona-group" data-testid="persona-group-user">
+							<div className="settings-persona-group-title">
+								{t("settings.personaUserSection")}
+							</div>
+						<div className="settings-field">
+							<label htmlFor="persona-user-name">{t("settings.userName")}</label>
+							<input
+								id="persona-user-name"
+								data-testid="persona-user-name"
+								type="text"
+								className="settings-input"
+								value={userName}
+								disabled={personaDisabled}
+								onChange={(e) => setUserName(e.target.value)}
+								onBlur={(e) => savePersonaFields({ userName: e.target.value })}
+							/>
+						</div>
+						{FORMALITY_LOCALES.has(locale) && (
+						<div className="settings-field">
+							<label htmlFor="persona-honorific">{t("settings.honorific")}</label>
+							<input
+								id="persona-honorific"
+								data-testid="persona-honorific"
+								type="text"
+								className="settings-input"
+								value={honorific}
+								disabled={personaDisabled}
+								onChange={(e) => setHonorific(e.target.value)}
+								onBlur={(e) =>
+									savePersonaFields({ honorific: e.target.value })
+								}
+								placeholder={t("onboard.speechStyle.honorificPlaceholder")}
+							/>
+						</div>
+						)}
+						</div>
+						<details
+							className="settings-persona-advanced"
+							data-testid="persona-advanced"
+							open={personaAdvancedOpen}
+							onToggle={(e) => setPersonaAdvancedOpen(e.currentTarget.open)}
+						>
+							<summary>{t("settings.personaAdvanced")}</summary>
+								<div className="settings-field">
+									<label htmlFor="persona-input">{t("settings.personaDirect")}</label>
+									{personaLooksCardDerived(persona, [
+										resolveCardRole(loadConfig() ?? existing ?? null, userName, locale)
+											?.roleplay,
+									]) && !personaDisabled && (
+										<span
+											className="settings-hint"
+											data-testid="persona-card-derived-badge"
+										>
+											{t("settings.personaCardDerived")}
+										</span>
+									)}
+									{personaLooksCardDerived(persona, [
+										resolveCardRole(loadConfig() ?? existing ?? null, userName, locale)
+											?.roleplay,
+									]) && !personaDisabled && (
+										<button
+											type="button"
+											className="settings-save-btn"
+											data-testid="persona-reset-default-btn"
+											onClick={() => {
+												setPersona(DEFAULT_PERSONA);
+												savePersonaFields({ persona: DEFAULT_PERSONA });
+											}}
+										>
+											{t("settings.personaResetDefault")}
+										</button>
+									)}
+									<textarea
+										id="persona-input"
+										className="settings-persona-textarea"
+										value={persona}
+										onChange={(e) => setPersona(e.target.value)}
+										onBlur={(e) => savePersonaFields({ persona: e.target.value })}
+										rows={6}
+										disabled={personaDisabled}
+									/>
+									<div className="settings-hint">{t("settings.personaHint")}</div>
+								</div>
+
+						</details>
+						{personaSaveError ? (
+							<div
+								className="settings-persona-save-notice settings-persona-save-notice--error"
+								role="alert"
+								data-testid="persona-save-error"
+							>
+								{t("settings.personaSaveError")}
+							</div>
+						) : (
+							personaSavedAt && (
+								<div
+									className="settings-persona-save-notice"
+									role="status"
+									data-testid="persona-save-status"
+								>
+									{t("settings.personaSaved")}
+								</div>
+							)
+						)}
 					</div>
+
+					<Suspense fallback={null}>
+						<CharacterThemeSettings
+							key={getAdkPath()}
+							config={loadConfig() ?? existing!}
+							currentTheme={{
+								nvaModel:
+									avatarProvider === "naia-video-avatar"
+										? (nvaModel || DEFAULT_NVA_MODEL).split(/[/\\]/).pop()!
+										: "",
+								ttsProvider,
+								ttsVoice,
+								backgroundVideo: backgroundVideoFilename,
+							}}
+							onCard={async (patch, theme, cardRole) => {
+								// 카드 적용: config.json persona·agentName 은 카드 값(코어·웹 워커가
+								// 읽는다), 사용자 글·이름은 보존 키에 둔다.
+								const applied = applyCardToConfig(
+									{ ...(loadConfig() ?? existing) },
+									patch,
+									cardRole ?? null,
+								);
+								const next = {
+									...withoutPersonaOverwrite(patch),
+									persona: applied.persona,
+									personaDisabled: false,
+									uiPreferences: applied.uiPreferences,
+								};
+								if (theme) await applyCharacterTheme(theme, next);
+								else await persistCharacterSettings(next);
+								setAgentName(patch.agentName ?? "");
+								setPersona(readUserPersona(applied) ?? DEFAULT_PERSONA);
+								setPersonaDisabled(false);
+							}}
+							onRelease={async () => {
+								const released = releaseCardFromConfig({
+									...(loadConfig() ?? existing),
+								} as AppConfig);
+								await persistCharacterSettings({
+									persona: released.persona,
+									agentName: released.agentName,
+									uiPreferences: released.uiPreferences,
+								});
+								setAgentName(released.agentName ?? "");
+								setPersona(readUserPersona(released) ?? DEFAULT_PERSONA);
+							}}
+							onCardEdit={(patch, _cardRole) => {
+								// 카드 편집 중에도 사용자 페르소나 값은 그대로 둔다.
+								void _cardRole;
+								if (patch.agentName !== undefined)
+									setAgentName(patch.agentName);
+								setPersonaDisabled(false);
+								// 고친 카드 역할이 config.json 에도 들어가게 저장한다.
+								const saved = loadConfig();
+								if (saved)
+									void writeNaiaConfig(
+										saved as unknown as Record<string, unknown>,
+									);
+							}}
+							onOpenAvatarTab={() => setActiveSettingsTab("avatar")}
+							onTheme={applyCharacterTheme}
+							onPreferences={async (patch) => {
+								await persistCharacterSettings({
+									uiPreferences: { ...loadConfig()?.uiPreferences, ...patch },
+								});
+							}}
+							onSaveThemes={async (themes) => {
+								await persistCharacterSettings({
+									uiPreferences: {
+										...loadConfig()?.uiPreferences,
+										b2cNvaThemes: themes,
+									},
+								});
+							}}
+						/>
+					</Suspense>
 				</>
 			)}
 			{activeSettingsTab === "profile" && (
 				<>
+					{isWebMode() && !isKioskDemo() && isSettingsActive && (
+						<Suspense fallback={null}>
+							<WebVisualAgentSlugSettings />
+						</Suspense>
+					)}
 					<div className="settings-section-divider">
 						<span>{t("settings.engineSection")}</span>
 					</div>
@@ -3958,6 +6865,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										type="button"
 										data-testid="slot-apply-defaults"
 										className="voice-preview-btn"
+										data-usage-event="settings-tab.handle-apply-naia-defaults-34.click"
 										onClick={handleApplyNaiaDefaults}
 									>
 										{t("settings.slot.applyDefaults")}
@@ -3967,6 +6875,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										type="button"
 										data-testid="slot-login-naia"
 										className="voice-preview-btn"
+										data-usage-event="settings-tab.start-lab-login-35.click"
 										onClick={startLabLogin}
 									>
 										{t("settings.slot.loginNaia")}
@@ -3990,6 +6899,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								type="button"
 								data-testid="profile-login-naia"
 								className="voice-preview-btn"
+								data-usage-event="settings-tab.start-lab-login-36.click"
 								onClick={startLabLogin}
 							>
 								{t("settings.labConnect")}
@@ -4006,15 +6916,22 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								)}
 								<div className="lab-balance-row">
 									<span className="lab-balance-label">
-										{t("settings.labBalance")}
+										{t(isWebMode() ? "cost.labBalance" : "settings.labBalance")}
 									</span>
-									<span className="lab-balance-value">
+									<span
+										className="lab-balance-value"
+										title={
+											!isWebMode() && labBalance !== null && labBalance >= 1000
+												? formatCreditBalance(labBalance, true)
+												: undefined
+										}
+									>
 										{labBalanceLoading
 											? t("settings.labBalanceLoading")
 											: labBalanceError
 												? t("cost.labError")
 												: labBalance !== null
-													? `${labBalance.toFixed(2)} ${t("cost.labCredits")}`
+															? formatCreditBalance(labBalance)
 													: "-"}
 									</span>
 									{!labBalanceLoading && labBalanceError && (
@@ -4023,6 +6940,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											type="button"
 											className="voice-preview-btn"
 											data-testid="lab-balance-retry"
+											data-usage-event="settings-tab.button-37.click"
 											onClick={() => {
 												if (naiaKey) void fetchLabBalance(naiaKey);
 											}}
@@ -4032,44 +6950,80 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									)}
 								</div>
 								<div className="lab-actions-row">
-									<button
-										type="button"
-										className="voice-preview-btn"
-										onClick={() =>
-											openUrl(
-												`${getNaiaWebBaseUrl()}/${locale}/dashboard`,
-											).catch(() => {})
-										}
-									>
-										{t("settings.labDashboard")}
-									</button>
-									<button
-										type="button"
-										className="voice-preview-btn"
-										onClick={() =>
-											openUrl(`${getNaiaWebBaseUrl()}/${locale}/billing`).catch(
-												() => {},
-											)
-										}
-									>
-										{t("cost.labCharge")}
-									</button>
+									{!paymentLinksHidden && (
+										<>
+											<button
+												type="button"
+												className="voice-preview-btn"
+												data-usage-event="settings-tab.open-url-38.click"
+												onClick={() =>
+													openUrl(
+														`${getNaiaWebBaseUrl()}/${locale}/dashboard`,
+													).catch(() => {})
+												}
+											>
+												{t("settings.labDashboard")}
+											</button>
+											<button
+												type="button"
+												className="voice-preview-btn"
+												data-usage-event="settings-tab.open-url-39.click"
+												onClick={() =>
+													openUrl(
+														`${getNaiaWebBaseUrl()}/${locale}/billing`,
+													).catch(() => {})
+												}
+											>
+												{t("cost.labCharge")}
+											</button>
+										</>
+									)}
 									{showLabDisconnect ? (
 										<div className="reset-confirm-app" style={{ marginTop: 8 }}>
 											<p className="reset-confirm-msg">
 												{t("settings.labDisconnectConfirm")}
 											</p>
 											<div className="reset-confirm-actions">
-													<button
-														type="button"
+												<button
+													type="button"
 													className="settings-reset-btn"
+													data-usage-event="settings-tab.stop-open-code-project-agent-sessions-40.click"
 													onClick={async () => {
 														const sourceAdkPath = getAdkPath();
 														const sourceSecureStorePath = getSecureStorePath();
-														if (!sourceAdkPath) return;
+														if (!sourceAdkPath) {
+															if (usesWebAgentCore()) {
+																logoutWebSession();
+																setNaiaKeyState("");
+																setNaiaUserIdState("");
+																setLabBalance(null);
+																setShowLabDisconnect(false);
+															}
+															return;
+														}
+														if (!usesWebAgentCore()) {
+															try {
+																await stopOpenCodeProjectAgentSessions();
+															} catch (error) {
+																Logger.warn(
+																	"Settings",
+																	"Naia logout stopped before changing credentials",
+																	{
+																		reason:
+																			error instanceof Error
+																				? error.message
+																				: "stop_failed",
+																	},
+																);
+																setError(t("settings.saveFailed"));
+																return;
+															}
+														}
 														try {
 															clearLocalVoiceAccessToken();
-															await invoke("stop_voxcpm2");
+															if (!usesWebAgentCore()) {
+																await invoke("stop_voxcpm2");
+															}
 														} catch {
 															/* already stopped */
 														}
@@ -4097,7 +7051,9 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 																	provider: priorMain.provider ?? "",
 																	model: priorMain.model ?? "",
 																}
-															: await resolveLoggedOutLlm(priorConfig?.ollamaHost);
+															: await resolveLoggedOutLlm(
+																	priorConfig?.ollamaHost,
+																);
 														if (getAdkPath() !== sourceAdkPath) return;
 														setProvider(loggedOutLlm.provider);
 														setModel(loggedOutLlm.model);
@@ -4116,7 +7072,9 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 																model: loggedOutLlm.model,
 																ttsProvider:
 																	current.ttsProvider === "nextain"
-																		? "edge"
+																		? usesWebAgentCore()
+																			? "browser"
+																			: "edge"
 																		: current.ttsProvider,
 																sttProvider:
 																	current.sttProvider === "nextain"
@@ -4124,7 +7082,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 																		: current.sttProvider,
 																naiaKey: undefined,
 																naiaUserId: undefined,
-																																																						};
+															};
 															const loggedOutConfig = writeConfiguredLlmRole(
 																loggedOutBase,
 																"main",
@@ -4151,6 +7109,9 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 															await sendAuthUpdateStrict("", sourceAdkPath);
 															await reloadAgentSettings();
 														}
+														if (usesWebAgentCore()) {
+															logoutWebSession();
+														}
 													}}
 												>
 													{t("settings.labDisconnect")}
@@ -4158,23 +7119,138 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 												<button
 													type="button"
 													className="settings-cancel-btn"
+													data-usage-event="settings-tab.set-show-lab-disconnect-41.click"
 													onClick={() => setShowLabDisconnect(false)}
 												>
 													{t("settings.cancel")}
 												</button>
 											</div>
 										</div>
-									) : (
+									) : !isKioskDemo() ? (
 										<button
 											type="button"
 											className="voice-preview-btn lab-disconnect-btn"
-											onClick={() => setShowLabDisconnect(true)}
+											data-usage-event="settings-tab.set-show-lab-disconnect-42.click"
+											onClick={async () => {
+												if (usesWebAgentCore()) {
+													const hasFiles = await hasUserOpfsFiles().catch(
+														() => false,
+													);
+													if (hasFiles) {
+														setShowWebLogoutBackupModal(true);
+														return;
+													}
+												}
+												setShowLabDisconnect(true);
+											}}
 										>
 											{t("settings.labDisconnect")}
 										</button>
+									) : null}
+									{usesWebAgentCore() && !isKioskDemo() && (
+										<WebLogoutBackupModal
+											open={showWebLogoutBackupModal}
+											onClose={() => setShowWebLogoutBackupModal(false)}
+											onCompleteLogout={async () => {
+												const sourceAdkPath = getAdkPath();
+												const sourceSecureStorePath = getSecureStorePath();
+												try {
+													clearLocalVoiceAccessToken();
+												} catch {
+													/* ignore */
+												}
+												naiaCredentialEpochRef.current += 1;
+												setNaiaKeyState("");
+												setSecureNaiaCredentialReady(false);
+												setNaiaUserIdState("");
+												setLabBalance(null);
+												setNaiaKeyUnauthorized(false);
+												setShowLabDisconnect(false);
+												if (sourceSecureStorePath) {
+													await deleteSecretKeyAtPath(
+														"naiaKey",
+														sourceSecureStorePath,
+													).catch(() => {});
+												}
+												const current = loadConfig();
+												if (current && sourceAdkPath) {
+													const loggedOutBase = {
+														...current,
+														ttsProvider:
+															current.ttsProvider === "nextain"
+																? usesWebAgentCore()
+																	? "browser"
+																	: "edge"
+																: current.ttsProvider,
+														sttProvider:
+															current.sttProvider === "nextain"
+																? ""
+																: current.sttProvider,
+														naiaKey: undefined,
+														naiaUserId: undefined,
+													};
+													saveConfig(loggedOutBase);
+													await writeNaiaConfigAtPath(
+														loggedOutBase as unknown as Record<string, unknown>,
+														sourceAdkPath,
+													).catch(() => {});
+													await sendAuthUpdateStrict("", sourceAdkPath).catch(
+														() => {},
+													);
+												}
+												logoutWebSession();
+											}}
+										/>
 									)}
 								</div>
 							</div>
+						</div>
+					)}
+
+					{isWebMode() && !isKioskDemo() && (
+						<div className="settings-field" data-testid="web-coupon-section">
+							<label htmlFor="web-coupon-input">
+								{t("settings.couponTitle")}
+							</label>
+							<div className="settings-hint">{t("settings.couponHint")}</div>
+							<div className="web-coupon-row">
+								<input
+									id="web-coupon-input"
+									type="text"
+									className="web-coupon-input"
+									data-testid="web-coupon-input"
+									value={couponInput}
+									placeholder={t("settings.couponPlaceholder")}
+									disabled={couponSubmitting}
+									onChange={(e) => setCouponInput(e.target.value)}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											e.preventDefault();
+											void handleRedeemWebCoupon();
+										}
+									}}
+								/>
+								<button
+									type="button"
+									className="voice-preview-btn web-coupon-submit"
+									data-testid="web-coupon-submit"
+									disabled={couponSubmitting}
+									onClick={() => void handleRedeemWebCoupon()}
+								>
+									{couponSubmitting
+										? t("settings.couponSubmitting")
+										: t("settings.couponSubmit")}
+								</button>
+							</div>
+							{couponFeedback && (
+								<div
+									className={`web-coupon-feedback web-coupon-feedback--${couponFeedback.kind}`}
+									data-testid="web-coupon-feedback"
+									role={couponFeedback.kind === "error" ? "alert" : "status"}
+								>
+									{couponFeedback.text}
+								</div>
+							)}
 						</div>
 					)}
 
@@ -4257,6 +7333,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 														type="button"
 														className="voice-preview-btn"
 														data-testid={`slot-edit-main`}
+														data-usage-event="settings-tab.set-active-settings-tab-43.click"
 														onClick={() => setActiveSettingsTab("brain")}
 													>
 														{t("settings.slot.editMain")}
@@ -4265,6 +7342,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 														type="button"
 														className="voice-preview-btn"
 														data-testid={`slot-edit-models`}
+														data-usage-event="settings-tab.set-active-settings-tab-44.click"
 														onClick={() => setActiveSettingsTab("memory")}
 													>
 														{t("settings.slot.editModels")}
@@ -4273,56 +7351,110 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											)}
 											{group.id === "voice" && (
 												<>
-													<select
-														data-testid="profile-tts-provider"
-														aria-label={t("settings.ttsProvider")}
-														value={ttsProvider}
-														onChange={(event) =>
-															void selectProfileTtsProvider(
-																event.target.value as TtsProviderId,
-															)
-														}
-													>
-														{listTtsProviderMetas().map((providerMeta) => (
-															<option
-																key={providerMeta.id}
-																value={providerMeta.id}
-																disabled={
-																	(providerMeta.requiresNaiaKey && !naiaKey) ||
-																	(providerMeta.id === "naia-local-voice" &&
-																		(detectedVramGb == null ||
-																			detectedVramGb < 6))
+													{usesWebAgentCore() ? (
+														<select
+															data-testid="profile-tts-provider"
+															aria-label={t("settings.ttsProvider")}
+															value={resolveSettingsTabTtsProvider({
+																configured: ttsProvider,
+																webAgentCore: true,
+																kioskDemo: isKioskDemo(),
+															})}
+															onChange={(event) => {
+																const rawVal = event.target.value;
+																const next: TtsProviderId =
+																	rawVal === "naia-local-bridge"
+																		? "naia-local-bridge"
+																		: rawVal === "browser"
+																			? "browser"
+																			: "nextain";
+																setTtsProvider(next);
+																const nextVoice =
+																	next === "nextain"
+																		? webCloudVoice
+																		: next === "naia-local-bridge"
+																			? "default"
+																			: "";
+																setTtsVoice(nextVoice);
+																persistConfig({
+																	ttsProvider: next,
+																	ttsVoice: nextVoice,
+																});
+															}}
+														>
+															<option value="nextain">Naia Cloud TTS</option>
+															<option value="browser">
+																{t("webSpeech.synthesisProvider")}
+															</option>
+															{getWebSettingsTtsProviderOptions({
+																bridgePaired,
+																currentProvider: ttsProvider,
+															}).includes("naia-local-bridge") && (
+																<option value="naia-local-bridge">
+																	{getTtsProviderMeta("naia-local-bridge")
+																		?.name ?? "Naia Local Bridge Voice"}
+																</option>
+															)}
+														</select>
+													) : (
+														<>
+															<select
+																data-testid="profile-tts-provider"
+																aria-label={t("settings.ttsProvider")}
+																value={ttsProvider}
+																data-usage-event="settings-tab.select-profile-tts-provider-45.select"
+																onChange={(event) =>
+																	void selectProfileTtsProvider(
+																		event.target.value as TtsProviderId,
+																	)
 																}
 															>
-																{providerMeta.name}
-															</option>
-														))}
-													</select>
-													{ttsProvider === "naia-local-voice" && (
-														<button
-															type="button"
-															className="voice-preview-btn"
-															data-testid="profile-local-voice-toggle"
-															onClick={handleToggleCascade}
-															disabled={
-																cascadeBusy ||
-																!naiaKey ||
-																detectedVramGb == null ||
-																detectedVramGb < 6
-															}
-															aria-pressed={cascadeRunning}
-														>
-															{cascadeBusy
-																? t("settings.cascadeBusy")
-																: cascadeRunning
-																	? t("settings.cascadeStop")
-																	: t("settings.cascadeStart")}
-														</button>
+																{listTtsProviderMetas().map((providerMeta) => (
+																	<option
+																		key={providerMeta.id}
+																		value={providerMeta.id}
+																		disabled={
+																			(providerMeta.requiresNaiaKey &&
+																				!naiaKey) ||
+																			(providerMeta.id === "naia-local-voice" &&
+																				(detectedVramGb == null ||
+																					detectedVramGb < 6))
+																		}
+																	>
+																		{providerMeta.name}
+																	</option>
+																))}
+															</select>
+															{ttsProvider === "naia-local-voice" && (
+																<button
+																	type="button"
+																	className="voice-preview-btn"
+																	data-testid="profile-local-voice-toggle"
+																	data-usage-event="settings-tab.handle-toggle-cascade-46.click"
+																	onClick={handleToggleCascade}
+																	disabled={
+																		cascadeBusy ||
+																		!naiaKey ||
+																		detectedVramGb == null ||
+																		detectedVramGb < 6
+																	}
+																	aria-pressed={cascadeRunning}
+																>
+																	{cascadeBusy
+																		? t("settings.cascadeBusy")
+																		: cascadeRunning
+																			? t("settings.cascadeStop")
+																			: t("settings.cascadeStart")}
+																</button>
+															)}
+														</>
+
 													)}
 													<button
 														type="button"
 														className="voice-preview-btn"
 														data-testid={`slot-edit-voice`}
+														data-usage-event="settings-tab.set-active-settings-tab-47.click"
 														onClick={() => setActiveSettingsTab("voice")}
 													>
 														{t("settings.slot.editVoice")}
@@ -4352,6 +7484,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 													type="button"
 													className="voice-preview-btn"
 													data-testid={`slot-edit-avatar`}
+													data-usage-event="settings-tab.set-active-settings-tab-48.click"
 													onClick={() => setActiveSettingsTab("avatar")}
 												>
 													{t("settings.slot.editAvatar")}
@@ -4378,6 +7511,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								id="local-gpu-tier"
 								value={localGpuTier}
 								disabled={!naiaKey}
+								data-usage-event="settings-tab.handle-select-local-tier-49.select"
 								onChange={(e) => {
 									// R3/R4/R5: 선택 = 스테이징(즉시 persist 안 함) + 로컬 슬롯 스테이징 +
 									// 백엔드 warm(대기). "적용"(저장)에서 실제 앱에 커밋.
@@ -4441,13 +7575,15 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 													: Math.max(
 															0,
 															Math.min(100, Math.round(progress.percent ?? 0)),
-														);												// 진행 문구는 로케일이 정한다. 예전에는 여기서 한국어인지만 보고
+														); // 진행 문구는 로케일이 정한다. 예전에는 여기서 한국어인지만 보고
 												// 골랐고, 나머지 열두 언어 사용자는 영어를 봤다.
 												const label = isDownload
 													? `${t("voice.install.downloading")} ${Math.round(
 															(progress.downloaded ?? 0) / 1048576,
 														)} / ${Math.round(total / 1048576)} MiB`
-													: (progress.label ?? progress.step ?? t("voice.install.installing"));
+													: (progress.label ??
+														progress.step ??
+														t("voice.install.installing"));
 												return (
 													<div
 														className="voxcpm2-install-progress"
@@ -4500,22 +7636,45 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 
 					<div className="settings-field">
 						<label htmlFor="provider-select">{t("settings.provider")}</label>
-						<select
-							id="provider-select"
-							value={provider}
-							onChange={(e) =>
-								handleProviderChange(e.target.value as ProviderId)
-							}
-						>
-							{LLM_PROVIDERS.map((p) => (
-								<option key={p.id} value={p.id} disabled={p.disabled}>
-									{p.name}
-									{isRecommendedLocalValue(activeLocalTier, "main", p.id)
-										? ` · ${t("settings.tierRecommendBadge")}`
-										: ""}
+						{isKioskDemo() ? (
+							<div id="provider-select" data-testid="provider-single">
+								{getLlmProvider("nextain")?.name ?? "Naia"}
+							</div>
+						) : (
+							<select
+								id="provider-select"
+								value={bridgeBrainSelected ? "local-bridge" : provider}
+								data-usage-event="settings-tab.handle-provider-change-50.select"
+								onChange={(e) => {
+									const nextVal = e.target.value;
+									if (nextVal === "local-bridge") {
+										setBridgeBrainSelected(true);
+										if (getLocalBridgeToken()) {
+											activateLocalBridgeEngine();
+										}
+										return;
+									}
+									setBridgeBrainSelected(false);
+									if (getWebChatEngine() === "local-bridge") {
+										deactivateLocalBridgeEngine();
+									}
+									handleProviderChange(nextVal as ProviderId);
+								}}
+							>
+								{listLlmProviders().map((p) => (
+									<option key={p.id} value={p.id} disabled={p.disabled}>
+										{p.name}
+										{isRecommendedLocalValue(activeLocalTier, "main", p.id)
+											? ` · ${t("settings.tierRecommendBadge")}`
+											: ""}
+									</option>
+								))}
+								<option value="local-bridge">
+									로컬 브릿지 (NAIA Bridge)
 								</option>
-							))}
-						</select>
+							</select>
+						)}
+
 						{slotRecommendation(activeLocalTier, "main") && (
 							<div className="settings-hint" data-testid="main-tier-hint">
 								{t("settings.tierRecommendSummary")}: ollama (
@@ -4524,6 +7683,18 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						)}
 					</div>
 
+					{bridgeBrainSelected && !isKioskDemo() && (
+						<LocalBridgeSettingsSection
+							embeddedInBrain
+							viewMode="brain-only"
+							onOpenConnectionSettings={() => setActiveSettingsTab("general")}
+							onBridgeActivated={() => setBridgeBrainSelected(true)}
+							onBridgeDeactivated={() => setBridgeBrainSelected(false)}
+						/>
+					)}
+
+					{!bridgeBrainSelected && (
+						<>
 					{/* API key — shown before model selector so user can enter key first */}
 					{provider === "codex" && (
 						<div className="settings-field" data-testid="codex-readiness">
@@ -4540,6 +7711,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									className="btn-secondary"
 									data-testid="codex-readiness-check"
 									disabled={codexPreflightStatus === "checking"}
+									data-usage-event="settings-tab.button-51.click"
 									onClick={() => void checkCodexReadiness()}
 								>
 									{t("settings.codexReadinessCheck")}
@@ -4563,6 +7735,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									className="btn-secondary"
 									data-testid="grok-readiness-check"
 									disabled={grokPreflightStatus === "checking"}
+									data-usage-event="settings-tab.button-52.click"
 									onClick={() => void checkGrokReadiness()}
 								>
 									{t("settings.grokReadinessCheck")}
@@ -4586,6 +7759,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									className="btn-secondary"
 									data-testid="claude-readiness-check"
 									disabled={claudePreflightStatus === "checking"}
+									data-usage-event="settings-tab.button-53.click"
 									onClick={() => void checkClaudeReadiness()}
 								>
 									{t("settings.claudeReadinessCheck")}
@@ -4606,6 +7780,11 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										setApiKey(e.target.value);
 										setError("");
 									}}
+									onBlur={(e) => {
+										if (isWebMode() && e.target.value.trim()) {
+											persistConfig({ apiKey: e.target.value.trim() });
+										}
+									}}
 									placeholder={
 										hasStoredApiKey
 											? "•••••••• (저장됨 — 변경하려면 입력)"
@@ -4617,19 +7796,476 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 
 					{provider === "ollama" && (
 						<div className="settings-field">
-							<label>Ollama Host</label>
+							<label htmlFor="ollama-host-input">Ollama Host</label>
 							<input
+								id="ollama-host-input"
 								type="text"
 								value={ollamaHost}
-								onChange={(e) => setOllamaHost(e.target.value)}
+								onChange={(e) => {
+									ollamaPullSelectionRevisionRef.current += 1;
+									setOllamaHost(e.target.value);
+								}}
 								onBlur={(e) => persistConfig({ ollamaHost: e.target.value })}
 								placeholder={DEFAULT_OLLAMA_HOST}
 							/>
-							<div className="settings-hint">
-								{ollamaConnected
-									? `연결됨 — ${(dynamicModels.ollama ?? []).length}개 모델`
-									: "연결 안 됨 — Ollama 서버가 실행 중인지 확인하세요"}
+							<div
+								className="settings-hint"
+								role="status"
+								aria-live="polite"
+								data-testid="ollama-runtime-status"
+							>
+								{ollamaRuntime
+									? `${t("settings.ollamaRuntimeLabel")}: ${t(ollamaServerStateMessageKey(ollamaRuntime.serverState))}`
+									: ollamaConnected
+										? t("settings.ollamaConnected", {
+												n: (dynamicModels.ollama ?? []).length,
+											})
+										: t("settings.ollamaDisconnected")}
+								{ollamaRuntime?.modelCount !== null &&
+									ollamaRuntime?.modelCount !== undefined && (
+										<span>
+											{` · ${t("settings.ollamaConnected", { n: ollamaRuntime.modelCount })}`}
+										</span>
+									)}
+								{ollamaRuntime &&
+									(ollamaRuntime.reservation?.status === "denied" ||
+										ollamaRuntime.error) && (
+										<p>
+											{t(
+												ollamaAdmissionMessageKey(
+													ollamaRuntime.reservation?.reasonCode ??
+														ollamaRuntime.error?.reasonCode ??
+														ollamaRuntime.error?.code ??
+														"reservation_denied",
+												),
+											)}
+										</p>
+									)}
+								{provider === "ollama" &&
+									matchesOllamaThinkingUnsupportedStatus(
+										ollamaThinkingUnsupportedStatus,
+										ollamaHost,
+										model,
+									) && (
+										<p role="status" data-testid="ollama-thinking-unsupported">
+											{t("settings.ollamaThinkingUnsupported")}
+										</p>
+									)}
 							</div>
+							<div className="settings-field">
+								{isManagedOllamaHost(ollamaHost) &&
+									ollamaRuntime?.serverState !== "ready_managed" &&
+									ollamaRuntime?.serverState !== "ready_external_local" && (
+										<button
+											className="voice-preview-btn"
+											data-testid="ollama-runtime-start"
+											disabled={ollamaRuntimeBusy || ollamaRuntimeStartPending}
+											data-usage-event="settings-tab.set-ollama-runtime-busy-54.click"
+											onClick={async () => {
+												setOllamaRuntimeBusy(true);
+												const revision = ollamaRuntimeRevisionRef.current;
+												try {
+													await invoke("ollama_runtime_start", {
+														host: ollamaHost,
+														deviceId: null,
+													});
+													if (ollamaRuntimeRevisionRef.current === revision) {
+														const snapshot =
+															await fetchOllamaRuntimeSnapshot(ollamaHost);
+														if (ollamaRuntimeRevisionRef.current === revision)
+															setOllamaRuntime(snapshot);
+													}
+												} catch {
+													setOllamaRuntime(null);
+												} finally {
+													setOllamaRuntimeBusy(false);
+												}
+											}}
+										>
+											{t("settings.ollamaStart")}
+										</button>
+									)}
+								{ollamaRuntime?.serverState === "ready_managed" && (
+									<button
+										className="voice-preview-btn"
+										data-testid="ollama-runtime-stop"
+										disabled={ollamaRuntimeBusy}
+										data-usage-event="settings-tab.set-ollama-runtime-busy-55.click"
+										onClick={async () => {
+											setOllamaRuntimeBusy(true);
+											try {
+												await invoke("ollama_runtime_stop");
+											} catch {
+												setOllamaRuntime(null);
+											} finally {
+												setOllamaRuntimeBusy(false);
+											}
+										}}
+									>
+										{t("settings.ollamaStop")}
+									</button>
+								)}
+							</div>
+							<section
+								className="settings-field"
+								aria-labelledby="ollama-model-pull-title"
+								data-testid="ollama-model-pull"
+							>
+								<h3 id="ollama-model-pull-title">
+									{t("settings.ollamaPullTitle")}
+								</h3>
+								<p className="settings-hint">
+									{t("settings.ollamaPullVramNotice")}
+								</p>
+								{ollamaModelPolicyError && (
+									<p role="alert">{t("settings.ollamaPullCatalogFailed")}</p>
+								)}
+								{ollamaModelPolicy && (
+									<>
+										{ollamaModelPolicy.candidates.length === 0 && (
+											<p role="status" data-testid="ollama-pull-no-candidates">
+												{t("settings.ollamaPullNoCandidates")}
+											</p>
+										)}
+										<label htmlFor="ollama-pull-model-select">
+											{t("settings.ollamaPullCandidateLabel")}
+										</label>
+										<select
+											id="ollama-pull-model-select"
+											data-testid="ollama-pull-model-select"
+											value={ollamaPullTag}
+											disabled={ollamaPullActive || ollamaPullBusy}
+											data-usage-event="settings-tab.set-ollama-pull-tag-56.select"
+											onChange={(event) => {
+												setOllamaPullTag(event.target.value);
+												setOllamaPullConfirming(false);
+												setOllamaPullSnapshot(null);
+												setOllamaPullProgress(null);
+												setOllamaPullError(null);
+												ollamaPullActiveRef.current = null;
+												ollamaPullOriginRef.current = null;
+											}}
+										>
+											<option value="">
+												{t("settings.ollamaPullChooseCandidate")}
+											</option>
+											{ollamaModelPolicy.candidates.map((candidate) => (
+												<option key={candidate.id} value={candidate.tag}>
+													{candidate.displayName} ({candidate.publishedSize})
+												</option>
+											))}
+										</select>
+										{selectedOllamaPullCandidate && (
+											<dl data-testid="ollama-pull-candidate-details">
+												<dt>{t("settings.ollamaPullTagLabel")}</dt>
+												<dd data-testid="ollama-pull-exact-tag">
+													{selectedOllamaPullCandidate.tag}
+												</dd>
+												<dt>{t("settings.ollamaPullSizeLabel")}</dt>
+												<dd>{selectedOllamaPullCandidate.publishedSize}</dd>
+												<dt>{t("settings.ollamaPullSourceLabel")}</dt>
+												<dd>
+													<a
+														href={selectedOllamaPullCandidate.sourceUrl}
+														target="_blank"
+														rel="noreferrer"
+													>
+														{t("settings.ollamaPullSourceLink")}
+													</a>
+												</dd>
+												<dt>{t("settings.ollamaPullQuantizationLabel")}</dt>
+												<dd>{selectedOllamaPullCandidate.quantization}</dd>
+												<dt>{t("settings.ollamaPullContextMaxLabel")}</dt>
+												<dd>
+													{new Intl.NumberFormat().format(
+														selectedOllamaPullCandidate.publishedContextTokens,
+													)}
+												</dd>
+												{ollamaModelPolicy.showLicense === true && (
+													<>
+														<dt>{t("settings.ollamaPullLicenseLabel")}</dt>
+														<dd>
+															<a
+																href={selectedOllamaPullCandidate.licenseUrl}
+																target="_blank"
+																rel="noreferrer"
+															>
+																{selectedOllamaPullCandidate.license}
+															</a>
+														</dd>
+													</>
+												)}
+											</dl>
+										)}
+										{selectedOllamaPullCandidate &&
+											selectedOllamaPullCandidate.minimumFreeBytes !== null &&
+											ollamaModelPolicy.diskSpaceMultiplier !== null &&
+											ollamaModelPolicy.modelStoreAvailableBytes !== null && (
+												<p
+													role="status"
+													data-testid="ollama-pull-disk-requirement"
+												>
+													{t("settings.ollamaPullDiskRequirement", {
+														requiredBytes: new Intl.NumberFormat().format(
+															selectedOllamaPullCandidate.minimumFreeBytes,
+														),
+														multiplier: ollamaModelPolicy.diskSpaceMultiplier,
+														availableBytes: new Intl.NumberFormat().format(
+															ollamaModelPolicy.modelStoreAvailableBytes,
+														),
+													})}
+												</p>
+											)}
+										{ollamaModelPolicy.showLicense === null && (
+											<p
+												role="status"
+												data-testid="ollama-pull-license-pending"
+											>
+												{t("settings.ollamaPullLicensePolicyPending")}
+											</p>
+										)}
+										{ollamaModelPolicy.defaultModelTag === null && (
+											<p
+												role="status"
+												data-testid="ollama-pull-default-pending"
+											>
+												{t("settings.ollamaPullDefaultPending")}
+											</p>
+										)}
+										{(ollamaModelPolicy.measuredPeakVramBytes === null ||
+											ollamaModelPolicy.selectionHeadroomBytes === null) && (
+											<p role="status" data-testid="ollama-pull-vram-pending">
+												{t("settings.ollamaPullVramSelectionPending")}
+											</p>
+										)}
+										{ollamaModelPolicy.automaticSelectionPolicy ===
+											"manual_only_until_measured" && (
+											<p
+												role="status"
+												data-testid="ollama-pull-manual-selection-only"
+											>
+												{t("settings.ollamaPullManualSelectionOnly")}
+											</p>
+										)}
+										{(ollamaModelPolicy.pullStartPolicy !==
+											"user_confirmed_exact_tag" ||
+											ollamaModelPolicy.automaticSelectionPolicy !==
+												"manual_only_until_measured" ||
+											ollamaModelPolicy.diskSpaceMultiplier === null ||
+											ollamaModelPolicy.modelStoreOverride === null ||
+											ollamaModelPolicy.modelStoreAvailableBytes === null ||
+											!selectedOllamaPullCandidate ||
+											selectedOllamaPullCandidate.minimumFreeBytes ===
+												null) && (
+											<p role="status" data-testid="ollama-pull-policy-pending">
+												{t("settings.ollamaPullStartPolicyPending")}
+											</p>
+										)}
+									</>
+								)}
+								{!isManagedOllamaHost(ollamaHost) && (
+									<p role="status" data-testid="ollama-pull-managed-only">
+										{t("settings.ollamaPullManagedOnly")}
+									</p>
+								)}
+								{isManagedOllamaHost(ollamaHost) &&
+									ollamaRuntime?.serverState !== "ready_managed" && (
+										<p role="status" data-testid="ollama-pull-server-not-ready">
+											{t("settings.ollamaPullManagedServerNotReady")}
+										</p>
+									)}
+								{ollamaPullSnapshot && (
+									<p
+										role="status"
+										aria-live="polite"
+										data-testid="ollama-pull-state"
+									>
+										{t(
+											ollamaModelPullStateMessageKey(ollamaPullSnapshot.state),
+										)}
+										{ollamaPullSnapshot.stage && (
+											<span>
+												{` · ${t("settings.ollamaPullStageDetail", { stage: ollamaPullSnapshot.stage })}`}
+											</span>
+										)}
+									</p>
+								)}
+								{ollamaPullProgress && (
+									<div
+										data-testid="ollama-pull-progress"
+										role="status"
+										aria-live="polite"
+									>
+										{ollamaPullProgress.total !== null &&
+										ollamaPullProgress.total > 0 &&
+										ollamaPullProgress.completed !== null ? (
+											<>
+												<progress
+													max={100}
+													value={Math.min(
+														100,
+														Math.max(
+															0,
+															(ollamaPullProgress.completed /
+																ollamaPullProgress.total) *
+																100,
+														),
+													)}
+													aria-label={t("settings.ollamaPullOverallProgress")}
+												/>
+												<p>
+													{t("settings.ollamaPullProgressBytes", {
+														completed: formatModelBytes(
+															ollamaPullProgress.completed,
+														),
+														total: formatModelBytes(ollamaPullProgress.total),
+														percent: Math.min(
+															100,
+															Math.max(
+																0,
+																Math.round(
+																	(ollamaPullProgress.completed /
+																		ollamaPullProgress.total) *
+																		100,
+																),
+															),
+														),
+													})}
+												</p>
+											</>
+										) : ollamaPullProgress.layerPercent !== null ? (
+											<>
+												<progress
+													max={100}
+													value={Math.min(
+														100,
+														Math.max(0, ollamaPullProgress.layerPercent),
+													)}
+													aria-label={t(
+														"settings.ollamaPullLayerProgressLabel",
+													)}
+												/>
+												<p>
+													{t("settings.ollamaPullLayerProgress", {
+														percent: Math.min(
+															100,
+															Math.max(
+																0,
+																Math.round(ollamaPullProgress.layerPercent),
+															),
+														),
+													})}
+												</p>
+											</>
+										) : (
+											<p>{t("settings.ollamaPullProgressUnknown")}</p>
+										)}
+										{ollamaPullProgress.phase && (
+											<p>
+												{t("settings.ollamaPullPhaseDetail", {
+													phase: ollamaPullProgress.phase,
+												})}
+											</p>
+										)}
+									</div>
+								)}
+								{currentOllamaPullError && (
+									<p
+										role="alert"
+										aria-live="assertive"
+										data-testid="ollama-pull-error"
+									>
+										{t(
+											ollamaModelPullErrorMessageKey(
+												currentOllamaPullError.code,
+											),
+										)}
+										{currentOllamaPullError.code === "disk_space_low" &&
+											currentOllamaPullError.requiredBytes !== undefined &&
+											currentOllamaPullError.availableBytes !== undefined && (
+												<span data-testid="ollama-pull-disk-error-details">
+													{` · ${t("settings.ollamaPullDiskSpaceObserved", {
+														requiredBytes: new Intl.NumberFormat().format(
+															currentOllamaPullError.requiredBytes,
+														),
+														availableBytes: new Intl.NumberFormat().format(
+															currentOllamaPullError.availableBytes,
+														),
+													})}`}
+												</span>
+											)}
+										<span>
+											{` · ${t("settings.ollamaPullErrorStage", { stage: currentOllamaPullError.stage })}`}
+										</span>
+									</p>
+								)}
+								{ollamaPullConfirming ? (
+									<div
+										role="group"
+										aria-label={t("settings.ollamaPullConfirmGroup")}
+									>
+										<p>
+											{t("settings.ollamaPullConfirmExactTag", {
+												tag: ollamaPullTag,
+											})}
+										</p>
+										<button
+											className="voice-preview-btn"
+											data-testid="ollama-pull-confirm"
+											disabled={!canStartOllamaModelPull}
+											data-usage-event="settings-tab.set-ollama-pull-confirming-57.click"
+											onClick={() => {
+												setOllamaPullConfirming(false);
+												beginOllamaModelPull(ollamaPullTag, false);
+											}}
+										>
+											{t("settings.ollamaPullConfirmButton")}
+										</button>
+										<button
+											className="btn-secondary"
+											data-testid="ollama-pull-confirm-dismiss"
+											data-usage-event="settings-tab.set-ollama-pull-confirming-58.click"
+											onClick={() => setOllamaPullConfirming(false)}
+										>
+											{t("settings.ollamaPullKeepUnchanged")}
+										</button>
+									</div>
+								) : (
+									<button
+										className="voice-preview-btn"
+										data-testid="ollama-pull-request-confirmation"
+										disabled={!canStartOllamaModelPull}
+										data-usage-event="settings-tab.set-ollama-pull-confirming-59.click"
+										onClick={() => setOllamaPullConfirming(true)}
+									>
+										{t("settings.ollamaPullReviewButton")}
+									</button>
+								)}
+								{ollamaPullActive && (
+									<button
+										className="btn-secondary"
+										data-testid="ollama-pull-cancel"
+										disabled={ollamaPullCancelBusy}
+										data-usage-event="settings-tab.button-60.click"
+										onClick={cancelOllamaModelPullNow}
+									>
+										{t("settings.ollamaPullCancelButton")}
+									</button>
+								)}
+								{(ollamaPullSnapshot?.state === "paused" ||
+									(ollamaPullSnapshot?.state === "failed" &&
+										currentOllamaPullError?.retryable)) && (
+									<button
+										className="btn-secondary"
+										data-testid="ollama-pull-retry"
+										disabled={!canStartOllamaModelPull}
+										data-usage-event="settings-tab.button-61.click"
+										onClick={() => beginOllamaModelPull(ollamaPullTag, true)}
+									>
+										{t("settings.ollamaPullRetryButton")}
+									</button>
+								)}
+							</section>
 						</div>
 					)}
 					{provider === "vllm" && (
@@ -4649,8 +8285,9 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							</div>
 						</div>
 					)}
+					<div className="settings-model-roles">
 					<div className="settings-field">
-						<label htmlFor="model-select">{t("settings.model")}</label>
+						<label htmlFor="model-select">{t("settings.mainModel")}</label>
 						{provider === "nextain" && !hideModelPicker ? (
 							<>
 								<label htmlFor="model-sort-mode">
@@ -4660,12 +8297,14 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									id="model-sort-mode"
 									data-testid="model-sort-mode"
 									value={modelSortMode}
+									data-usage-event="settings-tab.set-model-sort-mode-62.select"
 									onChange={(event) => {
 										const nextMode = event.target.value as ModelSortMode;
 										setModelSortMode(nextMode);
 										persistConfig({ modelSortMode: nextMode });
 									}}
 								>
+									<option value="recommended">{t("settings.modelSortRecommended")}</option>
 									<option value="price">{t("settings.modelSortPrice")}</option>
 									<option value="performance">
 										{t("settings.modelSortPerformance")}
@@ -4678,14 +8317,14 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									>
 										{t("settings.modelSortPriceBasis")}
 									</div>
-								) : (
+								) : modelSortMode === "performance" ? (
 									<div
 										className="settings-hint"
 										data-testid="model-performance-sort-basis"
 									>
 										{t("settings.modelSortPerformanceBasis")}
 									</div>
-								)}
+								) : null}
 							</>
 						) : null}
 						{provider === "ollama" ? (
@@ -4694,7 +8333,10 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									id="model-select"
 									list="ollama-model-options"
 									value={model}
-									onChange={(event) => setModel(event.target.value)}
+									onChange={(event) => {
+										ollamaPullSelectionRevisionRef.current += 1;
+										setModel(event.target.value);
+									}}
 								/>
 								<datalist id="ollama-model-options">
 									{displayedProviderModels
@@ -4702,25 +8344,79 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											(candidate) => !candidate.capabilities.includes("asr"),
 										)
 										.map((candidate) => (
-											<option key={candidate.id} value={candidate.id} />
+											<option key={candidate.id} value={candidate.id} label={formatModelLabel(candidate, t)} />
 										))}
 								</datalist>
 							</>
 						) : hideModelPicker ? (
-							// 모델이 하나뿐 → 선택기 대신 그 모델을 정적 텍스트로만 보여 준다.
+							// 모델이 하나뿐이거나 키오스크 고정 → 선택기 대신 그 모델을 정적 텍스트로만 보여 준다.
 							<div id="model-select" data-testid="model-single">
-								{singleProviderModel
-									? formatModelLabel(singleProviderModel)
-									: (selectedModelMeta?.label ?? model)}
+								{isKioskDemo()
+									? (selectedModelMeta?.label ?? activeBrainModel)
+									: singleProviderModel
+										? formatModelLabel(singleProviderModel, t)
+										: (selectedModelMeta?.label ?? model)}
 							</div>
 						) : (
 							<select
 								key={`model-select-${modelSortMode}-${displayedProviderModels.map((candidate) => candidate.id).join(":")}`}
 								id="model-select"
-								value={hasSelectedModel ? model : "__custom__"}
+								value={hasSelectedModel ? activeBrainModel : "__custom__"}
+								data-usage-event="settings-tab.set-model-63.select"
+								disabled={awaitingNaiaCredential}
 								onChange={(e) => {
 									if (e.target.value === "__custom__") return;
-									setModel(e.target.value);
+									ollamaPullSelectionRevisionRef.current += 1;
+									const nextModel = e.target.value;
+									if (usesWebAgentCore() && isNaiaConfigHydrationPending()) {
+										setError(t("settings.saveFailed"));
+										return;
+									}
+									if (usesWebAgentCore() && provider === "webllm" && isWebLlmModelId(nextModel)) {
+										const storage = typeof localStorage !== "undefined" ? localStorage : null;
+										const previousWebModel = resolvePreviousWebLlmModel(
+											storage,
+											activeBrainModel,
+										);
+										if (previousWebModel && previousWebModel !== nextModel) {
+											const persistedConfig = loadConfig();
+											const legacySelection = applyModelSelectionToConfig(
+												persistedConfig as Record<string, unknown> | null,
+												provider,
+												nextModel,
+											);
+											const persistedMainRole = persistedConfig
+												? readConfiguredLlmRoles(persistedConfig).main
+												: undefined;
+											const mainRole: LlmRoleConfig = {
+												provider,
+												model: nextModel,
+												...(persistedMainRole?.provider === provider &&
+												persistedMainRole.credentialRef !== undefined
+													? { credentialRef: persistedMainRole.credentialRef }
+													: {}),
+												...(persistedMainRole?.provider === provider &&
+												persistedMainRole.baseUrl !== undefined
+													? { baseUrl: persistedMainRole.baseUrl }
+													: {}),
+											};
+											const nextSel = writeMainModelSelection(
+												legacySelection as unknown as AppConfig,
+												mainRole,
+												persistedConfig ?? undefined,
+											);
+											nextSel.webAutoDefaultModel = false;
+											setPendingWebModelSwitch({
+												from: previousWebModel,
+												to: nextModel,
+												nextSel,
+											});
+											return;
+										}
+										setPendingWebModelSwitch(null);
+										writeCachedWebLlmModel(storage, nextModel);
+									}
+									setModel(nextModel);
 									// UC-MODEL-SELECT contract: persist the selection immediately so the gRPC
 									// agent loads THIS model. Previously only Save persisted → a stale model
 									// (e.g. an omni gemini-2.5-flash-live from a prior voice session) survived.
@@ -4730,15 +8426,15 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										const legacySelection = applyModelSelectionToConfig(
 											persistedConfig as Record<string, unknown> | null,
 											provider,
-											e.target.value,
+											nextModel,
 										);
 										const persistedMainRole = persistedConfig
 											? readConfiguredLlmRoles(persistedConfig).main
 											: undefined;
 										const mainRole: LlmRoleConfig = {
 											provider,
-											model: e.target.value,
-											...(persistedMainRole?.provider === provider &&
+											model: nextModel,
+														...(persistedMainRole?.provider === provider &&
 											persistedMainRole.credentialRef !== undefined
 												? { credentialRef: persistedMainRole.credentialRef }
 												: {}),
@@ -4747,21 +8443,23 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 												? { baseUrl: persistedMainRole.baseUrl }
 												: {}),
 										};
-										const nextSel = writeConfiguredLlmRole(
+										const nextSel = writeMainModelSelection(
 											legacySelection as unknown as AppConfig,
-											"main",
 											mainRole,
+											persistedConfig ?? undefined,
 										);
-										saveConfig(
-											nextSel as unknown as Parameters<typeof saveConfig>[0],
-										);
-										void writeNaiaConfig(
-											nextSel as unknown as Record<string, unknown>,
-										);
+										setThinkingLevel(resolveThinkingLevel(nextSel));
+										if (usesWebAgentCore()) nextSel.webAutoDefaultModel = false;
+										if (usesWebAgentCore() && provider === "webllm" && isWebLlmModelId(nextModel)) {
+											void applyWebMainModel(nextSel, nextModel);
+										} else {
+											saveConfig(nextSel);
+											void writeNaiaConfig(nextSel as unknown as Record<string, unknown>);
+										}
 									}
 									// When switching to an omni model, set default voice if not already set
 									const newMeta = providerModels.find(
-										(m) => m.id === e.target.value,
+										(m) => m.id === nextModel,
 									);
 									if (
 										newMeta?.capabilities.includes("omni") &&
@@ -4776,47 +8474,189 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									}
 								}}
 							>
-								{!hasSelectedModel && model ? (
-									<option value="__custom__">{`${model}${isSelectedAsr ? " 🎤" : ""} (현재값)`}</option>
+								{!hasSelectedModel && activeBrainModel ? (
+									<option value="__custom__">{t("settings.currentModel", { model: activeBrainModel, asr: isSelectedAsr ? " 🎤" : "" })}</option>
 								) : null}
 								{displayedProviderModels
-									.filter((m) => !m.capabilities.includes("asr"))
+									.filter((m) => !m.capabilities.includes("asr") && (modelSortMode !== "recommended" || (!/nano/i.test(m.id) && m.id !== SOLAR_MINI_MODEL_ID) || m.id === activeBrainModel))
 									.map((m) => (
 										<option key={m.id} value={m.id}>
-											{formatModelLabel(m)}
+											{m.label}
 										</option>
 									))}
 							</select>
 						)}
-						<div className="settings-hint">
+						<div className="settings-hint settings-model-selected-label">
 							{provider === "nextain" && selectedModelMeta?.pricing ? (
 								<span style={{ color: "var(--accent-color, #64a0ff)" }}>
 									{t("settings.pricingPerMillionTokens")}:{" "}
-									{t("settings.priceInput")} $
-									{selectedModelMeta.pricing[0].toFixed(3)} ·{" "}
-									{t("settings.priceOutput")} $
-									{selectedModelMeta.pricing[1].toFixed(3)}
+									{t("settings.priceInput")}{" "}
+									{renderModelPrice(selectedModelMeta.pricing[0])} · {t("settings.priceOutput")}{" "}
+									{renderModelPrice(selectedModelMeta.pricing[1])}
 									{selectedModelMeta.cachePricing ? (
 										<>
 											{" · "}
 											{t("settings.priceCacheRead")}{" "}
 											{selectedModelMeta.cachePricing.read === null
 												? "—"
-												: `$${selectedModelMeta.cachePricing.read.toFixed(3)}`}
+												: renderModelPrice(selectedModelMeta.cachePricing.read)}
 											{" · "}
 											{t("settings.priceCacheWrite")}{" "}
 											{selectedModelMeta.cachePricing.write === null
 												? "—"
-												: `$${selectedModelMeta.cachePricing.write.toFixed(3)}`}
+												: renderModelPrice(selectedModelMeta.cachePricing.write)}
 										</>
 									) : null}
 								</span>
 							) : provider === "nextain" ? (
 								t("settings.pricingUnavailable")
+							) : usesWebAgentCore() && provider === "webllm" ? (
+								formatWebLlmModelLabel(activeBrainModel)
 							) : (
-								(selectedModelMeta?.label ?? model)
+								(selectedModelMeta?.label ?? activeBrainModel)
 							)}
 						</div>
+						{usesWebAgentCore() && provider === "webllm" && pendingWebModelSwitch && (
+							<div
+								className="settings-hint"
+								data-testid="web-model-switch-confirm"
+								role="alert"
+								style={{
+									marginTop: 8,
+									padding: "10px 12px",
+									borderRadius: 8,
+									border: "1px solid var(--warning-border, rgba(245, 158, 11, 0.5))",
+									background: "var(--warning-bg, rgba(245, 158, 11, 0.1))",
+								}}
+							>
+								<p style={{ margin: "0 0 8px 0" }}>
+									{t("webModel.cacheEvictConfirm", {
+										prev: formatWebLlmModelLabel(pendingWebModelSwitch.from),
+										next: formatWebLlmModelLabel(pendingWebModelSwitch.to),
+									})}
+								</p>
+								<div style={{ display: "flex", gap: 8 }}>
+									<button
+										type="button"
+										className="settings-btn-primary"
+										data-testid="web-model-switch-confirm-btn"
+										disabled={evictingWebModel}
+										onClick={() => {
+											void handleConfirmWebModelSwitch();
+										}}
+									>
+										{t("webModel.cacheEvictConfirmBtn")}
+									</button>
+									<button
+										type="button"
+										className="settings-btn-secondary"
+										data-testid="web-model-switch-cancel-btn"
+										disabled={evictingWebModel}
+										onClick={() => setPendingWebModelSwitch(null)}
+									>
+										{t("webModel.cacheEvictCancelBtn")}
+									</button>
+								</div>
+							</div>
+						)}
+						{usesWebAgentCore() && provider === "webllm" && (
+							<div
+								style={{ marginTop: 10 }}
+								data-testid="web-llm-profile-selector"
+							>
+								<label
+									htmlFor="web-llm-profile-select"
+									style={{ display: "block", marginBottom: 4 }}
+								>
+									{t("webModel.profileLabel")}
+								</label>
+								<select
+									id="web-llm-profile-select"
+									data-testid="web-llm-profile-select"
+									value={webLlmProfilePref}
+									onChange={(event) => {
+										void handleWebLlmProfileChange(event.target.value);
+									}}
+								>
+									<option value="auto">{t("webModel.profileAuto")}</option>
+									<option value="safe-6gb">
+										{t("webModel.profileSafe6gb")}
+									</option>
+									<option value="standard-8gb">
+										{t("webModel.profileStandard8gb")}
+									</option>
+								</select>
+								<div className="settings-hint" style={{ marginTop: 4 }}>
+									{t("webModel.profileHint")}
+								</div>
+							</div>
+						)}
+						{usesWebAgentCore() && provider === "webllm" && (
+							<div
+								className="settings-hint"
+								data-testid="web-model-multimodal-notice"
+								style={{ marginTop: 6 }}
+							>
+								{t("webModel.multimodalUpcoming")}
+							</div>
+						)}
+					</div>
+					{!usesWebAgentCore() && (
+						<div className="settings-field">
+							<label htmlFor="small-model-select">{t("settings.smallModel")}</label>
+							{isKioskDemo() ? (
+								<div id="small-model-select" data-testid="small-model-single">
+									{t("settings.smallModelInherit")}
+								</div>
+							) : (
+								<>
+									<label htmlFor="small-model-sort">{t("settings.modelSort")}</label>
+									<select id="small-model-sort" value={smallSortMode} onChange={(event) => setSmallSortMode(event.target.value as ModelSortMode)}>
+										<option value="recommended">{t("settings.modelSortRecommended")}</option>
+										<option value="price">{t("settings.modelSortPrice")}</option>
+										<option value="performance">{t("settings.modelSortPerformance")}</option>
+									</select>
+									<select id="small-model-select" data-testid="small-model-select"
+										value={!smallRole.inherit && smallRole.provider && smallRole.model ? JSON.stringify([smallRole.provider, smallRole.model]) : "__inherit__"}
+										onChange={(event) => {
+											const selected = event.target.value;
+											const [selectedProvider, selectedModel] = selected === "__inherit__" ? ["", ""] : JSON.parse(selected) as [ProviderId, string];
+											const choice: LlmRoleConfig = selected === "__inherit__" ? { inherit: "main" } : {
+												provider: selectedProvider, model: selectedModel,
+												...(smallRole.provider === selectedProvider && smallRole.baseUrl ? { baseUrl: smallRole.baseUrl } : selectedProvider === "ollama" ? { baseUrl: ollamaHost } : selectedProvider === "vllm" ? { baseUrl: vllmHost } : {}),
+												...(smallRole.provider === selectedProvider && smallRole.credentialRef ? { credentialRef: smallRole.credentialRef } : {}),
+												...(selectedProvider === "nextain" && (usesWebAgentCore() || /luna/i.test(selectedModel)) ? { thinkingLevel: "low" as const } : {}),
+											};
+											setSmallRole(choice);
+											const current = loadConfig();
+											if (current) {
+												const updated = writeConfiguredLlmRole(current, "sub", choice);
+												saveConfig(updated);
+												void writeNaiaConfig(updated as unknown as Record<string, unknown>);
+											}
+										}}>
+										<option value="__inherit__">{t("settings.smallModelInherit")}</option>
+										{!smallRole.inherit && smallRole.provider && smallRole.model && !smallModelChoices(dynamicModels[smallRole.provider] ?? []).filter(m => smallSortMode !== "recommended" || m.id !== SOLAR_MINI_MODEL_ID).some(m => m.id === smallRole.model) && !(smallRole.provider === "ollama" && smallRole.model === LOCAL_SMALL_MODEL && !usesWebAgentCore()) && <option value={JSON.stringify([smallRole.provider, smallRole.model])}>{smallRole.provider}: {smallRole.model}</option>}
+										{Object.entries(dynamicModels).filter(([id]) => id === "nextain" || (!usesWebAgentCore() && ["ollama", "vllm", "codex", "grok", "claude-code-cli"].includes(id))).map(([id, models]) => <optgroup key={id} label={getLlmProvider(id)?.name ?? id}>
+											{(id === "nextain" && usesWebAgentCore()
+											? [...SMALL_MODEL_WEB_PREFERENCE]
+												.map((wanted) => smallModelChoices(models).find((candidate) => candidate.id === wanted))
+												.filter((candidate): candidate is LlmModelMeta => Boolean(candidate))
+											: sortModels(smallModelChoices(models).filter(m => smallSortMode !== "recommended" || m.id !== SOLAR_MINI_MODEL_ID), smallSortMode)).map(m => <option key={m.id} value={JSON.stringify([id, m.id])}>{m.label}</option>)}
+										</optgroup>)}
+										{!usesWebAgentCore() && !(dynamicModels.ollama ?? []).some(m => m.id === LOCAL_SMALL_MODEL) && <option value={JSON.stringify(["ollama", LOCAL_SMALL_MODEL])}>Qwen 3.5 4B ({t("settings.smallModelLocal")})</option>}
+									</select>
+								</>
+							)}
+							<div className="settings-hint settings-model-selected-label" data-testid="small-model-selected-label">
+								{smallRole.inherit ? t("settings.smallModelInherit") : (() => {
+									const meta = (dynamicModels[smallRole.provider ?? ""] ?? []).find((item) => item.id === smallRole.model);
+									return meta ? formatModelLabel(meta, t) : `${smallRole.provider ?? ""}: ${smallRole.model ?? ""}`;
+								})()}
+							</div>
+							{!usesWebAgentCore() && <div className="settings-hint">{t("settings.smallModelLocalHint")}</div>}
+						</div>
+					)}
 					</div>
 
 					{/* Omni model voice selection */}
@@ -4829,6 +8669,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								<select
 									id="omni-voice-select"
 									value={voice}
+									data-usage-event="settings-tab.set-voice-64.select"
 									onChange={(e) => {
 										setVoice(e.target.value);
 										if (existing)
@@ -4844,6 +8685,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								<button
 									type="button"
 									className="voice-preview-btn"
+									data-usage-event="settings-tab.handle-voice-preview-65.click"
 									onClick={handleVoicePreview}
 									disabled={isPreviewing}
 								>
@@ -4891,80 +8733,178 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					)}
 
 					{/* LLM options: tools + thinking (moved from general tab) */}
-					<div className="settings-field settings-toggle-row">
+					<div
+						className={
+							isKioskDemo()
+								? "settings-field"
+								: "settings-field settings-toggle-row"
+						}
+					>
 						<label htmlFor="tools-toggle">{t("settings.enableTools")}</label>
-						<input
-							id="tools-toggle"
-							type="checkbox"
-							checked={enableTools}
-							onChange={(e) => {
-								setEnableTools(e.target.checked);
-								persistConfig({ enableTools: e.target.checked });
-							}}
-						/>
+						{isKioskDemo() ? (
+							<div id="tools-toggle" data-testid="tools-single">
+								{KIOSK_DEMO_ENABLE_TOOLS
+									? t("settings.thinkingLevelOn")
+									: t("settings.thinkingLevelOff")}
+							</div>
+						) : (
+							<input
+								id="tools-toggle"
+								type="checkbox"
+								checked={enableTools}
+								data-usage-event="settings-tab.set-enable-tools-66.select"
+								onChange={(e) => {
+									setEnableTools(e.target.checked);
+									persistConfig({ enableTools: e.target.checked });
+								}}
+							/>
+						)}
+
 					</div>
-					{enableTools && <DevicePairingSection />}
+					{!usesWebAgentCore() && enableTools && <DevicePairingSection />}
 					<div className="settings-field" data-testid="thinking-level-section">
 						<label id="thinking-level-label">
 							{t("settings.thinkingLevel")}
 						</label>
-						<div
-							role="radiogroup"
-							aria-labelledby="thinking-level-label"
-							style={{
-								display: "flex",
-								gap: "4px",
-								width: "100%",
-								marginTop: "4px",
-							}}
-						>
-							{THINKING_LEVELS.map((level) => {
-								const active = thinkingLevel === level;
-								const label =
-									level === "off"
-										? t("settings.thinkingLevelOff")
-										: level === "low"
-											? t("settings.thinkingLevelLow")
-											: t("settings.thinkingLevelHigh");
-								return (
-									<button
-										key={level}
-										type="button"
-										role="radio"
-										aria-checked={active}
-										tabIndex={active ? 0 : -1}
-										data-testid={`thinking-level-${level}`}
-										onClick={() => handleThinkingChange(level)}
-										onKeyDown={(e) => handleThinkingKeyDown(e, level)}
-										style={{
-											flex: "1 1 0",
-											minWidth: 0,
-											padding: "6px 8px",
-											borderRadius: "4px",
-											border: active
-												? "1px solid var(--accent, #2563eb)"
-												: "1px solid var(--border-color, #e2e8f0)",
-											backgroundColor: active
-												? "var(--accent-bg, rgba(37, 99, 235, 0.12))"
-												: "var(--bg-surface, var(--espresso, #ffffff))",
-											color: active
-												? "var(--accent, #2563eb)"
-												: "var(--text-primary, var(--cream, #0f172a))",
-											fontWeight: active ? 600 : 400,
-											fontSize: "13px",
-											cursor: "pointer",
-											textAlign: "center",
-											whiteSpace: "nowrap",
-											overflow: "hidden",
-											textOverflow: "ellipsis",
-											transition: "all 0.15s ease",
-										}}
-									>
-										{label}
-									</button>
-								);
-							})}
-						</div>
+						{isKioskDemo() ? (
+							<div
+								id="thinking-level-select"
+								data-testid="thinking-level-single"
+								aria-labelledby="thinking-level-label"
+							>
+								{t("settings.thinkingLevelLow")}
+							</div>
+						) : (
+							<div
+								role="radiogroup"
+								aria-labelledby="thinking-level-label"
+								style={{
+									display: "flex",
+									gap: "4px",
+									width: "100%",
+									marginTop: "4px",
+								}}
+							>
+								{usesWebAgentCore() && provider === "webllm"
+									? (["off", "on"] as const).map((webStage) => {
+											const isOff = webStage === "off";
+											const active = isOff
+												? thinkingLevel === "off"
+												: thinkingLevel !== "off";
+											const label = isOff
+												? t("settings.thinkingLevelOff")
+												: t("settings.thinkingLevelOn");
+											const targetLevel: ThinkingLevel = isOff ? "off" : "high";
+											return (
+												<button
+													key={webStage}
+													type="button"
+													role="radio"
+													aria-checked={active}
+													tabIndex={active ? 0 : -1}
+													data-testid={`thinking-level-${webStage}`}
+													data-usage-event="settings-tab.handle-thinking-change-67.click"
+													onClick={() => handleThinkingChange(targetLevel)}
+													onKeyDown={(e) => {
+														if (
+															e.key === "ArrowRight" ||
+															e.key === "ArrowDown" ||
+															e.key === "ArrowLeft" ||
+															e.key === "ArrowUp"
+														) {
+															e.preventDefault();
+															const nextStage = isOff ? "on" : "off";
+															handleThinkingChange(isOff ? "high" : "off");
+															const parent = e.currentTarget.parentElement;
+															parent
+																?.querySelector<HTMLButtonElement>(
+																	`[data-testid="thinking-level-${nextStage}"]`,
+																)
+																?.focus();
+														}
+													}}
+													style={{
+														flex: "1 1 0",
+														minWidth: 0,
+														padding: "6px 8px",
+														borderRadius: "4px",
+														border: active
+															? "1px solid var(--accent, #2563eb)"
+															: "1px solid var(--border-color, #e2e8f0)",
+														backgroundColor: active
+															? "var(--accent-bg, rgba(37, 99, 235, 0.12))"
+															: "var(--bg-surface, var(--espresso, #ffffff))",
+														color: active
+															? "var(--accent, #2563eb)"
+															: "var(--text-primary, var(--cream, #0f172a))",
+														fontWeight: active ? 600 : 400,
+														fontSize: scaledFontSize(13),
+														cursor: "pointer",
+														textAlign: "center",
+														whiteSpace: "nowrap",
+														overflow: "hidden",
+														textOverflow: "ellipsis",
+														transition: "all 0.15s ease",
+													}}
+												>
+													{label}
+												</button>
+											);
+										})
+									: THINKING_LEVELS.map((level) => {
+											const active = thinkingLevel === level;
+											const label =
+												level === "off"
+													? t("settings.thinkingLevelOff")
+													: level === "low"
+														? t("settings.thinkingLevelLow")
+														: level === "xhigh"
+															? t("settings.thinkingLevelXhigh")
+																: level === "max"
+																	? t("settings.thinkingLevelMax")
+															: t("settings.thinkingLevelHigh");
+											return (
+												<button
+													key={level}
+													type="button"
+													role="radio"
+													aria-checked={active}
+													tabIndex={active ? 0 : -1}
+													data-testid={`thinking-level-${level}`}
+													data-usage-event="settings-tab.handle-thinking-change-67.click"
+													onClick={() => handleThinkingChange(level)}
+													onKeyDown={(e) => handleThinkingKeyDown(e, level)}
+													style={{
+														flex: "1 1 0",
+														minWidth: 0,
+														padding: "6px 8px",
+														borderRadius: "4px",
+														border: active
+															? "1px solid var(--accent, #2563eb)"
+															: "1px solid var(--border-color, #e2e8f0)",
+														backgroundColor: active
+															? "var(--accent-bg, rgba(37, 99, 235, 0.12))"
+															: "var(--bg-surface, var(--espresso, #ffffff))",
+														color: active
+															? "var(--accent, #2563eb)"
+															: "var(--text-primary, var(--cream, #0f172a))",
+														fontWeight: active ? 600 : 400,
+														fontSize: scaledFontSize(13),
+														cursor: "pointer",
+														textAlign: "center",
+														whiteSpace: "nowrap",
+														overflow: "hidden",
+														textOverflow: "ellipsis",
+														transition: "all 0.15s ease",
+													}}
+												>
+													{label}
+												</button>
+											);
+										})}
+							</div>
+						)}
+
 						<div className="settings-hint" style={{ marginTop: "4px" }}>
 							{t("settings.thinkingLevelHint")}
 						</div>
@@ -4976,89 +8916,113 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						<label htmlFor="environment-awareness">
 							{t("settings.environmentAwareness")}
 						</label>
-						<select
-							id="environment-awareness"
-							value={environmentAwareness}
-							onChange={(e) => {
-								const next = e.target.value as EnvironmentAwareness;
-								setEnvironmentAwareness(next);
-								persistConfig({ environmentAwareness: next });
-								// 즉시 반영한다 — 다시 켤 때까지 기다리게 하지 않는다.
-								// 전달 여부를 확인한다. 버리면 사용자가 껐는데 도구 선언이 뇌에
-								// 남거나, 켰는데 나이아에게 도구가 없는 상태를 아무도 모른다
-								// (2026-08-28 16차 적대리뷰 지적). 켜는 쪽은 대화 턴마다 다시
-								// 등록하므로 실패해도 다음 턴에 복구된다.
-								if (next === "off") {
-									environmentSession.unwatch();
-									sendAppSkillsClear(ENVIRONMENT_APP_ID, { awaitAck: true })
-										.then((ok) => {
-											// 확인값을 상태에 반영한다. 로그로만 쓰면 셸이 낡은 참을
-											// 들고 있게 된다 (2026-08-28 18차 적대리뷰 지적).
-											noteEnvironmentClear(ok);
-											if (!ok)
-												Logger.warn(
-													"SettingsTab",
-													"environment skill clear not delivered",
-													{},
-												);
-										})
-										.catch(() => noteEnvironmentClear(false));
-								} else {
-									// #611: keep observation for always/auto, but never advertise
-									// skill_environment to the model.
-									sendAppSkillsClear(ENVIRONMENT_APP_ID, { awaitAck: true })
-										.then((ok) => {
-											noteEnvironmentClear(ok);
-											if (!ok)
-												Logger.warn(
-													"SettingsTab",
-													"environment skill clear not delivered",
-													{},
-												);
-										})
-										.catch(() => noteEnvironmentClear(false));
-								}
-							}}
-						>
-							<option value="off">
-								{t("settings.environmentAwarenessOff")}
-							</option>
-							<option value="auto">
-								{t("settings.environmentAwarenessAuto")}
-							</option>
-							<option value="always">
-								{t("settings.environmentAwarenessAlways")}
-							</option>
-						</select>
+						{isKioskDemo() ? (
+							<div
+								id="environment-awareness"
+								data-testid="environment-awareness-single"
+							>
+								{KIOSK_DEMO_ENVIRONMENT_AWARENESS === "off"
+									? t("settings.environmentAwarenessOff")
+									: KIOSK_DEMO_ENVIRONMENT_AWARENESS === "always"
+										? t("settings.environmentAwarenessAlways")
+										: t("settings.environmentAwarenessAuto")}
+							</div>
+						) : (
+							<select
+								id="environment-awareness"
+								value={environmentAwareness}
+								data-usage-event="settings-tab.set-environment-awareness-68.select"
+								onChange={(e) => {
+									const next = e.target.value as EnvironmentAwareness;
+									setEnvironmentAwareness(next);
+									persistConfig({ environmentAwareness: next });
+									// 즉시 반영한다 — 다시 켤 때까지 기다리게 하지 않는다.
+									// 전달 여부를 확인한다. 버리면 사용자가 껐는데 도구 선언이 뇌에
+									// 남거나, 켰는데 나이아에게 도구가 없는 상태를 아무도 모른다
+									// (2026-08-28 16차 적대리뷰 지적). 켜는 쪽은 대화 턴마다 다시
+									// 등록하므로 실패해도 다음 턴에 복구된다.
+									if (next === "off") {
+										environmentSession.unwatch();
+										sendAppSkillsClear(ENVIRONMENT_APP_ID, { awaitAck: true })
+											.then((ok) => {
+												// 확인값을 상태에 반영한다. 로그로만 쓰면 셸이 낡은 참을
+												// 들고 있게 된다 (2026-08-28 18차 적대리뷰 지적).
+												noteEnvironmentClear(ok);
+												if (!ok)
+													Logger.warn(
+														"SettingsTab",
+														"environment skill clear not delivered",
+														{},
+													);
+											})
+											.catch(() => noteEnvironmentClear(false));
+									} else {
+										// #611: keep observation for always/auto, but never advertise
+										// skill_environment to the model.
+										sendAppSkillsClear(ENVIRONMENT_APP_ID, { awaitAck: true })
+											.then((ok) => {
+												noteEnvironmentClear(ok);
+												if (!ok)
+													Logger.warn(
+														"SettingsTab",
+														"environment skill clear not delivered",
+														{},
+													);
+											})
+											.catch(() => noteEnvironmentClear(false));
+									}
+								}}
+							>
+								<option value="off">
+									{t("settings.environmentAwarenessOff")}
+								</option>
+								<option value="auto">
+									{t("settings.environmentAwarenessAuto")}
+								</option>
+								<option value="always">
+									{t("settings.environmentAwarenessAlways")}
+								</option>
+							</select>
+						)}
+
 						<span className="settings-hint">
 							{t("settings.environmentAwarenessHint")}
 						</span>
 					</div>
-					<div className="settings-field settings-toggle-row">
-						<label htmlFor="environment-terminal-input">
-							{t("settings.environmentTerminalInput")}
-						</label>
-						<input
-							id="environment-terminal-input"
-							type="checkbox"
-							checked={environmentTerminalInput}
-							disabled={environmentAwareness === "off"}
-							onChange={(e) => {
-								setEnvironmentTerminalInput(e.target.checked);
-								persistConfig({ environmentTerminalInput: e.target.checked });
-							}}
-						/>
-					</div>
+					{!isKioskDemo() && (
+						<div className="settings-field settings-toggle-row">
+							<label htmlFor="environment-terminal-input">
+								{t("settings.environmentTerminalInput")}
+							</label>
+							<input
+								id="environment-terminal-input"
+								type="checkbox"
+								checked={environmentTerminalInput}
+								disabled={environmentAwareness === "off"}
+								data-usage-event="settings-tab.set-environment-terminal-input-69.select"
+								onChange={(e) => {
+									setEnvironmentTerminalInput(e.target.checked);
+									persistConfig({ environmentTerminalInput: e.target.checked });
+								}}
+							/>
+						</div>
+					)}
+						</>
+					)}
 
-					<div className="settings-actions">
-						<button
-							type="button"
-							className="settings-save-btn"
-							onClick={handleSave}
-						>
-							{saved ? t("settings.saved") : t("settings.save")}
-						</button>
-					</div>
+					{!isWebMode() && (
+						<div className="settings-actions">
+							<button
+								type="button"
+								className="settings-save-btn"
+								data-usage-event="settings-tab.handle-save-70.click"
+								onClick={handleSave}
+								disabled={awaitingNaiaCredential}
+							>
+								{saved ? t("settings.saved") : t("settings.save")}
+							</button>
+						</div>
+					)}
 				</>
 			)}
 
@@ -5075,6 +9039,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							id="tts-toggle"
 							type="checkbox"
 							checked={ttsEnabled}
+							data-usage-event="settings-tab.set-tts-enabled-71.select"
 							onChange={(e) => {
 								setTtsEnabled(e.target.checked);
 								persistConfig({ ttsEnabled: e.target.checked });
@@ -5120,16 +9085,14 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									)}
 									{sttProvider &&
 										(!sttNeedsLocalModel || sttModel) &&
-										!ttsEnabled && (
-										<div>{t("settings.voiceStatusTtsOff")}</div>
-									)}
+										!ttsEnabled && <div>{t("settings.voiceStatusTtsOff")}</div>}
 									{sttProvider &&
 										(!sttNeedsLocalModel || sttModel) &&
 										ttsEnabled && (
-										<div style={{ color: "var(--success-color, #4caf50)" }}>
-											{t("settings.voiceStatusReady")}
-										</div>
-									)}
+											<div style={{ color: "var(--success-color, #4caf50)" }}>
+												{t("settings.voiceStatusReady")}
+											</div>
+										)}
 								</div>
 							)}
 
@@ -5139,30 +9102,61 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								data-testid="stt-provider-section"
 							>
 								<label>{t("settings.sttProvider")}</label>
-								<select
-									value={sttProvider}
-									onChange={(e) => {
-										const next = e.target.value as SttProviderId;
-										setSttProvider(next);
-										setSttModel("");
-										persistConfig({ sttProvider: next, sttModel: "" });
-									}}
-								>
-									<option value="">{t("settings.sttNone")}</option>
-									{listSttProviders().map((p) => (
-										<option
-											key={p.id}
-											value={p.id}
-											disabled={p.requiresNaiaKey && !naiaKey}
+								{usesWebAgentCore() ? (
+									<>
+										<select
+											data-testid="web-stt-provider-select"
+											value={sttProvider ? "web-speech" : ""}
+											data-usage-event="settings-tab.set-stt-provider-72.select"
+											disabled={!isWebSpeechAvailable()}
+											onChange={(e) => {
+												const next = e.target.value as SttProviderId;
+												setSttProvider(next);
+												setSttModel("");
+												persistConfig({ sttProvider: next, sttModel: "" });
+											}}
+
 										>
-											{p.name}
-											{p.pricing ? ` - ${p.pricing}` : ""}
-											{p.requiresNaiaKey && !naiaKey
-												? ` (${t("settings.ttsNaiaRequired")})`
-												: ""}
-										</option>
-									))}
-								</select>
+											<option value="web-speech">
+												{t("webSpeech.recognitionProvider")}
+											</option>
+											<option value="">{t("settings.sttNone")}</option>
+										</select>
+										{!isWebSpeechAvailable() && (
+											<div
+												className="settings-hint"
+												data-testid="web-stt-unsupported-hint"
+											>
+												{t("webSpeech.recognitionUnsupported")}
+											</div>
+										)}
+									</>
+								) : (
+									<select
+										value={sttProvider}
+										onChange={(e) => {
+											const next = e.target.value as SttProviderId;
+											setSttProvider(next);
+											setSttModel("");
+											persistConfig({ sttProvider: next, sttModel: "" });
+										}}
+									>
+										<option value="">{t("settings.sttNone")}</option>
+										{listSttProviders().map((p) => (
+											<option
+												key={p.id}
+												value={p.id}
+												disabled={p.requiresNaiaKey && !naiaKey}
+											>
+												{p.name}
+												{p.pricing ? ` - ${ttsPricingLabel(p)}` : ""}
+												{p.requiresNaiaKey && !naiaKey
+													? ` (${t("settings.ttsNaiaRequired")})`
+													: ""}
+											</option>
+										))}
+									</select>
+								)}
 							</div>
 							{/* STT Model — current selection + manage button (offline engines only) */}
 							{/* vLLM ASR: endpoint URL + ASR model picker */}
@@ -5199,6 +9193,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 												<label>ASR 모델</label>
 												<select
 													value={existing?.vllmSttModel ?? ""}
+													data-usage-event="settings-tab.save-config-73.select"
 													onChange={(e) => {
 														if (existing)
 															saveConfig({
@@ -5239,6 +9234,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											type="button"
 											className="onboarding-next-btn"
 											style={{ fontSize: "0.8em", padding: "4px 12px" }}
+											data-usage-event="settings-tab.set-stt-model-modal-open-74.click"
 											onClick={() => setSttModelModalOpen(true)}
 										>
 											{t("settings.sttManageModels")}
@@ -5254,58 +9250,117 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						<label htmlFor="tts-provider-select">
 							{t("settings.ttsProvider")}
 						</label>
-						<select
-							id="tts-provider-select"
-							data-testid="gateway-tts-provider"
-							value={ttsProvider}
-							onChange={async (e) => {
-								const next = e.target.value as TtsProviderId;
-								if (next === "naia-local-voice") {
-									await selectProfileTtsProvider(next);
-									return;
-								}
-								setTtsProvider(next);
-								setDynamicTtsVoices([]);
-								persistConfig({ ttsProvider: next });
-								setGatewayTtsApiKey("");
-								// naia-local-voice: 로컬 cascade façade(:8910, OpenAI 표면)로 기본값
-								// 채움 → host 비어있으면 합성이 자동으로 로컬 façade 를 가리킴.
-								// Reset voice to provider default
-								const meta = listTtsProviderMetas().find((p) => p.id === next);
-								if (meta?.voices?.[0]) {
-									persistTtsVoice(meta.voices[0].id);
-								} else if (next === "edge") {
-									// Edge voice will be selected from gateway/hardcoded list
-									persistTtsVoice("");
-								} else if (next === "vllm") {
-									// 로컬 음성: 고정 voice 목록 없음(클로닝). stale 클라우드 voice id 방지로
-									// "default" 고정 — 음색은 RefAudioSection(ref audio)이 담당.
-									persistTtsVoice("default");
-								}
-							}}
-						>
-							{listTtsProviderMetas().map((p) => (
-								<option
-									key={p.id}
-									value={p.id}
-									disabled={
-										(p.requiresNaiaKey && !naiaKey) ||
-										(p.id === "naia-local-voice" &&
-											(detectedVramGb == null || detectedVramGb < 6))
-									}
+						{usesWebAgentCore() ? (
+							<>
+								<select
+									id="tts-provider-select"
+									data-testid="gateway-tts-provider"
+									value={resolveSettingsTabTtsProvider({
+										configured: ttsProvider,
+										webAgentCore: true,
+										kioskDemo: isKioskDemo(),
+									})}
+									data-usage-event="settings-tab.select-profile-tts-provider-75.select"
+									onChange={(e) => {
+										const rawVal = e.target.value;
+										const next: TtsProviderId =
+											rawVal === "naia-local-bridge"
+												? "naia-local-bridge"
+												: rawVal === "browser"
+													? "browser"
+													: "nextain";
+										setTtsProvider(next);
+										const nextVoice =
+											next === "nextain"
+												? webCloudVoice
+												: next === "naia-local-bridge"
+													? "default"
+													: "";
+										setTtsVoice(nextVoice);
+										persistConfig({ ttsProvider: next, ttsVoice: nextVoice });
+									}}
 								>
-									{p.name}
-									{p.pricing ? ` - ${p.pricing}` : ""}
-									{p.requiresNaiaKey && !naiaKey
-										? ` (${t("settings.ttsNaiaRequired")})`
-										: ""}
-									{isRecommendedLocalValue(activeLocalTier, "tts", p.id)
-										? ` · ${t("settings.tierRecommendBadge")}`
-										: ""}
-								</option>
-							))}
-						</select>
-						{slotRecommendation(activeLocalTier, "tts") && (
+									<option value="nextain">Naia Cloud TTS</option>
+									<option value="browser">
+										{t("webSpeech.synthesisProvider")}
+									</option>
+									{getWebSettingsTtsProviderOptions({
+										bridgePaired,
+										currentProvider: ttsProvider,
+									}).includes("naia-local-bridge") && (
+										<option value="naia-local-bridge">
+											{getTtsProviderMeta("naia-local-bridge")?.name ??
+												"Naia Local Bridge Voice"}
+										</option>
+									)}
+								</select>
+								{ttsProvider === "browser" &&
+									(typeof window === "undefined" ||
+									!("speechSynthesis" in window)) && (
+									<div
+										className="settings-hint"
+										data-testid="web-tts-unsupported-hint"
+									>
+										{t("webSpeech.synthesisUnsupported")}
+									</div>
+								)}
+							</>
+						) : (
+							<select
+								id="tts-provider-select"
+								data-testid="gateway-tts-provider"
+								value={ttsProvider}
+								onChange={async (e) => {
+									const next = e.target.value as TtsProviderId;
+									if (next === "naia-local-voice") {
+										await selectProfileTtsProvider(next);
+										return;
+									}
+									setTtsProvider(next);
+									setDynamicTtsVoices([]);
+									persistConfig({ ttsProvider: next });
+									setGatewayTtsApiKey("");
+									// naia-local-voice: 로컬 cascade façade(:8910, OpenAI 표면)로 기본값
+									// 채움 → host 비어있으면 합성이 자동으로 로컬 façade 를 가리킴.
+									// Reset voice to provider default
+									const meta = listTtsProviderMetas().find(
+										(p) => p.id === next,
+									);
+									if (meta?.voices?.[0]) {
+										persistTtsVoice(meta.voices[0].id);
+									} else if (next === "edge") {
+										// Edge voice will be selected from gateway/hardcoded list
+										persistTtsVoice("");
+									} else if (next === "vllm") {
+										// 로컬 음성: 고정 voice 목록 없음(클로닝). stale 클라우드 voice id 방지로
+										// "default" 고정 — 음색은 RefAudioSection(ref audio)이 담당.
+										persistTtsVoice("default");
+									}
+								}}
+							>
+								{listTtsProviderMetas().map((p) => (
+									<option
+										key={p.id}
+										value={p.id}
+										disabled={
+											(p.requiresNaiaKey && !naiaKey) ||
+											(p.id === "naia-local-voice" &&
+												(detectedVramGb == null || detectedVramGb < 6))
+										}
+									>
+										{p.name}
+										{p.pricing ? ` - ${ttsPricingLabel(p)}` : ""}
+										{p.requiresNaiaKey && !naiaKey
+											? ` (${t("settings.ttsNaiaRequired")})`
+											: ""}
+										{isRecommendedLocalValue(activeLocalTier, "tts", p.id)
+											? ` · ${t("settings.tierRecommendBadge")}`
+											: ""}
+									</option>
+								))}
+							</select>
+						)}
+						{!isWebMode() && slotRecommendation(activeLocalTier, "tts") && (
 							<div className="settings-hint" data-testid="tts-tier-hint">
 								{t("settings.tierRecommendSummary")}: naia-local-voice (
 								{t("settings.tierRecommendLocalTag")})
@@ -5327,6 +9382,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							<button
 								type="button"
 								className="voice-preview-btn"
+								data-usage-event="settings-tab.handle-toggle-cascade-76.click"
 								onClick={handleToggleCascade}
 								disabled={
 									cascadeBusy ||
@@ -5360,13 +9416,15 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										: Math.max(
 												0,
 												Math.min(100, Math.round(progress.percent ?? 0)),
-											);									// 진행 문구는 로케일이 정한다. 예전에는 여기서 한국어인지만 보고
+											); // 진행 문구는 로케일이 정한다. 예전에는 여기서 한국어인지만 보고
 									// 골랐고, 나머지 열두 언어 사용자는 영어를 봤다.
 									const label = isDownload
 										? `${t("voice.install.downloading")} ${Math.round(
 												(progress.downloaded ?? 0) / 1048576,
 											)} / ${Math.round(total / 1048576)} MiB`
-										: (progress.label ?? progress.step ?? t("voice.install.installing"));
+										: (progress.label ??
+											progress.step ??
+											t("voice.install.installing"));
 									return (
 										<div
 											className="voxcpm2-install-progress"
@@ -5398,6 +9456,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										type="button"
 										className="voice-preview-btn"
 										data-testid="local-voice-migration-restore"
+										data-usage-event="settings-tab.set-voice-migration-notice-77.click"
 										onClick={async () => {
 											if (await ensureLocalVoiceReady()) {
 												setVoiceMigrationNotice(false);
@@ -5430,6 +9489,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 												? ""
 												: String(existing.localVoiceGpuIndex)
 										}
+										data-usage-event="settings-tab.save-config-78.select"
 										onChange={(event) => {
 											if (!existing) return;
 											const raw = event.target.value;
@@ -5489,6 +9549,58 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 
 					{/* TTS Voice picker — dynamic based on provider */}
 					{(() => {
+						if (usesWebAgentCore() && ttsProvider === "browser") {
+							const synthSupported =
+								typeof window !== "undefined" && "speechSynthesis" in window;
+							// R25-v: 현재 언어 목소리를 맨 앞 묶음에, 나머지는 언어별 묶음에 둔다.
+							const browserVoiceGroups = groupTtsVoicesForLocale(
+								browserVoicesToTtsVoiceMetas(browserSpeechVoices),
+								locale,
+							);
+							return (
+								<div className="settings-field">
+									<label htmlFor="tts-voice-select">
+										{t("settings.ttsVoice")}
+									</label>
+									<div className="voice-picker">
+										<select
+											id="tts-voice-select"
+											data-testid="browser-tts-voice"
+											value={ttsVoice}
+											disabled={!synthSupported}
+											onChange={(e) => persistTtsVoice(e.target.value)}
+										>
+											<option value="">{t("webSpeech.defaultVoice")}</option>
+											{browserVoiceGroups.map((group) => (
+												<optgroup
+													key={group.language || "other"}
+													label={group.label}
+													data-voice-language={group.language}
+													data-voice-current={group.current ? "true" : undefined}
+												>
+													{group.voices.map((v) => (
+														<option key={v.id} value={v.id}>
+															{v.label}
+														</option>
+													))}
+												</optgroup>
+											))}
+										</select>
+										<button
+											type="button"
+											className="voice-preview-btn"
+											data-testid="browser-tts-preview-btn"
+											onClick={handleVoicePreview}
+											disabled={isPreviewing || !synthSupported}
+										>
+											{isPreviewing
+												? t("settings.voicePreviewing")
+												: t("settings.voicePreview")}
+										</button>
+									</div>
+								</div>
+							);
+						}
 						const providerMeta = listTtsProviderMetas().find(
 							(p) => p.id === ttsProvider,
 						);
@@ -5505,6 +9617,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											id="tts-voice-select"
 											data-testid="gateway-tts-voice"
 											value={ttsVoice}
+											data-usage-event="settings-tab.select-79.select"
 											onChange={(e) => persistTtsVoice(e.target.value)}
 										>
 											{voices.map((v) => (
@@ -5516,6 +9629,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										<button
 											type="button"
 											className="voice-preview-btn"
+											data-usage-event="settings-tab.handle-voice-preview-80.click"
 											onClick={handleVoicePreview}
 											disabled={isPreviewing}
 										>
@@ -5528,11 +9642,23 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							) : null;
 						}
 						// Other providers: use dynamic voices (if fetched) or static registry voices
-						const voiceList =
-							dynamicTtsVoices.length > 0
+						const isKioskNextain = isKioskDemo() && ttsProvider === "nextain";
+						const voiceList = isKioskNextain
+							? [{ id: KIOSK_DEMO_TTS_VOICE, label: "지나 목소리" }]
+							: dynamicTtsVoices.length > 0
 								? dynamicTtsVoices
 								: (providerMeta?.voices ?? []);
 						if (voiceList.length > 0) {
+							const showSelectedVoice =
+								usesWebAgentCore() &&
+								!isKioskDemo() &&
+								ttsProvider === "nextain" &&
+								ttsVoice !== "" &&
+								!voiceList.some((voice) => voice.id === ttsVoice);
+							// R25-v: 언어 정보가 있으면 현재 언어 목소리를 맨 앞에 두고 언어별로 묶는다.
+							const voiceGroups = voiceList.some((v) => "language" in v && v.language)
+								? groupTtsVoicesForLocale(voiceList as readonly TtsVoiceMeta[], locale)
+								: null;
 							return (
 								<div className="settings-field">
 									<label htmlFor="tts-voice-select">
@@ -5541,18 +9667,45 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									<div className="voice-picker">
 										<select
 											id="tts-voice-select"
-											value={ttsVoice}
-											onChange={(e) => persistTtsVoice(e.target.value)}
+											value={isKioskNextain ? KIOSK_DEMO_TTS_VOICE : ttsVoice}
+											data-usage-event="settings-tab.select-81.select"
+											disabled={isKioskNextain}
+											onChange={(e) => {
+												if (isKioskNextain) return;
+												persistTtsVoice(e.target.value);
+											}}
+
 										>
-											{voiceList.map((v) => (
-												<option key={v.id} value={v.id}>
-													{v.label}
-												</option>
-											))}
+										{showSelectedVoice && (
+											<option value={ttsVoice}>
+												{ttsVoice.replace(/^naia-voice:/, "")}
+											</option>
+										)}
+											{voiceGroups
+												? voiceGroups.map((group) => (
+														<optgroup
+															key={group.language || "other"}
+															label={group.label}
+															data-voice-language={group.language}
+															data-voice-current={group.current ? "true" : undefined}
+														>
+															{group.voices.map((v) => (
+																<option key={v.id} value={v.id}>
+																	{v.label}
+																</option>
+															))}
+														</optgroup>
+													))
+												: voiceList.map((v) => (
+														<option key={v.id} value={v.id}>
+															{v.label}
+														</option>
+													))}
 										</select>
 										<button
 											type="button"
 											className="voice-preview-btn"
+											data-usage-event="settings-tab.handle-voice-preview-82.click"
 											onClick={handleVoicePreview}
 											disabled={isPreviewing}
 										>
@@ -5567,7 +9720,21 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						return null;
 					})()}
 
-					{/* Voice Reference (naia-anyllm #31, plan §7) — naia-omni only */}
+					{/* Browser-native VoxCPM2 WebGPU voice engine (mutual exclusion with WebLLM) */}
+					{isWebMode() && !isKioskDemo() && (
+						<WebGpuVoxCpm2SettingsSection
+							activeLlmProvider={provider}
+							enabled={webGpuVoxCpm2Enabled}
+							onEnabledChange={setWebGpuVoxCpm2Enabled}
+						/>
+					)}
+
+					{/* Voice Reference (naia-anyllm #31, plan §7) — naia-omni or WebGPU VoxCPM2 */}
+					{webRefAudio && !supportsRefAudio && (
+						<p className="settings-hint" style={{ gridColumn: "1 / -1" }} data-testid="web-ref-audio-login">
+							{t("settings.webRefAudioLogin")}
+						</p>
+					)}
 					{supportsRefAudio && (
 						<RefAudioSection
 							ensureLocalVoiceReady={ensureLocalVoiceReady}
@@ -5602,6 +9769,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								type="button"
 								className="onboarding-next-btn"
 								style={{ fontSize: "0.8em", padding: "4px 12px" }}
+								data-usage-event="settings-tab.stop-mic-test-83.click"
 								onClick={micTestActive ? stopMicTest : startMicTest}
 							>
 								{micTestActive ? "중지" : "마이크 테스트"}
@@ -5645,29 +9813,42 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								padding: "4px 12px",
 								marginTop: "6px",
 							}}
+							data-usage-event="settings-tab.button-84.click"
 							onClick={playTestBeep}
 						>
 							스피커 테스트
 						</button>
 					</div>
-					<div className="settings-actions">
-						<button
-							type="button"
-							className="settings-save-btn"
-							onClick={handleSave}
-							disabled={selectedModelMeta?.comingSoon ?? false}
-							title={
-								selectedModelMeta?.comingSoon
-									? t("settings.comingSoon")
-									: undefined
-							}
-						>
-							{saved ? t("settings.saved") : t("settings.save")}
-						</button>
-					</div>
+					{!isWebMode() && (
+						<div className="settings-actions">
+							<button
+								type="button"
+								className="settings-save-btn"
+								data-usage-event="settings-tab.handle-save-85.click"
+								onClick={handleSave}
+								disabled={awaitingNaiaCredential || !!selectedModelMeta?.comingSoon}
+								title={
+									selectedModelMeta?.comingSoon
+										? t("settings.comingSoon")
+										: undefined
+								}
+							>
+								{saved ? t("settings.saved") : t("settings.save")}
+							</button>
+						</div>
+					)}
 				</>
 			)}
-			{activeSettingsTab === "memory" && (
+			{activeSettingsTab === "memory" &&
+				(isKioskDemo() ? (
+					<div
+						role="status"
+						className="settings-coming-soon-banner"
+						data-testid="memory-web-notice"
+					>
+						나이아 메모리(naia-memory) 향후 통합 예정
+					</div>
+				) : isWebMode() ? null : (
 				<>
 					<div className="settings-section-divider">
 						<span>{t("settings.modelsEmbedding")}</span>
@@ -5705,6 +9886,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										name="memory-embedding"
 										value={val}
 										checked={memoryEmbeddingProvider === val}
+										data-usage-event="settings-tab.set-memory-embedding-provider-86.select"
 										onChange={() => {
 											setMemoryEmbeddingProvider(val);
 											persistConfig({ memoryEmbeddingProvider: val });
@@ -5759,6 +9941,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 												name="memory-offline-model"
 												value={val}
 												checked={memoryOfflineModel === val}
+												data-usage-event="settings-tab.set-memory-offline-model-87.select"
 												onChange={() => {
 													setMemoryOfflineModel(val);
 													persistConfig({ memoryOfflineModel: val });
@@ -5790,6 +9973,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 												name="memory-embedding-device"
 												value={val}
 												checked={memoryEmbeddingDevice === val}
+												data-usage-event="settings-tab.set-memory-embedding-device-88.select"
 												onChange={() => {
 													setMemoryEmbeddingDevice(val);
 													persistConfig({ memoryEmbeddingDevice: val });
@@ -5816,6 +10000,8 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							>
 								<input
 									type="text"
+									aria-label={t("settings.memoryEmbeddingBaseUrl")}
+									data-testid="memory-embedding-url"
 									value={memoryEmbeddingBaseUrl}
 									onChange={(e) => setMemoryEmbeddingBaseUrl(e.target.value)}
 									onBlur={(e) =>
@@ -5831,6 +10017,8 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								/>
 								<input
 									type="text"
+									aria-label={t("settings.memoryEmbeddingModel")}
+									data-testid="memory-embedding-model"
 									value={memoryEmbeddingModel}
 									onChange={(e) => setMemoryEmbeddingModel(e.target.value)}
 									onBlur={(e) =>
@@ -5841,6 +10029,49 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							</div>
 						)}
 						{/* naia 임베딩: 계정 미연결 시 안내(parity) */}
+						{(memoryEmbeddingProvider === "vllm" ||
+							memoryEmbeddingProvider === "ollama" ||
+							memoryEmbeddingProvider === "naia") && (
+							<div className="settings-field">
+								<label>
+									{t("settings.embeddingRevision")}
+									<input
+										data-testid="memory-embedding-revision"
+										value={memoryEmbeddingRevision}
+										onChange={(e) => setMemoryEmbeddingRevision(e.target.value)}
+										onBlur={(e) =>
+											persistConfig({
+												memoryEmbeddingRevision:
+													e.target.value.trim() || undefined,
+											})
+										}
+									/>
+								</label>
+								{memoryEmbeddingProvider !== "naia" && (
+									<label>
+										{t("settings.embeddingDimensions")}
+										<input
+											data-testid="memory-embedding-dimensions"
+											type="number"
+											min="1"
+											max="65536"
+											value={memoryEmbeddingDimensions}
+											onChange={(e) =>
+												setMemoryEmbeddingDimensions(Number(e.target.value))
+											}
+											onBlur={() =>
+												persistConfig({ memoryEmbeddingDimensions })
+											}
+										/>
+									</label>
+								)}
+								{!memoryEmbeddingRevision.trim() && (
+									<div role="alert" className="settings-hint">
+										{t("settings.embeddingIdentityMissing")}
+									</div>
+								)}
+							</div>
+						)}
 						{memoryEmbeddingProvider === "naia" && !naiaKey && (
 							<div className="settings-field">
 								<span className="settings-hint">
@@ -5870,19 +10101,23 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						}}
 					/>
 
-					<div className="settings-actions">
-						<button
-							type="button"
-							className="settings-save-btn"
-							onClick={handleSave}
-						>
-							{saved ? t("settings.saved") : t("settings.save")}
-						</button>
-					</div>
+					{!isWebMode() && (
+						<div className="settings-actions">
+							<button
+								type="button"
+								className="settings-save-btn"
+								data-usage-event="settings-tab.handle-save-89.click"
+								onClick={handleSave}
+								disabled={awaitingNaiaCredential}
+							>
+								{saved ? t("settings.saved") : t("settings.save")}
+							</button>
+						</div>
+					)}
 				</>
-			)}
+				))}
 			{activeSettingsTab === "knowledge" && <KnowledgeSettingsTab />}
-						{activeSettingsTab === "skills" && (
+			{activeSettingsTab === "skills" && (
 				<Suspense fallback={null}>
 					<SkillsTab>
 						<RadioDjSettingsCard
@@ -5892,13 +10127,15 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					</SkillsTab>
 				</Suspense>
 			)}
-			{activeSettingsTab === "memory" && (
+			{activeSettingsTab === "memory" && !isKioskDemo() && (
 				<>
 					<div>
 						<div className="settings-section-divider">
 							<span>{t("settings.memorySection")}</span>
 						</div>
 
+						{!isWebMode() && (
+							<>
 						{/* Memory adapter */}
 						<div className="settings-field">
 							<label>{t("settings.memoryAdapter")}</label>
@@ -5922,6 +10159,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											name="memory-adapter"
 											value={val}
 											checked={memoryAdapter === val}
+											data-usage-event="settings-tab.set-memory-adapter-90.select"
 											onChange={() => {
 												setMemoryAdapter(val);
 												persistConfig({ memoryAdapter: val });
@@ -5977,6 +10215,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									type="button"
 									disabled
 									data-testid="memory-backup-export"
+									data-usage-event="settings-tab.set-backup-status-91.click"
 									onClick={async () => {
 										setBackupStatus("exporting");
 										setBackupError("");
@@ -6007,6 +10246,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								<button
 									type="button"
 									disabled
+									data-usage-event="settings-tab.set-backup-status-92.click"
 									onClick={async () => {
 										const pw = backupPassword;
 										const fileInput = document.createElement("input");
@@ -6055,8 +10295,18 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								</span>
 							)}
 						</div>
+							</>
+						)}
 
 						{/* Memory stats */}
+						<div role="status" data-testid="memory-pending">
+							{t("settings.memoryPending", { count: String(memoryPending) })}
+						</div>
+						{memoryReadError && (
+							<div className="settings-hint" role="alert">
+								{t("settings.memoryReadFailed")}
+							</div>
+						)}
 						{backupNote && <div className="settings-field"><span role="status" className="settings-hint">{backupNote}</span></div>}
 						{facts.length > 0 && (
 							<div className="settings-field">
@@ -6091,6 +10341,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										<button
 											type="button"
 											className="fact-delete-btn"
+											data-usage-event="settings-tab.delete-fact-confirm-93.click"
 											onClick={async () => {
 												// 기억은 지우면 되돌릴 수 없다
 												// (UC-QUALITY-DESTRUCTIVE-AFFORDANCE).
@@ -6123,15 +10374,19 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						)}
 					</div>
 					{/* qdrantApiKey needs Save (keychain write) */}
-					<div className="settings-actions">
-						<button
-							type="button"
-							className="settings-save-btn"
-							onClick={handleSave}
-						>
-							{saved ? t("settings.saved") : t("settings.save")}
-						</button>
-					</div>
+					{!isWebMode() && (
+						<div className="settings-actions">
+							<button
+								type="button"
+								className="settings-save-btn"
+								data-usage-event="settings-tab.handle-save-94.click"
+								onClick={handleSave}
+								disabled={awaitingNaiaCredential}
+							>
+								{saved ? t("settings.saved") : t("settings.save")}
+							</button>
+						</div>
+					)}
 				</>
 			)}
 			{activeSettingsTab === "general" && (
@@ -6168,6 +10423,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								className="voice-preview-btn"
 								title="agent-health-check-btn"
 								data-testid="agent-health-check-btn"
+								data-usage-event="settings-tab.set-agent-health-status-95.click"
 								onClick={async () => {
 									setAgentHealthStatus("checking");
 									try {
@@ -6185,10 +10441,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					</div>
 
 					{allowedTools.length > 0 && (
-						<div
-							className="settings-field"
-							data-testid="allowed-tools-section"
-						>
+						<div className="settings-field" data-testid="allowed-tools-section">
 							<label>
 								{t("settings.allowedTools")} ({allowedTools.length})
 							</label>
@@ -6219,6 +10472,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											type="button"
 											className="voice-preview-btn"
 											data-testid={`revoke-allowed-tool-${name}`}
+											data-usage-event="settings-tab.remove-allowed-tool-96.click"
 											onClick={() => {
 												removeAllowedTool(name);
 												setAllowedTools((prev) =>
@@ -6235,6 +10489,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								type="button"
 								className="voice-preview-btn"
 								data-testid="clear-allowed-tools-btn"
+								data-usage-event="settings-tab.set-allowed-tools-97.click"
 								onClick={() => {
 									clearAllowedTools();
 									setAllowedTools([]);
@@ -6251,50 +10506,140 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					{/* Log viewer (#297) — NAIA 계정은 profile 탭으로 이동 (#1 통합) */}
 					<div className="settings-field" data-testid="log-viewer-section">
 						<label>{t("settings.logViewer")}</label>
-						<div
-							className="lab-actions-row"
-							style={{ flexWrap: "wrap", gap: "6px" }}
-						>
-							{(["naia.log", "agent-stderr.log"] as const).map((file) => (
+						{isWebMode() ? (
+							<>
+								<div
+									className="lab-actions-row"
+									style={{ flexWrap: "wrap", gap: "8px", alignItems: "center" }}
+								>
+									<button
+										type="button"
+										className="voice-preview-btn"
+										data-testid="log-viewer-open-explorer-btn"
+										disabled={webLogBusy}
+										onClick={async () => {
+											setWebLogBusy(true);
+											try {
+												await openWebAgentLogsInExplorer();
+												const stats = await getWebAgentLogsStats();
+												setWebLogStats(stats);
+											} catch (e) {
+												Logger.warn("SettingsTab", "[log-viewer] open in explorer failed", {
+													error: String(e),
+												});
+												setError(t("settings.logViewerOpenFailed"));
+											} finally {
+												setWebLogBusy(false);
+											}
+										}}
+									>
+										{t("settings.logViewerOpenExplorer")}
+									</button>
+									<select
+										aria-label={t("settings.logRetention")}
+										data-testid="web-log-retention-select"
+										value={webLogRetention}
+										disabled={webLogBusy}
+										onChange={async (e) => {
+											const next = e.target.value as WebLogRetentionPolicy;
+											setWebLogRetentionState(next);
+											setWebLogRetention(next);
+											setWebLogBusy(true);
+											try {
+												const stats = await pruneWebAgentLogs(next);
+												setWebLogStats(stats);
+											} catch (err) {
+												Logger.warn("SettingsTab", "[log-viewer] prune failed", {
+													error: String(err),
+												});
+											} finally {
+												setWebLogBusy(false);
+											}
+										}}
+									>
+										<option value="7d">{t("settings.logRetention7d")}</option>
+										<option value="30d">{t("settings.logRetention30d")}</option>
+										<option value="unlimited">
+											{t("settings.logRetentionUnlimited")}
+										</option>
+									</select>
+									<button
+										type="button"
+										className="voice-preview-btn"
+										data-testid="web-log-clear-btn"
+										disabled={webLogBusy}
+										onClick={async () => {
+											setWebLogBusy(true);
+											try {
+												const stats = await clearWebAgentLogs();
+												setWebLogStats(stats);
+											} catch (err) {
+												Logger.warn("SettingsTab", "[log-viewer] clear failed", {
+													error: String(err),
+												});
+											} finally {
+												setWebLogBusy(false);
+											}
+										}}
+									>
+										{t("settings.logClear")}
+									</button>
+								</div>
+								<div className="settings-hint" data-testid="web-log-stats">
+									{t("settings.logStats", {
+										count: String(webLogStats.fileCount),
+										size: formatLogBytes(webLogStats.totalBytes),
+									})}
+								</div>
+							</>
+						) : (
+							<div
+								className="lab-actions-row"
+								style={{ flexWrap: "wrap", gap: "6px" }}
+							>
+								{(["naia.log", "agent-stderr.log"] as const).map((file) => (
+									<button
+										key={file}
+										type="button"
+										className="voice-preview-btn"
+										data-usage-event="settings-tab.button-98.click"
+										onClick={async () => {
+											try {
+												const logDir = await invoke<string>("get_log_dir");
+												await invoke("open_log_in_editor", {
+													path: `${logDir}/${file}`,
+												});
+											} catch (e) {
+												Logger.warn("SettingsTab", "[log-viewer] open failed", {
+													error: String(e),
+												});
+											}
+										}}
+									>
+										{file}
+									</button>
+								))}
 								<button
-									key={file}
 									type="button"
 									className="voice-preview-btn"
+									data-testid="log-viewer-btn"
+									data-usage-event="settings-tab.open-path-99.click"
 									onClick={async () => {
 										try {
 											const logDir = await invoke<string>("get_log_dir");
-											await invoke("open_log_in_editor", {
-												path: `${logDir}/${file}`,
-											});
+											await openPath(logDir);
 										} catch (e) {
 											Logger.warn("SettingsTab", "[log-viewer] open failed", {
 												error: String(e),
 											});
+											setError(t("settings.logViewerOpenFailed"));
 										}
 									}}
 								>
-									{file}
+									{t("settings.logViewerOpen")}
 								</button>
-							))}
-							<button
-								type="button"
-								className="voice-preview-btn"
-								data-testid="log-viewer-btn"
-								onClick={async () => {
-									try {
-										const logDir = await invoke<string>("get_log_dir");
-										await openPath(logDir);
-									} catch (e) {
-										Logger.warn("SettingsTab", "[log-viewer] open failed", {
-											error: String(e),
-										});
-										setError(t("settings.logViewerOpenFailed"));
-									}
-								}}
-							>
-								{t("settings.logViewerOpen")}
-							</button>
-						</div>
+							</div>
+						)}
 					</div>
 
 					<div className="settings-danger-zone">
@@ -6307,6 +10652,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									<input
 										type="checkbox"
 										checked={resetClearHistory}
+										data-usage-event="settings-tab.set-reset-clear-history-100.select"
 										onChange={(e) => setResetClearHistory(e.target.checked)}
 									/>
 									{t("settings.resetClearHistory")}
@@ -6315,6 +10661,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									<button
 										type="button"
 										className="settings-reset-btn"
+										data-usage-event="settings-tab.button-101.click"
 										onClick={executeReset}
 									>
 										{t("settings.resetExecute")}
@@ -6322,6 +10669,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									<button
 										type="button"
 										className="settings-cancel-btn"
+										data-usage-event="settings-tab.set-show-reset-confirm-102.click"
 										onClick={() => {
 											setShowResetConfirm(false);
 										}}
@@ -6334,6 +10682,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							<button
 								type="button"
 								className="settings-reset-btn"
+								data-usage-event="settings-tab.handle-reset-103.click"
 								onClick={handleReset}
 							>
 								{t("settings.reset")}
@@ -6351,15 +10700,17 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 			{sttModelModalOpen && (
 				<div
 					className="app-modal-overlay"
+					data-usage-event="settings-tab.set-stt-model-modal-open-104.click"
 					onClick={() => setSttModelModalOpen(false)}
 				>
 					<div
 						className="sync-dialog-card"
 						style={{
 							maxWidth: "520px",
-							maxHeight: "85vh",
+							maxHeight: "calc(var(--naia-vh, 1vh) * 85)",
 							overflow: "auto",
 						}}
+						data-usage-event="settings-tab.stop-propagation-105.click"
 						onClick={(e) => e.stopPropagation()}
 					>
 						<h3>{t("settings.sttModelManagerTitle")}</h3>
@@ -6392,6 +10743,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 												value={m.modelId}
 												checked={sttModel === m.modelId}
 												disabled={!m.downloaded || !m.ready}
+												data-usage-event="settings-tab.set-stt-model-106.select"
 												onChange={() => setSttModel(m.modelId)}
 											/>
 											<strong style={{ fontSize: "0.9em" }}>
@@ -6454,6 +10806,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 														padding: "2px 8px",
 														cursor: "pointer",
 													}}
+													data-usage-event="settings-tab.handle-stt-model-download-107.click"
 													onClick={() => handleSttModelDownload(m.modelId)}
 												>
 													{t("settings.sttModelDownload")}
@@ -6478,6 +10831,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 													cursor: "pointer",
 													color: "var(--error-color, #f44)",
 												}}
+												data-usage-event="settings-tab.handle-stt-model-delete-108.click"
 												onClick={() => handleSttModelDelete(m.modelId)}
 											>
 												{t("settings.sttModelDelete")}
@@ -6490,6 +10844,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							<button
 								type="button"
 								className="onboarding-next-btn"
+								data-usage-event="settings-tab.set-stt-model-modal-open-109.click"
 								onClick={() => setSttModelModalOpen(false)}
 							>
 								OK
@@ -6508,6 +10863,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							<button
 								type="button"
 								className="onboarding-next-btn"
+								data-usage-event="settings-tab.handle-sync-dialog-apply-110.click"
 								onClick={handleSyncDialogApply}
 							>
 								{t("settings.labSyncDialog.useOnline")}
@@ -6515,6 +10871,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							<button
 								type="button"
 								className="onboarding-back-btn"
+								data-usage-event="settings-tab.set-sync-dialog-open-111.click"
 								onClick={() => {
 									setSyncDialogOpen(false);
 									setSyncDialogOnlineConfig(null);
@@ -6530,7 +10887,221 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	);
 }
 
-function AboutSection() {
+const BROADCAST_DEFAULT_URLS: Record<
+	NonNullable<AppConfig["broadcastPlatform"]>,
+	string
+> = {
+	youtube: "rtmps://a.rtmp.youtube.com/live2",
+	twitch: "rtmp://live.twitch.tv/app",
+	chzzk: "rtmp://global-rtmp.lip2.navercorp.com:8080/relay",
+	soop: "rtmp://stream.sooplive.co.kr/app",
+};
+
+function BroadcastSettingsSection() {
+	const initial = loadConfig();
+	const [platform, setPlatform] = useState<
+		NonNullable<AppConfig["broadcastPlatform"]>
+	>(initial?.broadcastPlatform ?? "youtube");
+	const [serverUrl, setServerUrl] = useState<string>(
+		initial?.broadcastServerUrl ??
+			BROADCAST_DEFAULT_URLS[initial?.broadcastPlatform ?? "youtube"],
+	);
+	const [resolution, setResolution] = useState<
+		NonNullable<AppConfig["broadcastResolution"]>
+	>(initial?.broadcastResolution ?? "1080p30");
+	const [streamKeyInput, setStreamKeyInput] = useState<string>("");
+	const [hasStoredStreamKey, setHasStoredStreamKey] = useState<boolean>(false);
+
+	useEffect(() => {
+		let cancelled = false;
+		void loadConfigWithSecrets()
+			.then((cfg) => {
+				if (!cfg || cancelled) return;
+				const nextPlatform = cfg.broadcastPlatform ?? "youtube";
+				setPlatform(nextPlatform);
+				setServerUrl(
+					cfg.broadcastServerUrl?.trim() ||
+						BROADCAST_DEFAULT_URLS[nextPlatform],
+				);
+				setResolution(cfg.broadcastResolution ?? "1080p30");
+				const hasKey = Boolean(cfg.broadcastStreamKey?.trim());
+				setHasStoredStreamKey(hasKey);
+				setBroadcastBridgeSnapshot({ hasStreamKey: hasKey });
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+
+	const persistBroadcastSettings = async (override?: {
+		platform?: NonNullable<AppConfig["broadcastPlatform"]>;
+		serverUrl?: string;
+		resolution?: NonNullable<AppConfig["broadcastResolution"]>;
+		streamKey?: string;
+	}) => {
+		const current = (await loadConfigWithSecrets()) ?? loadConfig();
+		if (!current) return;
+		const nextPlatform = override?.platform ?? platform;
+		const nextServerUrl = (override?.serverUrl ?? serverUrl).trim();
+		const nextResolution = override?.resolution ?? resolution;
+		const typedKey = (override?.streamKey ?? streamKeyInput).trim();
+		const effectiveKey = typedKey || current.broadcastStreamKey?.trim() || "";
+		const nextConfig: AppConfig = {
+			...current,
+			broadcastPlatform: nextPlatform,
+			broadcastServerUrl:
+				nextServerUrl || BROADCAST_DEFAULT_URLS[nextPlatform],
+			broadcastResolution: nextResolution,
+			...(effectiveKey ? { broadcastStreamKey: effectiveKey } : {}),
+		};
+		await saveConfigSecure(nextConfig);
+		await writeNaiaUiConfig(nextConfig as unknown as Record<string, unknown>);
+		const hasKey = Boolean(effectiveKey);
+		setHasStoredStreamKey(hasKey);
+		setStreamKeyInput("");
+		setBroadcastBridgeSnapshot({ hasStreamKey: hasKey });
+	};
+
+	return (
+		<div data-testid="broadcast-settings-section">
+			<div className="settings-section-divider">
+				<span>{t("settings.broadcastSection")}</span>
+			</div>
+			<div className="settings-field">
+				<label htmlFor="broadcast-platform-select">
+					{t("settings.broadcastPlatform")}
+				</label>
+				<select
+					id="broadcast-platform-select"
+					data-testid="broadcast-platform-select"
+					value={platform}
+					data-usage-event="settings-tab.main-merge-1.select" onChange={(e) => {
+						const nextPlatform = e.target.value as NonNullable<
+							AppConfig["broadcastPlatform"]
+						>;
+						const nextUrl = BROADCAST_DEFAULT_URLS[nextPlatform];
+						setPlatform(nextPlatform);
+						setServerUrl(nextUrl);
+						void persistBroadcastSettings({
+							platform: nextPlatform,
+							serverUrl: nextUrl,
+						});
+					}}
+				>
+					<option value="youtube">YouTube</option>
+					<option value="twitch">Twitch</option>
+					<option value="chzzk">Chzzk</option>
+					<option value="soop">SOOP</option>
+				</select>
+			</div>
+			<div className="settings-field">
+				<label htmlFor="broadcast-server-url-input">
+					{t("settings.broadcastServerUrl")}
+				</label>
+				<input
+					id="broadcast-server-url-input"
+					data-testid="broadcast-server-url-input"
+					type="text"
+					className="settings-input"
+					value={serverUrl}
+					onChange={(e) => setServerUrl(e.target.value)}
+					onBlur={(e) =>
+						void persistBroadcastSettings({ serverUrl: e.target.value })
+					}
+				/>
+			</div>
+			<div className="settings-field">
+				<label htmlFor="broadcast-resolution-select">
+					{t("settings.broadcastResolution")}
+				</label>
+				<select
+					id="broadcast-resolution-select"
+					data-testid="broadcast-resolution-select"
+					value={resolution}
+					data-usage-event="settings-tab.main-merge-2.select" onChange={(e) => {
+						const nextRes = e.target.value as NonNullable<
+							AppConfig["broadcastResolution"]
+						>;
+						setResolution(nextRes);
+						void persistBroadcastSettings({ resolution: nextRes });
+					}}
+				>
+					<option value="1080p30">1080p30</option>
+					<option value="720p30">720p30</option>
+				</select>
+			</div>
+			<div className="settings-field">
+				<label htmlFor="broadcast-stream-key-input">
+					{t("settings.broadcastStreamKey")}
+				</label>
+				<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+					<input
+						id="broadcast-stream-key-input"
+						data-testid="broadcast-stream-key-input"
+						type="text"
+						autoComplete="off"
+						className="settings-input"
+						style={
+							{
+								flex: 1,
+								WebkitTextSecurity: "disc",
+							} as React.CSSProperties
+						}
+						value={streamKeyInput}
+						onChange={(e) => setStreamKeyInput(e.target.value)}
+						placeholder={
+							hasStoredStreamKey
+								? "••••••••"
+								: t("settings.broadcastStreamKeyPlaceholder")
+						}
+					/>
+					<button
+						type="button"
+						className="voice-preview-btn"
+						data-testid="broadcast-save-btn"
+						data-usage-event="settings-tab.main-merge-3.click" onClick={() => void persistBroadcastSettings()}
+					>
+						{t("settings.broadcastSave")}
+					</button>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function openAboutExternalLink(url: string) {
+	if (isWebMode()) {
+		window.open(url, "_blank", "noopener,noreferrer");
+		return;
+	}
+	void import("@tauri-apps/plugin-opener")
+		.then(({ openUrl }) => openUrl(url))
+		.catch(() => {
+			window.open(url, "_blank", "noopener,noreferrer");
+		});
+}
+
+const NEXTAIN_OSS_REPOS = [
+	{
+		name: "naia-shell",
+		href: "https://github.com/nextain/naia-shell",
+		usageEvent: "settings-tab.open-url-112.click",
+	},
+	{
+		name: "naia-memory",
+		href: "https://github.com/nextain/naia-memory",
+		usageEvent: "settings-tab.open-url-naia-memory.click",
+	},
+	{
+		name: "naia-agent",
+		href: "https://github.com/nextain/naia-agent",
+		usageEvent: "settings-tab.open-url-naia-agent.click",
+	},
+] as const;
+
+export function AboutSection() {
+	const paymentLinksHidden = usePaymentLinksHidden();
 	return (
 		<div className="settings-about">
 			<div className="settings-section-divider">
@@ -6541,55 +11112,127 @@ function AboutSection() {
 				<div className="settings-about__alpha-badge">⚠ Alpha</div>
 				<p className="settings-about__desc">{t("about.desc2")}</p>
 				<div className="settings-about__links">
-					<a
-						href="https://github.com/nextain/naia-shell"
-						target="_blank"
-						rel="noopener noreferrer"
-						className="settings-about__link"
-						onClick={(e) => {
-							e.preventDefault();
-							import("@tauri-apps/plugin-opener").then(({ openUrl }) =>
-								openUrl("https://github.com/nextain/naia-shell"),
-							);
-						}}
-					>
-						{t("about.linkGithub")}
-					</a>
+					{NEXTAIN_OSS_REPOS.map((repo, index) => (
+						<a
+							key={repo.name}
+							href={repo.href}
+							target="_blank"
+							rel="noopener noreferrer"
+							className="settings-about__link"
+							data-usage-event={repo.usageEvent}
+							onClick={(e) => {
+								e.preventDefault();
+								openAboutExternalLink(repo.href);
+							}}
+						>
+							{index === 0 ? `${t("about.linkGithub")} (${repo.name})` : repo.name}
+						</a>
+					))}
 					<a
 						href="https://discord.com/invite/FGYJN7auty"
 						target="_blank"
 						rel="noopener noreferrer"
 						className="settings-about__link"
+						data-usage-event="settings-tab.open-url-113.click"
 						onClick={(e) => {
 							e.preventDefault();
-							import("@tauri-apps/plugin-opener").then(({ openUrl }) =>
-								openUrl("https://discord.com/invite/FGYJN7auty"),
-							);
+							openAboutExternalLink("https://discord.com/invite/FGYJN7auty");
 						}}
 					>
 						{t("about.linkDiscord")}
 					</a>
-					<a
-						href="https://github.com/sponsors/nextain"
-						target="_blank"
-						rel="noopener noreferrer"
-						className="settings-about__link settings-about__link--sponsor"
-						onClick={(e) => {
-							e.preventDefault();
-							import("@tauri-apps/plugin-opener").then(({ openUrl }) =>
-								openUrl("https://github.com/sponsors/nextain"),
-							);
-						}}
-					>
-						{t("about.linkSponsor")}
-					</a>
+					{!paymentLinksHidden && (
+						<a
+							href="https://github.com/sponsors/nextain"
+							target="_blank"
+							rel="noopener noreferrer"
+							className="settings-about__link settings-about__link--sponsor"
+							data-usage-event="settings-tab.open-url-114.click"
+							onClick={(e) => {
+								e.preventDefault();
+								if (!paymentLinksHiddenNow()) {
+									openAboutExternalLink("https://github.com/sponsors/nextain");
+								}
+							}}
+						>
+							{t("about.linkSponsor")}
+						</a>
+					)}
 				</div>
+				<details
+					className="settings-about__oss"
+					data-testid="settings-about-oss-credits"
+				>
+					<summary>{t("about.ossTitle")}</summary>
+					<p className="settings-about__oss-intro">{t("about.ossIntro")}</p>
+					<ul className="settings-about__oss-list">
+						<li>
+							<strong>Vivari</strong> — Browser sandbox &amp; guest runtime (Apache-2.0)
+						</li>
+						<li>
+							<strong>OpenAI Codex (openai/codex)</strong> — Agentic coding runtime &amp; in-browser guest CLI (Apache-2.0)
+						</li>
+						<li>
+							<strong>React &amp; React DOM</strong> — UI component library (MIT)
+						</li>
+						<li>
+							<strong>Vite</strong> — Frontend build toolchain (MIT)
+						</li>
+						<li>
+							<strong>Zustand</strong> — State management (MIT)
+						</li>
+						<li>
+							<strong>Three.js</strong> — 3D WebGL/WebGPU graphics engine (MIT)
+						</li>
+						<li>
+							<strong>@pixiv/three-vrm</strong> — VRM 3D avatar loader &amp; animation (MIT)
+						</li>
+						<li>
+							<strong>WebLLM (@mlc-ai/web-llm)</strong> — In-browser WebGPU LLM runtime (Apache-2.0)
+						</li>
+						<li>
+							<strong>CodeMirror 6</strong> — Code &amp; Markdown editor (MIT)
+						</li>
+						<li>
+							<strong>xterm.js</strong> — Browser terminal emulator (MIT)
+						</li>
+						<li>
+							<strong>react-markdown &amp; remark-gfm</strong> — Markdown &amp; GFM rendering (MIT)
+						</li>
+						<li>
+							<strong>highlight.js</strong> — Code syntax highlighting (BSD-3-Clause)
+						</li>
+						<li>
+							<strong>Mermaid</strong> — Diagram &amp; flowchart rendering (MIT)
+						</li>
+						<li>
+							<strong>DOMPurify</strong> — HTML sanitization (Apache-2.0 / MPL-2.0)
+						</li>
+						<li>
+							<strong>fflate</strong> — ZIP &amp; compression for Office/NVA/backup files (MIT)
+						</li>
+						<li>
+							<strong>PDF.js &amp; react-pdf</strong> — PDF document viewer (Apache-2.0 / MIT)
+						</li>
+						<li>
+							<strong>PapaParse</strong> — CSV parser (MIT)
+						</li>
+						<li>
+							<strong>ansi-to-html</strong> — ANSI terminal output rendering (MIT)
+						</li>
+						<li>
+							<strong>Tauri</strong> — Desktop application runtime (Apache-2.0 / MIT)
+						</li>
+					</ul>
+				</details>
 			</div>
 		</div>
 	);
 }
 
 function VersionFooter() {
+	const webAgentCore = usesWebAgentCore();
+	const [updaterAllowed, setUpdaterAllowed] = useState(false);
 	const [appVersion, setAppVersion] = useState("");
 	const [updateStatus, setUpdateStatus] = useState<
 		"idle" | "checking" | "upToDate" | "available" | "failed"
@@ -6601,9 +11244,17 @@ function VersionFooter() {
 			.then(({ getVersion }) => getVersion())
 			.then(setAppVersion)
 			.catch(() => {});
-	}, []);
+		if (!webAgentCore) {
+			invoke<boolean>("naia_builtin_updater_allowed")
+				.then((allowed) => setUpdaterAllowed(Boolean(allowed)))
+				.catch(() => setUpdaterAllowed(false));
+		}
+	}, [webAgentCore]);
+
+	const canUseBuiltinUpdater = !webAgentCore && updaterAllowed;
 
 	const handleCheckUpdate = async () => {
+		if (!canUseBuiltinUpdater) return;
 		setUpdateStatus("checking");
 		try {
 			const info = await checkForUpdate();
@@ -6619,7 +11270,7 @@ function VersionFooter() {
 	};
 
 	const handleInstall = async () => {
-		if (!updateInfo) return;
+		if (!canUseBuiltinUpdater || !updateInfo) return;
 		try {
 			await updateInfo.installFn();
 		} catch {
@@ -6632,31 +11283,33 @@ function VersionFooter() {
 			<span className="version-footer-text">
 				{t("update.version")} {appVersion || "—"}
 			</span>
-			{updateStatus === "idle" && (
+			{canUseBuiltinUpdater && updateStatus === "idle" && (
 				<button
 					type="button"
 					className="version-footer-btn"
+					data-usage-event="settings-tab.handle-check-update-115.click"
 					onClick={handleCheckUpdate}
 				>
 					{t("update.checkNow")}
 				</button>
 			)}
-			{updateStatus === "checking" && (
+			{canUseBuiltinUpdater && updateStatus === "checking" && (
 				<span className="version-footer-status">{t("update.checking")}</span>
 			)}
-			{updateStatus === "upToDate" && (
+			{canUseBuiltinUpdater && updateStatus === "upToDate" && (
 				<span className="version-footer-status">{t("update.upToDate")}</span>
 			)}
-			{updateStatus === "available" && updateInfo && (
+			{canUseBuiltinUpdater && updateStatus === "available" && updateInfo && (
 				<button
 					type="button"
 					className="version-footer-btn"
+					data-usage-event="settings-tab.handle-install-116.click"
 					onClick={handleInstall}
 				>
 					{t("update.now")} ({updateInfo.version})
 				</button>
 			)}
-			{updateStatus === "failed" && (
+			{canUseBuiltinUpdater && updateStatus === "failed" && (
 				<span className="version-footer-status">{t("update.failed")}</span>
 			)}
 		</div>

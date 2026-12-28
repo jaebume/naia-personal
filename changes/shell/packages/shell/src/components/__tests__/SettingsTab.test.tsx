@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import {
 	act,
 	cleanup,
@@ -10,6 +10,27 @@ import {
 import { StrictMode } from "react";
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import {
+	beginNaiaConfigHydration,
+	completeNaiaConfigHydration,
+} from "../../lib/adk-store";
+import {
+	STUDIO_PENDING_CHARACTER_STORAGE_KEY,
+	consumePendingStudioCharacterCard,
+} from "../../lib/web-runtime/web-studio-handoff";
+import { useAppStore } from "../../stores/app";
+
+const transferMocks = vi.hoisted(() => ({
+	moduleLoaded: vi.fn(),
+	loadTransfer: vi.fn().mockResolvedValue({}),
+	downloadWebTransfer: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../../lib/transfer/entry", () => {
+	transferMocks.moduleLoaded();
+	return transferMocks;
+});
 
 const eventListeners = vi.hoisted(
 	() =>
@@ -38,8 +59,14 @@ function setHostMachine(next: typeof ONE_CARD_WINDOWS) {
 const loggedOutMocks = vi.hoisted(() => ({
 	resolveLoggedOutLlm: vi.fn(async () => ({ provider: "", model: "" })),
 }));
+const projectAgentMocks = vi.hoisted(() => ({
+	stopOpenCodeProjectAgentSessions: vi.fn(async () => {}),
+}));
+vi.mock("../../apps/projects/project-agent-runtime", () => projectAgentMocks);
 vi.mock("../../lib/llm/logged-out-default", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../../lib/llm/logged-out-default")>()),
+	...(await importOriginal<
+		typeof import("../../lib/llm/logged-out-default")
+	>()),
 	resolveLoggedOutLlm: loggedOutMocks.resolveLoggedOutLlm,
 }));
 
@@ -113,7 +140,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 				await credentialReadBarrier;
 			if (args?.expectedStorePath !== getSecureStorePath())
 				throw new Error("Workspace changed");
-			return nativeSecrets().get(args?.name ?? "") ?? null;
+			return (await secureStoreMock.get(args?.name)) ?? nativeSecrets().get(args?.name ?? "") ?? null;
 		}
 		if (command === "secure_store_set") {
 			nativeSecrets().set(args!.name!, args!.value!);
@@ -123,13 +150,17 @@ vi.mock("@tauri-apps/api/core", () => ({
 			nativeSecrets().delete(args!.name!);
 			return secureStoreMock.delete(args?.name);
 		}
-		if (command === "device_list" || command === "device_list_requests") return [];
 		const result = await mockInvoke(...call);
+		if (command === "device_list" || command === "device_list_requests") {
+			return Array.isArray(result) ? result : [];
+		}
 		// Older fixtures use [] as their catch-all. Native config reads return
 		// JSON text; CLI discovery returns a snapshot, never a bare array.
 		if (Array.isArray(result) && result.length === 0) {
-			if (command === "read_naia_ui_config" || command === "read_naia_config") return "";
-			if (command === "cli_detect_refresh") return { results: [], detectedAt: Date.now() };
+			if (command === "read_naia_ui_config" || command === "read_naia_config")
+				return "";
+			if (command === "cli_detect_refresh")
+				return { results: [], detectedAt: Date.now() };
 		}
 		return result;
 	},
@@ -149,8 +180,13 @@ vi.mock("@tauri-apps/api/event", () => ({
 	),
 }));
 
+const { mockOpenUrl, mockOpenPath } = vi.hoisted(() => ({
+	mockOpenUrl: vi.fn().mockResolvedValue(undefined),
+	mockOpenPath: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("@tauri-apps/plugin-opener", () => ({
-	openUrl: vi.fn().mockResolvedValue(undefined),
+	openUrl: (...args: unknown[]) => mockOpenUrl(...args),
+	openPath: (...args: unknown[]) => mockOpenPath(...args),
 }));
 
 const chatServiceMocks = vi.hoisted(() => ({
@@ -171,12 +207,42 @@ const chatServiceMocks = vi.hoisted(() => ({
 
 vi.mock("../../lib/chat-service", () => chatServiceMocks);
 
+// R33: web engine switches run in place; record them instead of starting a real worker.
+const { startWebModelSpy, agentBridgeStart } = vi.hoisted(() => ({
+	startWebModelSpy: vi.fn().mockResolvedValue(undefined),
+	agentBridgeStart: vi.fn(),
+}));
+vi.mock("../../lib/web-runtime/model-start", () => ({ startWebModel: startWebModelSpy }));
+vi.mock("../../lib/web-runtime/agent-bridge", () => ({
+	getStartableAgentBridge: () => ({ start: agentBridgeStart, sendLine: vi.fn() }),
+}));
+
 // (gateway-sync mock 제거됨 2026-06-12 — 모듈 삭제)
 
-import { setLocale } from "../../lib/i18n";
+import { resetDistributionChannelForTests } from "../../lib/distribution";
+import { usage } from "../../lib/usage-runtime";
+import { setLocale, t } from "../../lib/i18n";
+import { Logger } from "../../lib/logger";
+import { useCascadeAvatarStore } from "../../stores/cascade-avatar";
+import { registerWebLlmProvider } from "../../lib/web-runtime/llm-provider";
+import { COMMAND_TABLE } from "../../lib/web-runtime/router";
+import { setWebAssetsModeForTests } from "../../lib/web-runtime/web-assets";
+import { createMemoryWebFs, setWebFsForTests } from "../../lib/web-runtime/web-fs";
+import { hasWebResetPendingOnboarding } from "../../lib/web-runtime/web-reset";
+import {
+	getWebModelStatus,
+	resetWebModelStatusForTests,
+	setWebModelStatus,
+} from "../../lib/web-runtime/web-model-status";
+import {
+	WEB_LLM_FALLBACK_F32,
+	WEB_LLM_MODEL_ID,
+	WEB_LLM_MODEL_PREF_KEY,
+	formatWebLlmModelLabel,
+} from "../../lib/web-runtime/webllm-model";
 import { getSecureStorePath, SECRET_KEYS } from "../../lib/secure-store";
-import { useAppStore } from "../../stores/app";
 import { SettingsTab } from "../SettingsTab";
+import { WebModelStatusBar } from "../WebModelStatusBar";
 
 // SettingsTab order:
 // profile | brain | voice | avatar | persona | memory | knowledge | skills | connections | general
@@ -216,7 +282,579 @@ function gotoAvatarVrm() {
 	fireEvent.change(select!, { target: { value: "vrm" } });
 }
 
+describe("web provider switch persistence", () => {
+	beforeEach(() => {
+		setWebAssetsModeForTests(true);
+		registerWebLlmProvider();
+		localStorage.setItem("naia-adk-path", "opfs://naia-adk");
+		startWebModelSpy.mockClear();
+		agentBridgeStart.mockClear();
+		chatServiceMocks.sendCredsUpdate.mockClear();
+		mockInvoke.mockReset().mockResolvedValue([]);
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+	});
+
+	afterEach(() => {
+		cleanup();
+		localStorage.clear();
+		setWebAssetsModeForTests(null);
+		resetWebModelStatusForTests();
+		mockInvoke.mockReset();
+		vi.unstubAllGlobals();
+	});
+
+	it.each(["ollama", "vllm", "codex", "claude-code-cli", "grok"])(
+		"R1 hides the small-model UI on the web while preserving saved llmRoles.sub (%s)",
+		async (provider) => {
+			const smallRole = { provider, model: "saved-desktop-model" };
+			localStorage.setItem("naia-config", JSON.stringify({
+				provider: "nextain",
+				model: "gpt-6.1-terra",
+				llmRoles: { sub: smallRole },
+			}));
+			render(<SettingsTab />);
+			gotoSettingsTab("brain");
+
+			const main = document.getElementById("provider-select") as HTMLSelectElement;
+			expect([...main.options].map((option) => option.value).sort()).toEqual(["local-bridge", "nextain", "webllm"]);
+			expect(screen.queryByTestId("small-model-select")).toBeNull();
+			expect(screen.queryByTestId("small-model-single")).toBeNull();
+			expect(screen.queryByTestId("small-model-selected-label")).toBeNull();
+			expect(document.getElementById("small-model-select")).toBeNull();
+			expect(JSON.parse(localStorage.getItem("naia-config")!).llmRoles.sub).toEqual(smallRole);
+		},
+	);
+
+	it("R33 starts the saved local model after the workspace write", async () => {
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "gpt-6.1-terra" }));
+		localStorage.setItem(WEB_LLM_MODEL_PREF_KEY, WEB_LLM_FALLBACK_F32);
+		let finishWrite!: () => void;
+		const pendingWrite = new Promise<void>((resolve) => { finishWrite = resolve; });
+		mockInvoke.mockImplementation((command: string) =>
+			command === "write_naia_config" ? pendingWrite : Promise.resolve([]),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		fireEvent.change(document.getElementById("provider-select")!, { target: { value: "webllm" } });
+		await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("write_naia_config", expect.anything()));
+		expect(getWebModelStatus().phase).toBe("checking");
+		expect(startWebModelSpy).not.toHaveBeenCalled();
+		await act(async () => { finishWrite(); await pendingWrite; });
+		await waitFor(() => expect(startWebModelSpy).toHaveBeenCalledOnce());
+		expect(JSON.parse(localStorage.getItem("naia-config")!)).toMatchObject({
+			provider: "webllm",
+			model: WEB_LLM_FALLBACK_F32,
+		});
+	});
+
+	it("R33 detaches the local model when switching to the Naia gateway", async () => {
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "webllm", model: WEB_LLM_FALLBACK_F32 }));
+		localStorage.setItem("naia-remote-key", "test-r33-fixture");
+		localStorage.setItem("naia-web-nextain-model", "gpt-6.1-terra");
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		fireEvent.change(document.getElementById("provider-select")!, { target: { value: "nextain" } });
+		await waitFor(() => expect(agentBridgeStart).toHaveBeenCalledWith({ model: null }));
+		expect(JSON.parse(localStorage.getItem("naia-config")!)).toMatchObject({
+			provider: "nextain",
+			model: "gpt-6.1-terra",
+		});
+	});
+
+	it("R33 keeps the previous engine and model when saving fails", async () => {
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "gpt-6.1-terra" }));
+		mockInvoke.mockImplementation((command: string) =>
+			command === "write_naia_config" ? Promise.reject(new Error("write failed")) : Promise.resolve([]),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const select = document.getElementById("provider-select")!;
+		fireEvent.change(select, { target: { value: "webllm" } });
+		await screen.findByText(t("settings.saveFailed"));
+		expect(select).toHaveValue("nextain");
+		expect(JSON.parse(localStorage.getItem("naia-config")!)).toMatchObject({
+			provider: "nextain",
+			model: "gpt-6.1-terra",
+		});
+		expect(startWebModelSpy).not.toHaveBeenCalled();
+		expect(agentBridgeStart).not.toHaveBeenCalled();
+	});
+
+	it.each(["espresso", "sakura"])("R2 keeps the Apply button legible in %s", (theme) => {
+		const root = document.documentElement;
+		const previousTheme = root.getAttribute("data-theme");
+		const stylesheet = document.createElement("style");
+		const css = readFileSync(resolve(__dirname, "../../styles/global.css"), "utf8");
+		// Restrict jsdom to the theme and button rules under test.
+		stylesheet.textContent = css.match(
+			/^(?:.*\.settings-save-btn,\n)?(?:\[data-theme="(?:espresso|sakura)"\](?: \.settings-save-btn)?|\.settings-save-btn)\s*\{[^}]*\}/gm,
+		)?.join("\n") ?? "";
+		document.head.appendChild(stylesheet);
+		try {
+			setWebAssetsModeForTests(false);
+			render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			root.setAttribute("data-theme", theme);
+			const button = screen.getByRole("button", { name: t("settings.save") });
+			const style = getComputedStyle(button);
+			const luminance = (channels: number[]) => {
+				const [r, g, b] = channels.map((channel) => {
+					const value = channel / 255;
+					return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+				});
+				return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+			};
+			const foreground = luminance(style.color.match(/\d+/g)!.map(Number));
+			// jsdom retains the background's var() expression without resolving its color.
+			expect(style.background).toBe("var(--wood)");
+			const accent = getComputedStyle(root).getPropertyValue("--wood").trim();
+			const background = luminance([1, 3, 5].map((start) => Number.parseInt(accent.slice(start, start + 2), 16)));
+			expect((Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)).toBeGreaterThanOrEqual(4.5);
+			expect(style.whiteSpace).toBe("nowrap");
+			expect(style.borderRadius).toBe("8px");
+			expect(style.minHeight).toBe("36px");
+		} finally {
+			stylesheet.remove();
+			if (previousTheme === null) root.removeAttribute("data-theme");
+			else root.setAttribute("data-theme", previousTheme);
+		}
+	});
+
+	it.each([
+		{ provider: "nextain", model: "gpt-6.1-terra", keys: {} },
+		{ provider: "webllm", model: WEB_LLM_FALLBACK_F32, keys: { webllm: "" } },
+	])("R45 sends only provider API keys on desktop Apply ($provider)", async ({ provider, model, keys }) => {
+		setWebAssetsModeForTests(false);
+		localStorage.setItem("naia-adk-path", "/fixture/naia-adk");
+		seedSettings({ provider, model, naiaKey: "test-r45-fixture" });
+		let release!: () => void;
+		if (provider === "nextain") {
+			credentialReadBarrier = new Promise<void>((resolve) => { release = resolve; });
+		}
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const saveButton = screen.getByRole("button", { name: t("settings.save") });
+		if (provider === "nextain") {
+			expect(document.getElementById("model-select")).toBeDisabled();
+			expect(saveButton).toBeDisabled();
+			fireEvent.click(saveButton);
+			expect(chatServiceMocks.sendCredsUpdate).not.toHaveBeenCalled();
+			await act(async () => { release(); });
+			await waitFor(() => expect(document.getElementById("model-select")).toBeEnabled());
+		}
+		expect(saveButton).toBeEnabled();
+		fireEvent.click(saveButton);
+		await screen.findByRole("button", { name: t("settings.saved") });
+		expect(chatServiceMocks.sendCredsUpdate).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ keys }),
+			"/fixture/naia-adk",
+		);
+	});
+
+	it("R45 asks for login when applying a Naia model while signed out", async () => {
+		setWebAssetsModeForTests(false);
+		localStorage.setItem("naia-adk-path", "/fixture/naia-adk");
+		seedSettings({ provider: "nextain", model: "gpt-6.1-terra" });
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const saveButton = screen.getByRole("button", { name: t("settings.save") });
+		await waitFor(() => expect(saveButton).toBeEnabled());
+		fireEvent.click(saveButton);
+		expect(await screen.findByText(t("settings.naiaLoginRequiredBeforeSave"))).toBeVisible();
+		expect(chatServiceMocks.sendCredsUpdate).not.toHaveBeenCalled();
+	});
+});
+
+describe("webgpu model defaults (v2-20261124)", () => {
+	beforeEach(() => {
+		setWebAssetsModeForTests(true);
+		registerWebLlmProvider();
+		localStorage.setItem("naia-adk-path", "opfs://naia-adk");
+		startWebModelSpy.mockClear();
+		agentBridgeStart.mockClear();
+		chatServiceMocks.sendCredsUpdate.mockClear();
+		mockInvoke.mockReset().mockResolvedValue([]);
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+	});
+
+	afterEach(() => {
+		cleanup();
+		localStorage.clear();
+		setWebAssetsModeForTests(null);
+		resetWebModelStatusForTests();
+		mockInvoke.mockReset();
+		vi.unstubAllGlobals();
+	});
+
+	it("W1/W2 hides the small-model selector in web mode and leaves saved llmRoles.sub intact", async () => {
+		const savedSub = { provider: "nextain", model: "deepseek-v4.1-flash", thinkingLevel: "low" };
+		localStorage.setItem("naia-config", JSON.stringify({
+			provider: "nextain",
+			model: "gpt-6.1-terra",
+			llmRoles: { sub: savedSub },
+		}));
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		expect(screen.queryByTestId("small-model-select")).toBeNull();
+		expect(screen.queryByTestId("small-model-single")).toBeNull();
+		expect(screen.queryByTestId("small-model-selected-label")).toBeNull();
+		expect(document.getElementById("small-model-select")).toBeNull();
+		expect(JSON.parse(localStorage.getItem("naia-config")!).llmRoles.sub).toEqual(savedSub);
+	});
+
+	it("W3 applies the model default strength when a fresh web main model is picked", async () => {
+		localStorage.setItem("naia-remote-key", "test-w3-fixture");
+		localStorage.setItem("naia-config", JSON.stringify({
+			provider: "nextain",
+			model: "gpt-6.1-terra",
+			apiKey: "",
+			llmRoles: { main: { provider: "nextain", model: "gpt-6.1-terra" } },
+		}));
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const main = document.getElementById("model-select") as HTMLSelectElement;
+		await waitFor(() => {
+			expect([...main.options].map((option) => option.value)).toContain("gpt-6-luna");
+		});
+		fireEvent.change(main, { target: { value: "gpt-6-luna" } });
+		await waitFor(() => {
+			expect(JSON.parse(localStorage.getItem("naia-config")!).llmRoles?.main).toMatchObject({
+				provider: "nextain",
+				model: "gpt-6-luna",
+				thinkingLevel: "high",
+			});
+		});
+	});
+
+	it("W4 applies xhigh when fresh DeepSeek is picked as the web main model", async () => {
+		localStorage.setItem("naia-remote-key", "test-w4-fixture");
+		localStorage.setItem("naia-config", JSON.stringify({
+			provider: "nextain",
+			model: "gpt-6-luna",
+			apiKey: "",
+			llmRoles: { main: { provider: "nextain", model: "gpt-6-luna" } },
+		}));
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const main = document.getElementById("model-select") as HTMLSelectElement;
+		await waitFor(() => {
+			expect([...main.options].map((option) => option.value)).toContain("deepseek-v4.1-flash");
+		});
+		fireEvent.change(main, { target: { value: "deepseek-v4.1-flash" } });
+		await waitFor(() => {
+			expect(JSON.parse(localStorage.getItem("naia-config")!).llmRoles?.main).toMatchObject({
+				provider: "nextain",
+				model: "deepseek-v4.1-flash",
+				thinkingLevel: "xhigh",
+			});
+		});
+	});
+
+	it("W5 exposes all available nextain models in web mode using desktop sort order", async () => {
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "gpt-6.1-terra" }));
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const main = document.getElementById("model-select") as HTMLSelectElement;
+		await waitFor(() => {
+			expect([...main.options].map((option) => option.value)).toContain("deepseek-v4.1-flash");
+		});
+		const values = [...main.options].map((option) => option.value);
+		expect(values).toEqual([
+			"deepseek-v4.1-flash",
+			"gpt-6.1-terra",
+			"gpt-6-luna",
+			"solar-pro4",
+			"gpt-5.6-luna",
+			"motif-3",
+			"deepseek-v4-flash",
+		]);
+		expect(values).not.toContain("naia-local");
+	});
+
+	it("W6 applies no thinking default when Solar Pro 4 is picked as the web main model", async () => {
+		localStorage.setItem("naia-remote-key", "test-w6-fixture");
+		localStorage.setItem("naia-config", JSON.stringify({
+			provider: "nextain",
+			model: "gpt-6.1-terra",
+			apiKey: "",
+			llmRoles: { main: { provider: "nextain", model: "gpt-6.1-terra" } },
+		}));
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const main = document.getElementById("model-select") as HTMLSelectElement;
+		await waitFor(() => {
+			expect([...main.options].map((option) => option.value)).toContain("solar-pro4");
+		});
+		fireEvent.change(main, { target: { value: "solar-pro4" } });
+		await waitFor(() => {
+			expect(JSON.parse(localStorage.getItem("naia-config")!).llmRoles?.main).toMatchObject({
+				provider: "nextain",
+				model: "solar-pro4",
+			});
+		});
+		expect(JSON.parse(localStorage.getItem("naia-config")!).llmRoles?.main.thinkingLevel).toBeUndefined();
+	});
+
+	it("W7 exposes all dynamic Naia gateway models including Claude and Grok in web mode and saves selection", async () => {
+		localStorage.setItem("naia-remote-key", "test-w7-fixture");
+		localStorage.setItem("naia-config", JSON.stringify({
+			provider: "nextain",
+			model: "gpt-6.1-terra",
+			apiKey: "",
+			llmRoles: { main: { provider: "nextain", model: "gpt-6.1-terra" } },
+		}));
+		const pricingPayload = [
+			{ model_key: "azure:deepseek-v4.1-flash", input_price_per_million: 0.25, output_price_per_million: 0.75, cached_price_per_million: null },
+			{ model_key: "azure:gpt-6.1-terra", input_price_per_million: 1.0, output_price_per_million: 4.0, cached_price_per_million: null },
+			{ model_key: "azure:gpt-6-luna", input_price_per_million: 0.5, output_price_per_million: 2.0, cached_price_per_million: null },
+			{ model_key: "upstage:solar-pro4", input_price_per_million: 0.33, output_price_per_million: 0.33, cached_price_per_million: null },
+			{ model_key: "azure:claude-opus-5-5", input_price_per_million: 5.0, output_price_per_million: 25.0, cached_price_per_million: null },
+			{ model_key: "azure:fable-5-2", input_price_per_million: 3.0, output_price_per_million: 15.0, cached_price_per_million: null },
+			{ model_key: "azure:haiku-5-5", input_price_per_million: 0.8, output_price_per_million: 4.0, cached_price_per_million: null },
+			{ model_key: "azure:grok-4.7", input_price_per_million: 2.0, output_price_per_million: 10.0, cached_price_per_million: null },
+			{ model_key: "azure:whisper-asr-test", input_price_per_million: 0.1, output_price_per_million: 0.1, cached_price_per_million: null },
+		];
+		const modelsPayload = [
+			{ model_key: "azure:deepseek-v4.1-flash", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "azure:gpt-6.1-terra", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "azure:gpt-6-luna", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "upstage:solar-pro4", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "azure:claude-opus-5-5", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "azure:fable-5-2", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "azure:haiku-5-5", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "azure:grok-4.7", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "azure:whisper-asr-test", capabilities: ["asr"], supports_tools: false },
+		];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => {
+				const u = String(url);
+				if (u.includes("/v1/pricing")) {
+					return new Response(JSON.stringify(pricingPayload), {
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
+				if (u.includes("/v1/models")) {
+					return new Response(JSON.stringify(modelsPayload), {
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
+				return new Response(null, { status: 404 });
+			}),
+		);
+
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const expectedIds = [
+			"deepseek-v4.1-flash",
+			"gpt-6.1-terra",
+			"gpt-6-luna",
+			"solar-pro4",
+			"claude-opus-5-5",
+			"fable-5-2",
+			"haiku-5-5",
+			"grok-4.7",
+		];
+		await waitFor(() => {
+			const main = document.getElementById("model-select") as HTMLSelectElement;
+			const values = [...main.options].map((option) => option.value);
+			for (const id of expectedIds) {
+				expect(values).toContain(id);
+			}
+		});
+		const main = document.getElementById("model-select") as HTMLSelectElement;
+		const values = [...main.options].map((option) => option.value);
+		expect(values).not.toContain("whisper-asr-test");
+
+		fireEvent.change(main, { target: { value: "claude-opus-5-5" } });
+		await waitFor(() => {
+			const saved = JSON.parse(localStorage.getItem("naia-config")!);
+			expect(saved.model).toBe("claude-opus-5-5");
+			expect(saved.llmRoles?.main).toMatchObject({
+				provider: "nextain",
+				model: "claude-opus-5-5",
+			});
+		});
+	});
+
+	it("W8 exposes anthropic:-prefixed Azure Foundry Claude models in nextain dropdown and hides legacy models omitted from /v1/models", async () => {
+		localStorage.setItem("naia-remote-key", "test-w8-fixture");
+		localStorage.setItem("naia-config", JSON.stringify({
+			provider: "nextain",
+			model: "gpt-6.1-terra",
+			apiKey: "",
+			llmRoles: { main: { provider: "nextain", model: "gpt-6.1-terra" } },
+		}));
+		const pricingPayload = [
+			{ model_key: "azure:gpt-6.1-terra", input_price_per_million: 1.0, output_price_per_million: 4.0, cached_price_per_million: null },
+			{ model_key: "anthropic:claude-opus-5-5", input_price_per_million: 5.0, output_price_per_million: 25.0, cached_price_per_million: 0.5 },
+			{ model_key: "anthropic:claude-sonnet-5-5", input_price_per_million: 3.0, output_price_per_million: 15.0, cached_price_per_million: 0.3 },
+			{ model_key: "anthropic:claude-haiku-5-5", input_price_per_million: 1.0, output_price_per_million: 5.0, cached_price_per_million: 0.1 },
+			{ model_key: "anthropic:claude-fable-5-2", input_price_per_million: 2.0, output_price_per_million: 10.0, cached_price_per_million: 0.2 },
+			{ model_key: "anthropic:claude-opus-5", input_price_per_million: 15.0, output_price_per_million: 75.0, cached_price_per_million: null },
+		];
+		const modelsPayload = [
+			{ model_key: "azure:gpt-6.1-terra", capabilities: ["llm"], supports_tools: true, operational_status: "live" },
+			{ model_key: "anthropic:claude-opus-5-5", capabilities: ["llm"], supports_tools: true, operational_status: "live" },
+			{ model_key: "anthropic:claude-sonnet-5-5", capabilities: ["llm"], supports_tools: true, operational_status: "live" },
+			{ model_key: "anthropic:claude-haiku-5-5", capabilities: ["llm"], supports_tools: true, operational_status: "live" },
+			{ model_key: "anthropic:claude-fable-5-2", capabilities: ["llm"], supports_tools: true, operational_status: "live" },
+		];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) => {
+				const u = String(url);
+				if (u.includes("/v1/pricing")) {
+					return new Response(JSON.stringify(pricingPayload), {
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
+				if (u.includes("/v1/models")) {
+					return new Response(JSON.stringify(modelsPayload), {
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					});
+				}
+				return new Response(null, { status: 404 });
+			}),
+		);
+
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const claudeIds = [
+			"claude-opus-5-5",
+			"claude-sonnet-5-5",
+			"claude-haiku-5-5",
+			"claude-fable-5-2",
+		];
+		await waitFor(() => {
+			const main = document.getElementById("model-select") as HTMLSelectElement;
+			const values = [...main.options].map((option) => option.value);
+			for (const id of claudeIds) {
+				expect(values).toContain(id);
+			}
+		});
+		const main = document.getElementById("model-select") as HTMLSelectElement;
+		const values = [...main.options].map((option) => option.value);
+		expect(values).not.toContain("claude-opus-5");
+
+		fireEvent.change(main, { target: { value: "claude-opus-5-5" } });
+		await waitFor(() => {
+			const saved = JSON.parse(localStorage.getItem("naia-config")!);
+			expect(saved.model).toBe("claude-opus-5-5");
+			expect(saved.llmRoles?.main).toMatchObject({
+				provider: "nextain",
+				model: "claude-opus-5-5",
+			});
+		});
+		const pricingLabel = document.querySelector(".settings-model-selected-label")?.textContent ?? "";
+		expect(pricingLabel).toMatch(/5,000/);
+		expect(pricingLabel).toMatch(/25,000/);
+	});
+});
+
 describe("SettingsTab", () => {
+	it("applies the sole vLLM model after config hydration resets the empty selection", async () => {
+		localStorage.setItem("naia-adk-path", "/tmp/test-adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				onboardingComplete: true,
+				provider: "vllm",
+				model: "",
+				vllmHost: "http://127.0.0.1:8031",
+			}),
+		);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: true,
+				json: async () => ({ data: [{ id: "Qwen3.6-27B-AWQ-INT4" }] }),
+			})),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		await waitFor(() =>
+			expect(screen.getByTestId("model-single")).toHaveTextContent(
+				"Qwen3.6-27B-AWQ-INT4",
+			),
+		);
+		await act(async () => {
+			window.dispatchEvent(new Event("naia-config-changed"));
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+		await waitFor(() => {
+			const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
+			expect(saved.model).toBe("Qwen3.6-27B-AWQ-INT4");
+			expect(saved.llmRoles.main).toMatchObject({
+				provider: "vllm",
+				model: "Qwen3.6-27B-AWQ-INT4",
+			});
+		});
+		vi.unstubAllGlobals();
+	});
+
+	it.each([
+		{ ids: ["only-model"], initial: "", expected: "only-model", hidden: true },
+		{
+			ids: ["whisper-asr", "only-model"],
+			initial: "",
+			expected: "only-model",
+			hidden: true,
+		},
+		{
+			ids: ["first-model", "second-model"],
+			initial: "second-model",
+			expected: "second-model",
+			hidden: false,
+		},
+	])(
+		"saves discovered vLLM selection $expected with $ids",
+		async ({ ids, initial, expected, hidden }) => {
+			localStorage.setItem("naia-adk-path", "/tmp/test-adk");
+			localStorage.setItem(
+				"naia-config",
+				JSON.stringify({
+					onboardingComplete: true,
+					provider: "vllm",
+					model: initial,
+				}),
+			);
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async () => ({
+					ok: true,
+					json: async () => ({ data: ids.map((id) => ({ id })) }),
+				})),
+			);
+			render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			await waitFor(() =>
+				expect(screen.queryByTestId("model-single") !== null).toBe(hidden),
+			);
+			if (hidden)
+				await waitFor(() =>
+					expect(screen.getByTestId("model-single")).toHaveTextContent(
+						expected,
+					),
+				);
+			else
+				await waitFor(() =>
+					expect(document.querySelector("#model-select")).toHaveValue(expected),
+				);
+			fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+			await waitFor(() =>
+				expect(
+					JSON.parse(localStorage.getItem("naia-config") || "{}").llmRoles.main
+						.model,
+				).toBe(expected),
+			);
+		},
+	);
+
 	afterEach(async () => {
 		cleanup();
 		localStorage.clear();
@@ -225,6 +863,7 @@ describe("SettingsTab", () => {
 		secureStoreMock.get.mockResolvedValue(null);
 		vi.unstubAllGlobals();
 		Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+		useCascadeAvatarStore.getState().setLocalFacadeUrl(null);
 		await setLocale("en");
 	});
 
@@ -265,8 +904,11 @@ describe("SettingsTab", () => {
 				model: "qwen3:8b",
 			});
 			await logout();
+			expect(
+				projectAgentMocks.stopOpenCodeProjectAgentSessions,
+			).toHaveBeenCalledTimes(1);
+			await waitFor(() => expect(saved().naiaKey).toBeUndefined());
 			await waitFor(() => expect(nativeSecrets().has("naiaKey")).toBe(false));
-			expect(saved().naiaKey).toBeUndefined();
 			expect(saved().provider).toBe("ollama");
 			expect(saved().model).toBe("qwen3:8b");
 			expect(saved().llmRoles.main).toMatchObject({
@@ -282,8 +924,11 @@ describe("SettingsTab", () => {
 				model: "",
 			});
 			await logout();
+			expect(
+				projectAgentMocks.stopOpenCodeProjectAgentSessions,
+			).toHaveBeenCalledTimes(1);
+			await waitFor(() => expect(saved().naiaKey).toBeUndefined());
 			await waitFor(() => expect(nativeSecrets().has("naiaKey")).toBe(false));
-			expect(saved().naiaKey).toBeUndefined();
 			expect(saved().provider).toBe("");
 			expect(JSON.stringify(saved())).not.toContain('"gemini');
 		});
@@ -304,6 +949,112 @@ describe("SettingsTab", () => {
 		render(<SettingsTab />);
 		expect(screen.getByTestId("profile-naia-login")).toBeInTheDocument();
 		expect(screen.getByTestId("profile-login-naia")).toBeEnabled();
+	});
+
+	it("opens the localized NVA creator from the Avatar tab", async () => {
+		await setLocale("en");
+		mockInvoke.mockResolvedValue([]);
+		render(<SettingsTab />);
+		gotoSettingsTab("avatar");
+
+		const createAvatar = screen.getByRole("button", {
+			name: "Create NVA avatar",
+		});
+		expect(createAvatar).toHaveAttribute("title", "Create NVA avatar");
+		expect(
+			screen.getByText("Make a personal video avatar in Naia Video Studio."),
+		).toBeInTheDocument();
+		fireEvent.click(createAvatar);
+
+		await waitFor(() =>
+			expect(mockOpenUrl).toHaveBeenCalledWith(
+				expect.stringMatching(/\/en\/studio\/nva\/create$/),
+			),
+		);
+	});
+
+	it("R41 shows VRoid Hub for web VRM and the creator for web NVA", async () => {
+		await setLocale("en");
+		setWebAssetsModeForTests(true);
+		mockInvoke.mockResolvedValue([]);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "webllm", model: WEB_LLM_MODEL_ID, avatarProvider: "vrm" }),
+		);
+		try {
+			render(<SettingsTab />);
+			gotoSettingsTab("avatar");
+			const creator = () => screen.queryByRole("button", { name: "Create NVA avatar" });
+			const link = screen.getByRole("link", { name: "VRoid Hub" });
+			expect(link).toHaveAttribute("href", "https://hub.vroid.com/");
+			expect(link).toHaveAttribute("target", "_blank");
+			expect(link).toHaveAttribute("rel", "noopener noreferrer");
+			expect(creator()).not.toBeInTheDocument();
+
+			fireEvent.change(document.querySelector("#avatar-provider")!, {
+				target: { value: "naia-video-avatar" },
+			});
+			expect(creator()).toBeInTheDocument();
+			expect(link).not.toBeInTheDocument();
+		} finally {
+			setWebAssetsModeForTests(null);
+		}
+	});
+
+	it("shows VRoid Hub for desktop VRM, opens via Tauri opener, and hides Create NVA avatar", async () => {
+		await setLocale("en");
+		setWebAssetsModeForTests(false);
+		mockInvoke.mockResolvedValue([]);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ avatarProvider: "vrm" }),
+		);
+		try {
+			render(<SettingsTab />);
+			gotoSettingsTab("avatar");
+			const creator = () =>
+				screen.queryByRole("button", { name: "Create NVA avatar" });
+			const link = screen.getByRole("link", { name: "VRoid Hub" });
+			expect(link).toHaveAttribute("href", "https://hub.vroid.com/");
+			expect(link).toHaveAttribute("target", "_blank");
+			expect(link).toHaveAttribute("rel", "noopener noreferrer");
+			expect(creator()).not.toBeInTheDocument();
+
+			fireEvent.click(link);
+			await waitFor(() =>
+				expect(mockOpenUrl).toHaveBeenCalledWith("https://hub.vroid.com/"),
+			);
+
+			fireEvent.change(document.querySelector("#avatar-provider")!, {
+				target: { value: "naia-video-avatar" },
+			});
+			expect(creator()).toBeInTheDocument();
+			expect(link).not.toBeInTheDocument();
+		} finally {
+			setWebAssetsModeForTests(null);
+		}
+	});
+
+	it("keeps the Avatar tab usable and logs an NVA creator opener failure", async () => {
+		await setLocale("en");
+		mockInvoke.mockResolvedValue([]);
+		mockOpenUrl.mockRejectedValueOnce(new Error("opener unavailable"));
+		const warn = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+		render(<SettingsTab />);
+		gotoSettingsTab("avatar");
+		fireEvent.click(screen.getByRole("button", { name: "Create NVA avatar" }));
+
+		await waitFor(() =>
+			expect(warn).toHaveBeenCalledWith(
+				"SettingsTab",
+				"Failed to open NVA avatar creator",
+				expect.objectContaining({ error: "Error: opener unavailable" }),
+			),
+		);
+		expect(
+			screen.getByRole("button", { name: "Create NVA avatar" }),
+		).toBeInTheDocument();
+		warn.mockRestore();
 	});
 
 	it("loads the Naia credit balance after the StrictMode effect replay", async () => {
@@ -330,11 +1081,66 @@ describe("SettingsTab", () => {
 			</StrictMode>,
 		);
 
-		expect(await screen.findByText(/52041\.39/)).toBeDefined();
+		const balanceEl = await screen.findByText(/52\.04K/);
+		expect(balanceEl).toBeDefined();
+		expect(balanceEl.getAttribute("title")).toContain("52,041.39");
 		expect(mockInvoke).toHaveBeenCalledWith("fetch_naia_balance", {
 			gatewayUrl: expect.any(String),
 			naiaKey: "strict-mode-key",
 		});
+	});
+
+	async function renderConnectedSettings(channel: "steam" | "standard") {
+		resetDistributionChannelForTests();
+		seedSettings({
+			provider: "nextain",
+			model: "gemini-2.5-flash",
+			apiKey: "",
+			naiaKey: "channel-key",
+		});
+		mockInvoke.mockImplementation((command: string) => {
+			if (command === "fetch_naia_balance") {
+				return Promise.resolve({ balance: 5_204_139_000 });
+			}
+			if (command === "get_distribution_channel") {
+				return Promise.resolve(channel);
+			}
+			return Promise.resolve([]);
+		});
+		Object.defineProperty(window, "__TAURI_INTERNALS__", {
+			configurable: true,
+			value: {},
+		});
+		render(<SettingsTab />);
+		await screen.findByText(/52\.04K/);
+		// Let the channel lookup settle before asserting either way.
+		await new Promise((r) => setTimeout(r, 20));
+	}
+
+	it("shows the credit top-up and dashboard buttons on the standard build and calls openUrl on click (#727)", async () => {
+		await renderConnectedSettings("standard");
+		const chargeBtn = screen.queryByText("Charge Credits");
+		const dashboardBtn = screen.queryByText("Dashboard");
+		expect(chargeBtn).not.toBeNull();
+		expect(dashboardBtn).not.toBeNull();
+		mockOpenUrl.mockClear();
+
+		fireEvent.click(chargeBtn!);
+		expect(mockOpenUrl).toHaveBeenCalledWith(
+			expect.stringContaining("/billing"),
+		);
+
+		fireEvent.click(dashboardBtn!);
+		expect(mockOpenUrl).toHaveBeenCalledWith(
+			expect.stringContaining("/dashboard"),
+		);
+	});
+
+	it("hides the credit top-up and dashboard buttons on the Steam build, keeping the balance (#727)", async () => {
+		await renderConnectedSettings("steam");
+		expect(screen.queryByText(/52\.04K/)).not.toBeNull();
+		expect(screen.queryByText("Charge Credits")).toBeNull();
+		expect(screen.queryByText("Dashboard")).toBeNull();
 	});
 
 	it("says the balance lookup failed and offers a way to try again (#575)", async () => {
@@ -497,14 +1303,20 @@ describe("SettingsTab", () => {
 			gotoSettingsTab("general");
 		});
 
-		expect(document.querySelector('[data-settings-tab="general"]')?.className).toContain("settings-tab-btn--active");
+		expect(
+			document.querySelector('[data-settings-tab="general"]')?.className,
+		).toContain("settings-tab-btn--active");
 		// Retired Discord credentials must not reappear in the WebView.
 		expect(document.querySelector('input[type="password"]')).toBeNull();
 	});
 
 	it("renders locale choices in the webview and applies Korean", async () => {
 		seedSettings({ locale: "en" });
-		mockInvoke.mockResolvedValue([]);
+		mockInvoke.mockImplementation((command: string) => {
+			if (command === "read_naia_ui_config") return Promise.resolve("");
+			if (command === "detect_gpu_vram") return Promise.resolve(null);
+			return Promise.resolve(undefined);
+		});
 		render(<SettingsTab />);
 		gotoSettingsTab("general");
 
@@ -515,13 +1327,176 @@ describe("SettingsTab", () => {
 
 		await waitFor(() => expect(picker).toHaveTextContent("한국어"));
 		expect(screen.getByText("언어")).toBeDefined();
-		// Settings keeps the established transaction boundary: the language is
-		// previewed immediately, then persisted with the page's Save action.
+		// The language picker has no Save action in General, so its locale is
+		// persisted immediately with the previewed screen language.
 		expect(
 			JSON.parse(localStorage.getItem("naia-config") ?? "{}"),
 		).toMatchObject({
-			locale: "en",
+			locale: "ko",
 		});
+	});
+
+	it("keeps screen and config locale aligned when the secondary UI file write fails", async () => {
+		localStorage.setItem("naia-adk-path", "/home/user/naia-adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "gemini",
+				model: "gemini-2.5-flash",
+				locale: "ko",
+			}),
+		);
+		mockInvoke.mockImplementation((command: string) => {
+			if (command === "read_naia_ui_config") return Promise.resolve("");
+			if (command === "write_naia_config") return Promise.resolve(undefined);
+			if (command === "write_naia_ui_config")
+				return Promise.reject(new Error("ui disk full"));
+			if (command === "reload_agent_settings")
+				return Promise.resolve({ available: false });
+			if (command === "detect_gpu_vram") return Promise.resolve(null);
+			return Promise.resolve(undefined);
+		});
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		const picker = screen.getByLabelText("Language");
+		fireEvent.click(picker);
+		fireEvent.click(screen.getByRole("button", { name: "English" }));
+		await waitFor(() => expect(picker).toHaveTextContent("English"));
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}").locale).toBe(
+			"en",
+		);
+		const configWrite = mockInvoke.mock.calls.find(
+			([command]) => command === "write_naia_config",
+		);
+		expect(JSON.parse((configWrite?.[1] as { json: string }).json).locale).toBe(
+			"en",
+		);
+	});
+
+	it("uses a synchronous ref guard for two locale changes in one React tick", async () => {
+		localStorage.setItem("naia-adk-path", "/home/user/naia-adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "gemini",
+				model: "gemini-2.5-flash",
+				locale: "ko",
+				llmRoles: { sub: { inherit: "main" } },
+			}),
+		);
+		mockInvoke.mockImplementation((command: string) => {
+			if (command === "read_naia_ui_config") return Promise.resolve("");
+			if (command === "detect_gpu_vram") return Promise.resolve(null);
+			if (command === "reload_agent_settings")
+				return Promise.resolve({ available: false });
+			return Promise.resolve(undefined);
+		});
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		const picker = screen.getByLabelText("Language");
+		fireEvent.click(picker);
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "English" }));
+			fireEvent.click(screen.getByRole("button", { name: "日本語" }));
+		});
+		await waitFor(() => expect(picker).toHaveTextContent("English"));
+		expect(
+			mockInvoke.mock.calls.filter(
+				([command]) => command === "write_naia_config",
+			),
+		).toHaveLength(1);
+		expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}").locale).toBe(
+			"en",
+		);
+	});
+
+	it("keeps a committed locale and exposes retry after a running-agent reload error", async () => {
+		localStorage.setItem("naia-adk-path", "/home/user/naia-adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "gemini",
+				model: "gemini-2.5-flash",
+				locale: "ko",
+				llmRoles: { sub: { inherit: "main" } },
+			}),
+		);
+		let reloadAttempts = 0;
+		mockInvoke.mockImplementation((command: string) => {
+			if (command === "read_naia_ui_config") return Promise.resolve("");
+			if (command === "detect_gpu_vram") return Promise.resolve(null);
+			if (command === "reload_agent_settings") {
+				reloadAttempts += 1;
+				return reloadAttempts === 1
+					? Promise.reject(new Error("agent connection refused"))
+					: Promise.resolve({ available: true });
+			}
+			return Promise.resolve(undefined);
+		});
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		const picker = screen.getByLabelText("Language");
+		fireEvent.click(picker);
+		fireEvent.click(screen.getByRole("button", { name: "English" }));
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("running agent");
+		expect(picker).toHaveTextContent("English");
+		expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}").locale).toBe(
+			"en",
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+		expect(reloadAttempts).toBe(2);
+	});
+
+	it("rejects a locale selection while config hydration is pending", async () => {
+		localStorage.setItem("naia-adk-path", "/home/user/naia-adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "gemini",
+				model: "gemini-2.5-flash",
+				apiKey: "",
+				locale: "en",
+			}),
+		);
+		mockInvoke.mockResolvedValue("");
+		beginNaiaConfigHydration();
+		try {
+			render(<SettingsTab />);
+			gotoSettingsTab("general");
+			expect(screen.getByLabelText("Language")).toBeDisabled();
+			expect(screen.getByLabelText("Language")).toHaveTextContent("English");
+			expect(
+				JSON.parse(localStorage.getItem("naia-config") ?? "{}").locale,
+			).toBe("en");
+			expect(mockInvoke).not.toHaveBeenCalledWith(
+				"write_naia_config",
+				expect.anything(),
+			);
+		} finally {
+			completeNaiaConfigHydration();
+		}
+	});
+
+	it("shows an error instead of dropping a locale when the render cache is empty", async () => {
+		localStorage.setItem("naia-adk-path", "/home/user/naia-adk");
+		localStorage.removeItem("naia-config");
+		mockInvoke.mockResolvedValue("");
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		fireEvent.click(screen.getByLabelText("Language"));
+		fireEvent.click(screen.getByRole("button", { name: "한국어" }));
+
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Could not save settings",
+		);
+		expect(screen.getByLabelText("Language")).toHaveTextContent("English");
+		expect(mockInvoke).not.toHaveBeenCalledWith(
+			"write_naia_config",
+			expect.anything(),
+		);
 	});
 
 	// config(models) 정상화: 구 skill_config directToolCall → 게이트웨이 `GET /v1/pricing` 셸-직결(E1).
@@ -539,8 +1514,8 @@ describe("SettingsTab", () => {
 		// #602: 이 테스트는 게이트웨이 전체 카탈로그(fetchGatewayModelCatalog)가
 		// <provider>:<id> 를 파싱해 해당 그룹에 가격표와 함께 모델을 추가하는 경로를
 		// 본다. 타사 직결 클라우드 공급자(gemini 등)는 제거됐고, 나이아 계정(nextain)
-		// 그룹은 라이브 가격 effect 가 정적 목록으로 다시 채워 카탈로그 추가분을 덮어쓴다.
-		// 그래서 카탈로그가 채우고 이후 덮어쓰이지 않는 잔존 공급자(claude-code-cli, 스킬
+		// 그룹은 카탈로그와 라이브 가격을 병합한다.
+		// 잔존 공급자(claude-code-cli, 스킬
 		// 탭 CLI)로 파싱·가격 렌더를 관찰한다. (나이아 경로 vertexai/azure/upstage/clova →
 		// nextain 그룹핑·가격은 별도 nextain 테스트가 이미 검증한다.)
 		seedSettings({
@@ -561,7 +1536,10 @@ describe("SettingsTab", () => {
 		gotoSettingsTab("brain");
 
 		await vi.waitFor(() => {
-			expect(screen.getByText("test-model-1 ($1.5 / $2.5)")).toBeDefined();
+			const select = document.getElementById("model-select") as HTMLSelectElement;
+			const option = [...select.options].find(item => item.value === "test-model-1");
+			expect(option?.text).toContain("test-model-1");
+			expect(option?.text).not.toContain("$");
 		});
 	});
 
@@ -585,7 +1563,8 @@ describe("SettingsTab", () => {
 		gotoSettingsTab("brain");
 
 		await vi.waitFor(() => {
-			expect(screen.getByText(/gemini-ultra-test/)).toBeDefined();
+			const select = document.getElementById("model-select") as HTMLSelectElement;
+			expect([...select.options].some(option => option.value === "gemini-ultra-test")).toBe(true);
 		});
 	});
 
@@ -606,7 +1585,7 @@ describe("SettingsTab", () => {
 		localStorage.setItem("naia-adk-path", "/home/user/naia-adk");
 		seedSettings({
 			provider: "ollama",
-			model: "",
+			model: "qwen3:8b",
 			apiKey: "",
 		});
 		mockInvoke.mockImplementation((command: string) => {
@@ -631,6 +1610,108 @@ describe("SettingsTab", () => {
 		await waitFor(() =>
 			expect(mockInvoke).toHaveBeenCalledWith("reload_agent_settings"),
 		);
+	});
+
+	it("FR-SM.1: model setting names and guidance exist in all 14 locales", async () => {
+		const locales = ["ar", "bn", "de", "en", "es", "fr", "hi", "id", "ja", "ko", "pt", "ru", "vi", "zh"] as const;
+		const keys = ["settings.mainModel", "settings.smallModel", "settings.smallModelInherit", "settings.smallModelLocal", "settings.smallModelDesktopSelected", "settings.smallModelLocalHint"] as const;
+		for (const locale of locales) {
+			await setLocale(locale);
+			for (const key of keys) expect(t(key), `${locale}: ${key}`).not.toBe(key);
+		}
+	});
+
+	it("FR-SM.1: model details use the selected locale and show the price once", async () => {
+		await setLocale("ko");
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "gpt-6.1-terra", apiKey: "", subLlmProvider: "nextain", subLlmModel: "gpt-5.6-luna" }));
+		mockInvoke.mockResolvedValue([]);
+		stubPricingFetch([{ model_key: "azure:gpt-5.6-luna", input_price_per_million: 0.1, output_price_per_million: 0.5, cached_price_per_million: null }]);
+		render(<SettingsTab />); gotoSettingsTab("brain");
+		await waitFor(() => expect(screen.getByTestId("small-model-selected-label")).toHaveTextContent("100만 토큰당 가격"));
+		const label = screen.getByTestId("small-model-selected-label").textContent!;
+		expect(label.match(/100만 토큰당 가격/g)).toHaveLength(1);
+		expect(label).toContain("입력"); expect(label).toContain("출력"); expect(label).not.toContain("$");
+	});
+
+	it("IT-SM-11: keeps catalog Luna and preserves a legacy memory-only selection across resync", async () => {
+		const legacy = { provider: "nextain", model: "gpt-6.1-terra", memoryLlmProvider: "ollama", memoryLlmModel: "memory-model", memoryLlmBaseUrl: "http://localhost:11434", memoryLlmCredentialRef: "memory-key", memoryEnabled: false };
+		seedSettings(legacy);
+		mockInvoke.mockResolvedValue([]);
+		stubPricingFetch([{ model_key: "azure:gpt-5.6-luna", input_price_per_million: 0.1, output_price_per_million: 0.5, cached_price_per_million: null }]);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const small = screen.getByTestId("small-model-select") as HTMLSelectElement;
+		await waitFor(() => expect([...small.options].some(option => option.value === JSON.stringify(["nextain", "gpt-5.6-luna"]))).toBe(true));
+		await waitFor(() => expect(small.value).toBe(JSON.stringify(["ollama", "memory-model"])));
+		act(() => window.dispatchEvent(new CustomEvent("naia-config-changed")));
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}")).toMatchObject(legacy);
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").subLlmModel).toBeUndefined();
+		fireEvent.change(small, { target: { value: JSON.stringify(["nextain", "gpt-5.6-luna"]) } });
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}")).toMatchObject({ ...legacy, subLlmModel: "gpt-5.6-luna" });
+		act(() => window.dispatchEvent(new CustomEvent("naia-config-changed")));
+		expect(small.value).toBe(JSON.stringify(["nextain", "gpt-5.6-luna"]));
+	});
+
+	it("IT-SM-11: fills only an empty selection and retains an explicit choice on resync", async () => {
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "gpt-6.1-terra", apiKey: "" }));
+		mockInvoke.mockResolvedValue([]);
+		stubPricingFetch([{ model_key: "azure:gpt-5.6-luna", input_price_per_million: 0.1, output_price_per_million: 0.5, cached_price_per_million: null }]);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		await waitFor(() => expect(JSON.parse(localStorage.getItem("naia-config") || "{}").llmRoles.sub).toMatchObject({ model: "gpt-5.6-luna", thinkingLevel: "low" }));
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "gpt-6.1-terra", apiKey: "", subLlmProvider: "nextain", subLlmModel: "chosen" }));
+		act(() => window.dispatchEvent(new CustomEvent("naia-config-changed")));
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").subLlmModel).toBe("chosen");
+	});
+
+	it("NFR-SM.1: exposes keyboard-focusable selectors and the full chosen model label", async () => {
+		seedSettings({ provider: "nextain", model: "gpt-6.1-terra", apiKey: "", naiaKey: "test-key", subLlmProvider: "nextain", subLlmModel: "gpt-5.6-luna" });
+		mockInvoke.mockResolvedValue([]);
+		stubPricingFetch([{ model_key: "azure:gpt-5.6-luna", input_price_per_million: 0.1, output_price_per_million: 0.5, cached_price_per_million: null }]);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		await waitFor(() => expect(document.getElementById("model-select")).toBeEnabled());
+		const main = document.getElementById("model-select") as HTMLSelectElement;
+		const small = screen.getByTestId("small-model-select") as HTMLSelectElement;
+		await waitFor(() => expect([...main.options].some(o => o.value === "solar-pro4")).toBe(true));
+		main.focus(); expect(document.activeElement).toBe(main);
+		fireEvent.keyDown(main, { key: "ArrowDown" });
+		// JSDOM does not perform the native select default action; dispatch the
+		// resulting change separately. Browser keyboard behavior is checked in UI.
+		fireEvent.change(main, { target: { value: "solar-pro4" } });
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").model).toBe("solar-pro4");
+		small.focus(); expect(document.activeElement).toBe(small);
+		fireEvent.keyDown(small, { key: "ArrowDown" });
+		fireEvent.change(small, { target: { value: JSON.stringify(["nextain", "solar-pro4"]) } });
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").subLlmModel).toBe("solar-pro4");
+		await waitFor(() => expect(screen.getByTestId("small-model-selected-label")).toHaveTextContent("Solar Pro 4"));
+	});
+
+	it("excludes Solar Mini from recommendations but offers it in price order", () => {
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "gpt-6.1-terra", apiKey: "" }));
+		mockInvoke.mockResolvedValue([]);
+		stubPricingFetch([]);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const small = screen.getByTestId("small-model-select") as HTMLSelectElement;
+		expect([...small.options].some(option => option.text.includes("Solar Mini"))).toBe(false);
+		fireEvent.change(document.getElementById("small-model-sort")!, { target: { value: "price" } });
+		expect([...small.options].some(option => option.text.includes("Solar Mini"))).toBe(true);
+	});
+
+	it("persists the small model separately and retains memory settings", async () => {
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "gpt-6.1-terra", apiKey: "", llmRoles: { memory: { provider: "ollama", model: "memory-model" } } }));
+		mockInvoke.mockResolvedValue([]);
+		stubPricingFetch([]);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const small = screen.getByTestId("small-model-select") as HTMLSelectElement;
+		expect(document.getElementById("model-select")).toBeTruthy();
+		fireEvent.change(small, { target: { value: JSON.stringify(["ollama", "huihui_ai/qwen3.5-abliterated:4B"]) } });
+		const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(saved.llmRoles.sub).toMatchObject({ provider: "ollama", model: "huihui_ai/qwen3.5-abliterated:4B" });
+		expect(saved.subLlmModel).toBe("huihui_ai/qwen3.5-abliterated:4B");
+		expect(saved.llmRoles.memory.model).toBe("memory-model");
 	});
 
 	it("hides API key input for Naia (nextain) provider", () => {
@@ -673,22 +1754,17 @@ describe("SettingsTab", () => {
 		gotoSettingsTab("brain");
 
 		await screen.findByText(
-			/Price per 1M tokens: Input \$0\.165 · Output \$0\.165/,
+			/Price per 1M tokens: Input 165 credits · Output 165 credits/,
 		);
 		let modelSelect = document.getElementById(
 			"model-select",
 		) as HTMLSelectElement;
 		const labels = [...modelSelect.options].map((option) => option.text);
-		expect(labels).toContain(
-			"Solar Mini (Price per 1M tokens: Input $0.165 / Output $0.165)",
-		);
+		expect(labels).toContain("Solar Mini");
 		expect(labels.some((label) => label.includes("(Naia)"))).toBe(false);
 		expect(labels.some((label) => label.includes("Analysis only"))).toBe(false);
 		expect([...modelSelect.options].map((option) => option.value)).toEqual([
-			"solar-mini",
-			"deepseek-v4-flash",
-			"solar-pro4",
-			"gpt-5.6-luna",
+			"deepseek-v4.1-flash", "gpt-6.1-terra", "gpt-6-luna", "solar-pro4", "gpt-5.6-luna", "motif-3", "deepseek-v4-flash", "solar-mini",
 		]);
 		expect(
 			[...modelSelect.options].map((option) => option.value),
@@ -709,11 +1785,13 @@ describe("SettingsTab", () => {
 		const sortSelect = screen.getByTestId(
 			"model-sort-mode",
 		) as HTMLSelectElement;
-		expect(sortSelect.value).toBe("price");
+		expect(sortSelect.value).toBe("recommended");
 		expect([...sortSelect.options].map((option) => option.value)).toEqual([
-			"price",
+			"recommended", "price",
 			"performance",
 		]);
+		fireEvent.change(sortSelect, { target: { value: "price" } });
+		modelSelect = document.getElementById("model-select") as HTMLSelectElement;
 		expect(screen.getByTestId("model-price-sort-basis").textContent).toContain(
 			"3 uncached input tokens",
 		);
@@ -772,37 +1850,222 @@ describe("SettingsTab", () => {
 				output_price_per_million: 0.165,
 				cached_price_per_million: null,
 			},
+			{
+				model_key: "motif:motif-3",
+				input_price_per_million: 0.26,
+				output_price_per_million: 1.04,
+				cached_price_per_million: 0.052,
+			},
 		]);
 
 		render(<SettingsTab />);
 		gotoSettingsTab("brain");
 		await screen.findByText(/Price per 1M tokens/, { selector: "span" });
+		// Solar Mini is available under price ordering, rather than recommended.
+		fireEvent.change(screen.getByTestId("model-sort-mode"), { target: { value: "price" } });
 
 		const modelSelect = document.getElementById(
 			"model-select",
 		) as HTMLSelectElement;
 		const labels = [...modelSelect.options].map((o) => o.text);
-		expect(
-			labels.some(
-				(l) =>
-					l.includes("Solar Pro 4") &&
-					l.includes("$0.330") &&
-					l.includes("$1.320"),
-			),
-		).toBe(true);
-		expect(
-			labels.some(
-				(l) =>
-					l.includes("Solar Mini") &&
-					l.includes("$0.165") &&
-					l.includes("$0.165"),
-			),
-		).toBe(true);
+		expect(labels).toEqual(expect.arrayContaining(["Solar Pro 4", "Solar Mini", "Motif 3"]));
+		for (const [value, price] of [["solar-pro4", "330 credits"], ["solar-mini", "165 credits"], ["motif-3", "260 credits"]]) {
+			fireEvent.change(modelSelect, { target: { value } });
+			expect(screen.getByText(new RegExp(price))).toBeDefined();
+		}
 		expect(labels.some((l) => l.includes("HCX-007"))).toBe(false);
 		const values = [...modelSelect.options].map((o) => o.value);
 		expect(values).toContain("solar-pro4");
 		expect(values).toContain("solar-mini");
+		expect(values).toContain("motif-3");
 		expect(values).not.toContain("HCX-007");
+	});
+
+	it("preserves Naia live pricing on initial open regardless of catalog/pricing completion order", async () => {
+		await setLocale("ko");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "nextain",
+				model: "motif-3",
+				apiKey: "",
+				locale: "ko",
+			}),
+		);
+		mockInvoke.mockResolvedValue([]);
+
+		const pricingPayload = [
+			{
+				model_key: "azure:deepseek-v4-flash",
+				input_price_per_million: 0.209,
+				output_price_per_million: 0.561,
+				cached_price_per_million: null,
+			},
+			{
+				model_key: "upstage:solar-pro4",
+				input_price_per_million: 0.33,
+				output_price_per_million: 1.32,
+				cached_price_per_million: 0.066,
+			},
+			{
+				model_key: "upstage:solar-mini",
+				input_price_per_million: 0.165,
+				output_price_per_million: 0.165,
+				cached_price_per_million: null,
+			},
+			{
+				model_key: "motif:motif-3",
+				input_price_per_million: 0.26,
+				output_price_per_million: 1.04,
+				cached_price_per_million: 0.052,
+			},
+		];
+
+		const modelsPayload = [
+			{
+				model_key: "deepseek-v4-flash",
+				capabilities: ["llm"],
+				supports_tools: true,
+			},
+			{ model_key: "solar-pro4", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "solar-mini", capabilities: ["llm"], supports_tools: true },
+			{ model_key: "motif-3", capabilities: ["llm"], supports_tools: true },
+			{
+				model_key: "gpt-5.6-luna",
+				capabilities: ["llm"],
+				supports_tools: true,
+			},
+		];
+
+		function makeDeferred<T>() {
+			let resolve!: (val: T) => void;
+			const promise = new Promise<T>((r) => {
+				resolve = r;
+			});
+			return { promise, resolve };
+		}
+
+		// Case 1: Pricing response (2nd /v1/pricing call + /v1/models) resolves BEFORE catalog response (1st /v1/pricing call)
+		const catalogResp1 = makeDeferred<{
+			ok: boolean;
+			json: () => Promise<unknown>;
+		}>();
+		const pricingResp1 = makeDeferred<{
+			ok: boolean;
+			json: () => Promise<unknown>;
+		}>();
+		const modelsResp1 = makeDeferred<{
+			ok: boolean;
+			json: () => Promise<unknown>;
+		}>();
+		let pricingCalls1 = 0;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn((url: string) => {
+				const u = String(url);
+				if (u.includes("/v1/pricing")) {
+					pricingCalls1 += 1;
+					return pricingCalls1 === 1
+						? catalogResp1.promise
+						: pricingResp1.promise;
+				}
+				if (u.includes("/v1/models")) {
+					return modelsResp1.promise;
+				}
+				return Promise.resolve({ ok: false, json: async () => [] });
+			}),
+		);
+
+		const { unmount } = render(<SettingsTab />);
+		gotoSettingsTab("brain");
+
+		// Resolve pricing + models first
+		await act(async () => {
+			pricingResp1.resolve({ ok: true, json: async () => pricingPayload });
+			modelsResp1.resolve({
+				ok: true,
+				json: async () => modelsPayload,
+			});
+		});
+
+		// Then resolve catalog (fetchGatewayModelCatalog)
+		await act(async () => {
+			catalogResp1.resolve({ ok: true, json: async () => pricingPayload });
+		});
+
+		await waitFor(() => {
+			const modelSelect = document.getElementById(
+				"model-select",
+			) as HTMLSelectElement;
+		expect([...modelSelect.options].map(o => o.text)).toContain("Motif 3");
+			expect(screen.getByText(/입력 260 크레딧 · 출력 1\.04K 크레딧/)).toBeDefined();
+		});
+		expect(screen.queryByText("가격 정보를 불러올 수 없습니다.")).toBeNull();
+		expect(
+			screen.getByText(/입력 260 크레딧 · 출력 1\.04K 크레딧/),
+		).toBeDefined();
+
+		unmount();
+
+		// Case 2: Catalog response resolves BEFORE pricing response
+		const catalogResp2 = makeDeferred<{
+			ok: boolean;
+			json: () => Promise<unknown>;
+		}>();
+		const pricingResp2 = makeDeferred<{
+			ok: boolean;
+			json: () => Promise<unknown>;
+		}>();
+		const modelsResp2 = makeDeferred<{
+			ok: boolean;
+			json: () => Promise<unknown>;
+		}>();
+		let pricingCalls2 = 0;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn((url: string) => {
+				const u = String(url);
+				if (u.includes("/v1/pricing")) {
+					pricingCalls2 += 1;
+					return pricingCalls2 === 1
+						? catalogResp2.promise
+						: pricingResp2.promise;
+				}
+				if (u.includes("/v1/models")) {
+					return modelsResp2.promise;
+				}
+				return Promise.resolve({ ok: false, json: async () => [] });
+			}),
+		);
+
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+
+		// Resolve catalog first
+		await act(async () => {
+			catalogResp2.resolve({ ok: true, json: async () => pricingPayload });
+		});
+
+		// Then resolve pricing + models
+		await act(async () => {
+			pricingResp2.resolve({ ok: true, json: async () => pricingPayload });
+			modelsResp2.resolve({
+				ok: true,
+				json: async () => modelsPayload,
+			});
+		});
+
+		await waitFor(() => {
+			const modelSelect = document.getElementById(
+				"model-select",
+			) as HTMLSelectElement;
+		expect([...modelSelect.options].map(o => o.text)).toContain("Motif 3");
+			expect(screen.getByText(/입력 260 크레딧 · 출력 1\.04K 크레딧/)).toBeDefined();
+		});
+		expect(screen.queryByText("가격 정보를 불러올 수 없습니다.")).toBeNull();
+		expect(
+			screen.getByText(/입력 260 크레딧 · 출력 1\.04K 크레딧/),
+		).toBeDefined();
 	});
 
 	it("replaces a stale unavailable Naia selection with the first usable priced model", async () => {
@@ -814,6 +2077,12 @@ describe("SettingsTab", () => {
 		});
 		mockInvoke.mockResolvedValue([]);
 		stubPricingFetch([
+			{
+				model_key: "azure:gpt-6-luna",
+				input_price_per_million: 0.11,
+				output_price_per_million: 0.55,
+				cached_price_per_million: null,
+			},
 			{
 				model_key: "azure:deepseek-v4-flash",
 				input_price_per_million: 0.209,
@@ -829,7 +2098,7 @@ describe("SettingsTab", () => {
 			const modelSelect = document.getElementById(
 				"model-select",
 			) as HTMLSelectElement;
-			expect(modelSelect.value).toBe("deepseek-v4-flash");
+			expect(modelSelect.value).toBe("gpt-6-luna");
 			expect(
 				[...modelSelect.options].map((option) => option.value),
 			).not.toContain("claude-opus-5");
@@ -886,6 +2155,124 @@ describe("SettingsTab", () => {
 		});
 	});
 
+	it("UT-SM-04: shows xhigh and does not copy it to a different model", async () => {
+		seedSettings({ provider: "nextain", model: "gpt-6.1-terra", apiKey: "", naiaKey: "test-key", llmRoles: { main: { provider: "nextain", model: "gpt-6.1-terra", thinkingLevel: "xhigh" }, sub: { inherit: "main" } } });
+		mockInvoke.mockResolvedValue([]);
+		stubPricingFetch([]);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		await waitFor(() => expect(document.getElementById("model-select")).toBeEnabled());
+		expect(screen.getByTestId("thinking-level-xhigh")).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByTestId("thinking-level-xhigh")).toHaveTextContent(/매우 높음|Very High/);
+		fireEvent.change(document.getElementById("model-select")!, { target: { value: "solar-pro4" } });
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").llmRoles.main).toMatchObject({ model: "solar-pro4" });
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").llmRoles.main.thinkingLevel).toBeUndefined();
+		fireEvent.click(screen.getByTestId("thinking-level-low"));
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").llmRoles.main.thinkingLevel).toBe("low");
+		fireEvent.change(document.getElementById("model-select")!, { target: { value: "gpt-6.1-terra" } });
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").llmRoles.main.thinkingLevel).toBe("xhigh");
+		expect(screen.getByTestId("thinking-level-xhigh")).toHaveAttribute("aria-checked", "true");
+		fireEvent.change(document.getElementById("model-select")!, { target: { value: "solar-pro4" } });
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").llmRoles.main.thinkingLevel).toBe("low");
+	});
+
+	it("UT-SM-04: delayed catalog fills a fresh blank main with Terra xhigh", async () => {
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "", model: "", apiKey: "" }));
+		mockInvoke.mockResolvedValue([]);
+		stubPricingFetch([{ model_key: "azure:gpt-6.1-terra", input_price_per_million: 1, output_price_per_million: 2, cached_price_per_million: null }]);
+		render(<SettingsTab />);
+		await waitFor(() => expect(JSON.parse(localStorage.getItem("naia-config") || "{}").llmRoles.main).toMatchObject({ provider: "nextain", model: "gpt-6.1-terra", thinkingLevel: "xhigh" }));
+	});
+
+	it("IT-SM-14: defaults button and online merge retain legacy memory after catalog and notification", async () => {
+		localStorage.setItem("naia-adk-path", "C:\\Users\\Public\\naia-adk");
+		const legacy = { provider: "nextain", model: "gpt-6.1-terra", memoryLlmProvider: "ollama", memoryLlmModel: "memory-model", memoryLlmBaseUrl: "http://localhost:11434", memoryLlmCredentialRef: "ref", memoryEnabled: false };
+		seedSettings({ ...legacy, naiaKey: "test-key" });
+		mockInvoke.mockResolvedValue([]);
+		vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+			const u = String(url);
+			if (u.includes("/v1/pricing")) return { ok: true, json: async () => [{ model_key: "azure:gpt-5.6-luna", input_price_per_million: 0.1, output_price_per_million: 0.5, cached_price_per_million: null }] };
+			if (u.includes("api/gateway/config")) return { ok: true, json: async () => ({ config: { userName: "Online name" } }) };
+			if (u.includes("balance")) return { ok: true, json: async () => ({ credits: 10 }) };
+			return { ok: false, json: async () => [] };
+		}));
+		render(<SettingsTab />);
+		await waitFor(() => expect(eventListeners.get("naia_auth_complete")).toBeDefined());
+		gotoSettingsTab("brain");
+		await waitFor(() => expect((screen.getByTestId("small-model-select") as HTMLSelectElement).value).toBe(JSON.stringify(["ollama", "memory-model"])));
+		gotoSettingsTab("profile");
+		fireEvent.click(await screen.findByTestId("slot-apply-defaults"));
+		act(() => window.dispatchEvent(new CustomEvent("naia-config-changed")));
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}")).toMatchObject(legacy);
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").subLlmModel).toBeUndefined();
+		await act(async () => { await eventListeners.get("naia_auth_complete")?.({ payload: { naiaKey: "test-key", naiaUserId: "test-user" } }); });
+		fireEvent.click(await screen.findByRole("button", { name: "Use Online" }));
+		act(() => window.dispatchEvent(new CustomEvent("naia-config-changed")));
+		const merged = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(merged).toMatchObject({ ...legacy, userName: "Online name" });
+		expect(merged.subLlmModel).toBeUndefined();
+		expect(merged.naiaKey).toBeUndefined();
+		expect(nativeSecrets().get("naiaKey")).toBe("test-key");
+	});
+
+	it("IT-SM-14: Naia login preserves an explicitly selected main and legacy memory model", async () => {
+		localStorage.setItem("naia-adk-path", "C:\\Users\\Public\\naia-adk");
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "ollama", model: "local-explicit", apiKey: "", memoryLlmProvider: "ollama", memoryLlmModel: "memory-model" }));
+		mockInvoke.mockResolvedValue([]);
+		stubPricingFetch([{ model_key: "azure:gpt-5.6-luna", input_price_per_million: 0.1, output_price_per_million: 0.5, cached_price_per_million: null }]);
+		render(<SettingsTab />);
+		await vi.waitFor(() => expect(eventListeners.get("naia_auth_complete")).toBeDefined());
+		await act(async () => { await eventListeners.get("naia_auth_complete")?.({ payload: { naiaKey: "test-key", naiaUserId: "test-user" } }); });
+		const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(saved).toMatchObject({ provider: "ollama", model: "local-explicit", memoryLlmProvider: "ollama", memoryLlmModel: "memory-model" });
+		expect(saved.subLlmModel).toBeUndefined();
+	});
+	it("records a successful settings login after balance lookup without a browser failure", async () => {
+		localStorage.setItem("naia-adk-path", "C:\\Users\\Public\\naia-adk");
+		mockInvoke.mockResolvedValue([]);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: () => Promise.resolve({ credits: 10 }),
+			}),
+		);
+		const choice = vi
+			.spyOn(usage, "choice")
+			.mockReturnValue({ enabled: true, epoch: "test" });
+		const record = vi.spyOn(usage, "record").mockImplementation(() => {});
+		render(<SettingsTab />);
+		await waitFor(() =>
+			expect(eventListeners.get("naia_auth_complete")).toBeDefined(),
+		);
+		fireEvent.click(screen.getByTestId("profile-login-naia"));
+		await waitFor(() =>
+			expect(record).toHaveBeenCalledWith(
+				"login.browser.start",
+				"settings",
+				expect.anything(),
+			),
+		);
+		await act(async () => {
+			await eventListeners.get("naia_auth_complete")?.({
+				payload: { naiaKey: "gw-test-key" },
+			});
+		});
+		expect(record).toHaveBeenCalledWith(
+			"login.credentials.saved",
+			"settings",
+			expect.anything(),
+		);
+		expect(record).not.toHaveBeenCalledWith(
+			"login.attempt.fail",
+			"settings",
+			expect.anything(),
+		);
+		choice.mockRestore();
+		record.mockRestore();
+	});
+
 	it("persists Naia auth callback even when no config exists yet", async () => {
 		localStorage.setItem("naia-adk-path", "C:\\Users\\Public\\naia-adk");
 		mockInvoke.mockResolvedValue([]);
@@ -911,10 +2298,13 @@ describe("SettingsTab", () => {
 				payload: { naiaKey: "gw-test-key", naiaUserId: "user-123" },
 			});
 		});
+		expect(
+			projectAgentMocks.stopOpenCodeProjectAgentSessions,
+		).toHaveBeenCalledTimes(1);
 
 		const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
 		expect(saved.provider).toBe("nextain");
-		expect(saved.model).toBeTruthy();
+		expect(saved.model).toBe("");
 		expect(saved.apiKey).toBeUndefined();
 		expect(saved.naiaKey).toBeUndefined();
 		expect(nativeSecrets().get("naiaKey")).toBe("gw-test-key");
@@ -944,7 +2334,45 @@ describe("SettingsTab", () => {
 		window.removeEventListener("naia_auth_ready", authReady);
 	});
 
-	it("replaces a stale Gemini main role when logging in to Naia from Settings", async () => {
+	it("continues Naia login when OpenCode sessions fail to stop", async () => {
+		localStorage.setItem("naia-adk-path", "C:\\Users\\Public\\naia-adk");
+		mockInvoke.mockResolvedValue([]);
+		projectAgentMocks.stopOpenCodeProjectAgentSessions.mockRejectedValueOnce(
+			new Error("stop failed"),
+		);
+		const authReady = vi.fn();
+		window.addEventListener("naia_auth_ready", authReady);
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({
+				ok: true,
+				status: 200,
+				json: () => Promise.resolve({ credits: 10 }),
+			}),
+		);
+
+		render(<SettingsTab />);
+
+		await vi.waitFor(() => {
+			expect(eventListeners.get("naia_auth_complete")).toBeDefined();
+		});
+
+		await act(async () => {
+			await eventListeners.get("naia_auth_complete")?.({
+				payload: { naiaKey: "gw-test-key", naiaUserId: "user-123" },
+			});
+		});
+
+		expect(secureStoreMock.set).toHaveBeenCalledWith("naiaKey", "gw-test-key");
+		expect(
+			JSON.parse(localStorage.getItem("naia-config") || "{}").naiaKey,
+		).toBeUndefined();
+		expect(nativeSecrets().get("naiaKey")).toBe("gw-test-key");
+		expect(authReady).toHaveBeenCalledTimes(1);
+		window.removeEventListener("naia_auth_ready", authReady);
+	});
+
+	it("preserves a configured Gemini main role when logging in to Naia from Settings", async () => {
 		localStorage.setItem("naia-adk-path", "C:\\Users\\Public\\naia-adk");
 		seedSettings({
 			provider: "gemini",
@@ -974,13 +2402,16 @@ describe("SettingsTab", () => {
 				payload: { naiaKey: "gw-test-key", naiaUserId: "user-123" },
 			});
 		});
+		expect(
+			projectAgentMocks.stopOpenCodeProjectAgentSessions,
+		).toHaveBeenCalledTimes(1);
 
 		const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
-		expect(saved.provider).toBe("nextain");
-		expect(saved.model).toBe("deepseek-v4-flash");
+		expect(saved.provider).toBe("gemini");
+		expect(saved.model).toBe("gemini-3.5-flash");
 		expect(saved.llmRoles.main).toEqual({
-			provider: "nextain",
-			model: "deepseek-v4-flash",
+			provider: "gemini",
+			model: "gemini-3.5-flash",
 		});
 		expect(saved.llmRoles.sub).toEqual({
 			provider: "openai",
@@ -988,8 +2419,8 @@ describe("SettingsTab", () => {
 		});
 		expect(chatServiceMocks.activateNaiaLlm).toHaveBeenCalledWith(
 			"gw-test-key",
-			"nextain",
-			"deepseek-v4-flash",
+			"gemini",
+			"gemini-3.5-flash",
 		);
 	});
 
@@ -1019,12 +2450,17 @@ describe("SettingsTab", () => {
 		render(<SettingsTab />);
 		gotoSettingsTab("voice");
 
-		expect(await screen.findByTestId("voice-status-summary")).toBeInTheDocument();
+		expect(
+			await screen.findByTestId("voice-status-summary"),
+		).toBeInTheDocument();
 		expect(
 			screen.queryByText("STT model download and selection required."),
 		).toBeNull();
-		fireEvent.click(document.getElementById("tts-toggle") as HTMLInputElement);
+		// Persisted `true` is honored on mount (voice defaults ON): the ready
+		// notice shows without toggling. Toggling off hides it again.
 		expect(screen.getByText("Voice chat ready!")).toBeInTheDocument();
+		fireEvent.click(document.getElementById("tts-toggle") as HTMLInputElement);
+		expect(screen.queryByText("Voice chat ready!")).toBeNull();
 	});
 
 	it("still requires a local model for offline STT providers", async () => {
@@ -1329,12 +2765,21 @@ describe("SettingsTab", () => {
 		const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
 		expect(saved.llmRoles).toEqual(
 			expect.objectContaining({
-				main: expect.objectContaining({ provider: "codex", model: "gpt-5.6-sol" }),
+				main: expect.objectContaining({
+					provider: "codex",
+					model: "gpt-5.6-sol",
+				}),
 			}),
 		);
 	});
 
-	it.each(["deepseek-v4-flash", "solar-pro4", "solar-mini", "gpt-5.6-luna"])(
+	it.each([
+		"deepseek-v4-flash",
+		"solar-pro4",
+		"solar-mini",
+		"motif-3",
+		"gpt-5.6-luna",
+	])(
 		"keeps the live Naia-account model %s selectable and persisted",
 		async (modelId) => {
 			seedSettings({
@@ -1347,7 +2792,7 @@ describe("SettingsTab", () => {
 			render(<SettingsTab />);
 			gotoSettingsTab("brain");
 			const select = screen.getByRole("combobox", {
-				name: /model/i,
+				name: "Main model",
 			}) as HTMLSelectElement;
 			expect([...select.options].map((option) => option.value)).toContain(
 				modelId,
@@ -1453,8 +2898,10 @@ describe("SettingsTab", () => {
 			target: { value: "naia-video-avatar" },
 		});
 
+		await waitFor(() => expect(
+			JSON.parse(localStorage.getItem("naia-config") || "{}").avatarProvider,
+		).toBe("naia-video-avatar"));
 		const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
-		expect(saved.avatarProvider).toBe("naia-video-avatar");
 		expect(saved.nvaModel).toBeTruthy();
 		expect(saved.cascadeRuntimeUrl).toBeUndefined();
 		expect(saved.local8gFocus).toBeUndefined();
@@ -1560,12 +3007,15 @@ describe("SettingsTab", () => {
 		expect(screen.getByText(/입력해주세요|enter.*api/i)).toBeDefined();
 	});
 
-	it("shows the native reload failure instead of a saved badge", async () => {
+	it("keeps a saved config when the Agent is stopped during reload", async () => {
 		localStorage.setItem("naia-adk-path", "/home/user/naia-adk");
 		seedSettings({ provider: "codex", model: "gpt-5.4" });
 		mockInvoke.mockImplementation((command: string) => {
 			if (command === "reload_agent_settings") {
-				return Promise.reject(new Error("memory reload rejected"));
+				return Promise.resolve({
+					available: false,
+					memoryStatus: "next_start",
+				});
 			}
 			if (command === "read_naia_ui_config") return Promise.resolve("{}");
 			return Promise.resolve([]);
@@ -1575,10 +3025,14 @@ describe("SettingsTab", () => {
 		gotoSettingsTab("brain");
 		fireEvent.click(document.querySelector(".settings-save-btn")!);
 
-		expect(await screen.findByText(/memory reload rejected/)).toBeDefined();
-		expect(
-			document.querySelector(".settings-save-btn")?.textContent,
-		).not.toMatch(/Saved/i);
+		await waitFor(() =>
+			expect(mockInvoke).toHaveBeenCalledWith(
+				"write_naia_config",
+				expect.objectContaining({ adkPath: "/home/user/naia-adk" }),
+			),
+		);
+		expect(mockInvoke).toHaveBeenCalledWith("reload_agent_settings");
+		expect(screen.queryByText(/memory reload rejected/)).toBeNull();
 	});
 
 	it("shows a reset failure on the general tab", async () => {
@@ -1602,6 +3056,180 @@ describe("SettingsTab", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent(
 			"settings files are locked",
 		);
+	});
+
+	it("clears OPFS + config, marks pending onboarding, and reloads when Reset is clicked in Web mode", async () => {
+		setWebAssetsModeForTests(true);
+		const fs = createMemoryWebFs();
+		setWebFsForTests(fs);
+		await fs.writeBytes(
+			"naia-adk/naia-settings/config.json",
+			JSON.stringify({ onboardingComplete: true, userName: "WebUser" }),
+		);
+		localStorage.setItem("naia-adk-path", "opfs://naia-adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ onboardingComplete: true, userName: "WebUser" }),
+		);
+		localStorage.setItem("naia-remote-key", "naia-web-key");
+
+		const reloadSpy = vi.fn();
+		const originalLocation = window.location;
+		Object.defineProperty(window, "location", {
+			configurable: true,
+			value: { ...originalLocation, reload: reloadSpy },
+		});
+
+		try {
+			render(<SettingsTab />);
+			gotoSettingsTab("general");
+			fireEvent.click(
+				document.querySelector(".settings-danger-zone .settings-reset-btn")!,
+			);
+			fireEvent.click(
+				document.querySelector(".reset-confirm-app .settings-reset-btn")!,
+			);
+
+			await waitFor(() => expect(reloadSpy).toHaveBeenCalledTimes(1));
+			expect(await fs.exists("naia-adk/naia-settings/config.json")).toBe(false);
+			expect(localStorage.getItem("naia-config")).toBeNull();
+			expect(localStorage.getItem("naia-remote-key")).toBe("naia-web-key");
+			expect(hasWebResetPendingOnboarding()).toBe(true);
+			expect(screen.queryByRole("alert")).toBeNull();
+		} finally {
+			Object.defineProperty(window, "location", {
+				configurable: true,
+				value: originalLocation,
+			});
+			setWebAssetsModeForTests(null);
+			setWebFsForTests(null);
+			sessionStorage.clear();
+		}
+	});
+});
+
+// ── UC-UI-FONT-SCALE-20261105: 글자 크기 ─────────────────────────────────────
+
+describe("SettingsTab — UI font scale (UC-UI-FONT-SCALE-20261105)", () => {
+	afterEach(async () => {
+		cleanup();
+		localStorage.clear();
+		vi.clearAllMocks();
+		document.documentElement.style.removeProperty("--ui-font-scale");
+		delete document.documentElement.dataset.uiFontScale;
+		await setLocale("en");
+	});
+
+	function fontScaleRadios() {
+		const group = screen.getByRole("radiogroup", { name: "Font size" });
+		return Array.from(
+			group.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
+		);
+	}
+
+	it("defaults to Normal when nothing is stored", () => {
+		mockInvoke.mockResolvedValue([]);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "gemini", model: "gemini-2.5-flash" }),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		const radios = fontScaleRadios();
+		expect(radios.map((radio) => radio.textContent)).toEqual([
+			"Small",
+			"Normal",
+			"Large",
+			"Extra large",
+		]);
+		const checked = radios.filter(
+			(radio) => radio.getAttribute("aria-checked") === "true",
+		);
+		expect(checked.map((radio) => radio.textContent)).toEqual(["Normal"]);
+		// roving tabindex: only the selected option is in the tab order
+		expect(radios.map((radio) => radio.tabIndex)).toEqual([-1, 0, -1, -1]);
+	});
+
+	it("shows the persisted choice and treats an unknown value as Normal", () => {
+		mockInvoke.mockResolvedValue([]);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "gemini", uiFontScale: "large" }),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		expect(screen.getByTestId("ui-font-scale-large")).toHaveAttribute(
+			"aria-checked",
+			"true",
+		);
+		cleanup();
+
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "gemini", uiFontScale: "gigantic" }),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		expect(screen.getByTestId("ui-font-scale-normal")).toHaveAttribute(
+			"aria-checked",
+			"true",
+		);
+	});
+
+	it("applies immediately and saves without the Save button", () => {
+		mockInvoke.mockResolvedValue([]);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "gemini", model: "gemini-2.5-flash" }),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		fireEvent.click(screen.getByTestId("ui-font-scale-xlarge"));
+
+		const root = document.documentElement;
+		expect(root.style.getPropertyValue("--ui-font-scale")).toBe("1.5");
+		expect(root.dataset.uiFontScale).toBe("xlarge");
+		const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(saved.uiFontScale).toBe("xlarge");
+		// other settings survive the immediate save
+		expect(saved.model).toBe("gemini-2.5-flash");
+		expect(screen.getByTestId("ui-font-scale-xlarge")).toHaveAttribute(
+			"aria-checked",
+			"true",
+		);
+	});
+
+	it("moves the selection with arrow keys and Home/End", () => {
+		mockInvoke.mockResolvedValue([]);
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "gemini" }));
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		const normal = screen.getByTestId("ui-font-scale-normal");
+		normal.focus();
+		fireEvent.keyDown(normal, { key: "ArrowLeft" });
+		const small = screen.getByTestId("ui-font-scale-small");
+		expect(small).toHaveAttribute("aria-checked", "true");
+		expect(document.activeElement).toBe(small);
+		expect(
+			document.documentElement.style.getPropertyValue("--ui-font-scale"),
+		).toBe("0.9");
+
+		fireEvent.keyDown(small, { key: "End" });
+		expect(screen.getByTestId("ui-font-scale-xlarge")).toHaveAttribute(
+			"aria-checked",
+			"true",
+		);
+		fireEvent.keyDown(screen.getByTestId("ui-font-scale-xlarge"), {
+			key: "ArrowRight",
+		});
+		// wraps around
+		expect(screen.getByTestId("ui-font-scale-small")).toHaveAttribute(
+			"aria-checked",
+			"true",
+		);
+		expect(
+			JSON.parse(localStorage.getItem("naia-config") || "{}").uiFontScale,
+		).toBe("small");
 	});
 });
 
@@ -2704,7 +4332,8 @@ describe("SettingsTab — memory tab (#298)", () => {
 				payload: {
 					phase: "failed",
 					step: "failed",
-					label: "Naia Host TensorRT runtime exited before readiness (exit code 1). See C:/naia-test-home/logs/voxcpm2-stderr.log",
+					label:
+						"Naia Host TensorRT runtime exited before readiness (exit code 1). See C:/naia-test-home/logs/voxcpm2-stderr.log",
 					percent: 0,
 				},
 			});
@@ -2776,6 +4405,195 @@ describe("SettingsTab — memory tab (#298)", () => {
 			});
 		});
 	});
+
+	it("persists Edge-to-local selection while the local engine is already running", async () => {
+		localStorage.setItem("naia-adk-path", "D:\\test-adk");
+		seedSettings({
+			provider: "nextain",
+			model: "gemini-3.5-flash",
+			naiaKey: "test-key",
+			ttsProvider: "edge",
+			ttsEnabled: false,
+			localVoiceEnabled: false,
+			vllmTtsHost: "https://voice.example.test/tts",
+		});
+		useCascadeAvatarStore
+			.getState()
+			.setLocalFacadeUrl("https://voice.example.test/facade");
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: true,
+				json: async () => ({
+					ok: true,
+					tts: true,
+					avatar: true,
+					tts_enabled: true,
+					avatar_enabled: true,
+				}),
+			})),
+		);
+		mockInvoke.mockImplementation((command: string) => {
+			if (command === "detect_gpu_vram") return Promise.resolve(8);
+			if (command === "voxcpm2_status") return Promise.resolve(true);
+			if (command === "voxcpm2_installation_status")
+				return Promise.resolve({
+					phase: "ready",
+					ready: true,
+					canStart: true,
+					summary: "Local runtime is running.",
+					steps: [],
+				});
+			return Promise.resolve([]);
+		});
+
+		render(<SettingsTab />);
+		gotoSettingsTab("voice");
+		const selector = screen.getByTestId(
+			"gateway-tts-provider",
+		) as HTMLSelectElement;
+		await vi.waitFor(() =>
+			expect(mockInvoke).toHaveBeenCalledWith("voxcpm2_status"),
+		);
+		await act(async () => {
+			await Promise.resolve();
+		});
+		await vi.waitFor(() =>
+			expect(
+				selector.querySelector('option[value="naia-local-voice"]'),
+			).not.toBeDisabled(),
+		);
+		fireEvent.change(selector, { target: { value: "naia-local-voice" } });
+
+		await waitFor(() => {
+			expect(selector.value).toBe("naia-local-voice");
+			const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
+			expect(saved).toMatchObject({
+				ttsProvider: "naia-local-voice",
+				ttsEnabled: true,
+				localVoiceEnabled: true,
+				vllmTtsHost: "https://voice.example.test/tts",
+			});
+		});
+		expect(mockInvoke).toHaveBeenCalledWith(
+			"write_naia_ui_config",
+			expect.objectContaining({
+				json: expect.stringMatching(
+					/"ttsEnabled": true[\s\S]*"ttsProvider": "naia-local-voice"/,
+				),
+			}),
+		);
+		const manifestWrite = mockInvoke.mock.calls
+			.filter(([command]) => command === "write_slots_manifest")
+			.at(-1);
+		const manifest = JSON.parse(manifestWrite?.[1]?.json as string);
+		expect(manifest.slots.tts.provider).toBe("naia-local-voice");
+		expect(mockInvoke).not.toHaveBeenCalledWith(
+			"start_voxcpm2",
+			expect.anything(),
+		);
+	});
+
+	it.each(["write_naia_config", "write_slots_manifest"] as const)(
+		"restores the prior voice selection if %s fails while the engine is running",
+		async (failedCommand) => {
+			localStorage.setItem("naia-adk-path", "D:\\test-adk");
+			seedSettings({
+				provider: "nextain",
+				model: "gemini-3.5-flash",
+				naiaKey: "test-key",
+				ttsProvider: "edge",
+				ttsEnabled: false,
+				localVoiceEnabled: false,
+				vllmTtsHost: "https://voice.example.test/tts",
+			});
+			useCascadeAvatarStore
+				.getState()
+				.setLocalFacadeUrl("https://voice.example.test/facade");
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async () => ({
+					ok: true,
+					json: async () => ({
+						ok: true,
+						tts: true,
+						avatar: true,
+						tts_enabled: true,
+						avatar_enabled: true,
+					}),
+				})),
+			);
+			let failNextWrite = false;
+			let failedOnce = false;
+			let matchingWriteCount = 0;
+			mockInvoke.mockImplementation((command: string) => {
+				if (command === "detect_gpu_vram") return Promise.resolve(8);
+				if (command === "voxcpm2_status") return Promise.resolve(true);
+				if (command === "voxcpm2_installation_status")
+					return Promise.resolve({
+						phase: "ready",
+						ready: true,
+						canStart: true,
+						summary: "Local runtime is running.",
+						steps: [],
+					});
+				if (failNextWrite && command === failedCommand) {
+					matchingWriteCount += 1;
+					// writeNaiaConfig also attempts a best-effort manifest sync; fail
+					// the explicit SettingsTab manifest write after that attempt.
+					const failureAttempt =
+						failedCommand === "write_slots_manifest" ? 2 : 1;
+					if (matchingWriteCount === failureAttempt) {
+						failedOnce = true;
+						return Promise.reject(new Error("config persistence failed"));
+					}
+				}
+				return Promise.resolve([]);
+			});
+
+			render(<SettingsTab />);
+			gotoSettingsTab("voice");
+			const selector = screen.getByTestId(
+				"gateway-tts-provider",
+			) as HTMLSelectElement;
+			await vi.waitFor(() =>
+				expect(mockInvoke).toHaveBeenCalledWith("voxcpm2_status"),
+			);
+			await vi.waitFor(() =>
+				expect(
+					selector.querySelector('option[value="naia-local-voice"]'),
+				).not.toBeDisabled(),
+			);
+			failNextWrite = true;
+			fireEvent.change(selector, { target: { value: "naia-local-voice" } });
+
+			await waitFor(() => {
+				const saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
+				expect(failedOnce).toBe(true);
+				expect(selector.value).toBe("edge");
+				expect(saved).toMatchObject({
+					ttsProvider: "edge",
+					ttsEnabled: false,
+					localVoiceEnabled: false,
+					vllmTtsHost: "https://voice.example.test/tts",
+				});
+				expect(
+					(document.getElementById("tts-toggle") as HTMLInputElement).checked,
+				).toBe(false);
+				expect(screen.getByTestId("voxcpm2-install-error")).toHaveAttribute(
+					"role",
+					"alert",
+				);
+				expect(screen.getByTestId("voxcpm2-install-error")).toHaveTextContent(
+					"config persistence failed",
+				);
+			});
+			expect(mockInvoke).not.toHaveBeenCalledWith(
+				"start_voxcpm2",
+				expect.anything(),
+			);
+		},
+	);
 
 	it("does not auto-restore a local provider when voice is disabled", async () => {
 		localStorage.setItem("naia-adk-path", "D:\\alpha-adk");
@@ -3138,15 +4956,9 @@ describe("SettingsTab — memory tab (#298)", () => {
 		// 이미 설정한 main 보존(비파괴).
 		expect(saved.provider).toBe("nextain");
 		expect(saved.model).toBe("gpt-5.6-luna");
-		// 미설정 슬롯 = Gemini 기본값.
-		expect(saved.subLlmProvider).toBe("naia");
-		expect(saved.subLlmModel).toBe("gemini-3.1-flash-lite");
-		expect(saved.llmRoles.sub).toMatchObject({
-			provider: "naia",
-			model: "gemini-3.1-flash-lite",
-		});
-		expect(saved.memoryLlmProvider).toBe("nextain");
-		expect(saved.llmRoles?.memory).toMatchObject({ provider: "nextain", model: "gpt-5.4-nano" }); // #692
+		// 목록 도착 전 작은 역할은 대기하고 기억 설정을 자동으로 덮지 않는다.
+		expect(saved.subLlmProvider).toBeUndefined();
+		expect(saved.memoryLlmProvider).toBeUndefined();
 		expect(saved.memoryEmbeddingProvider).toBe("offline");
 		// 한국어 우선: 기본 오프라인 임베딩 = 다국어 e5 (2026-07-15 승인)
 		expect(saved.memoryOfflineModel).toBe("multilingual-e5-large");
@@ -3172,6 +4984,26 @@ describe("SettingsTab — memory tab (#298)", () => {
 			(t) => t === "Memory" || t === "기억",
 		);
 		expect(hasMemoryDivider).toBe(false);
+	});
+
+	it("UT-TRANSFER-12 loads the transfer entry only after the web export click", async () => {
+		vi.stubEnv("MODE", "web");
+		mockInvoke.mockResolvedValue([]);
+		try {
+			render(<SettingsTab />);
+			expect(document.querySelector('[data-settings-tab="memory"]')).not.toBeNull();
+			expect(document.querySelector('[data-settings-tab="knowledge"]')).not.toBeNull();
+			expect(document.querySelector('[data-settings-tab="profile"]')).toHaveClass("settings-tab-btn--active");
+			expect(transferMocks.moduleLoaded).not.toHaveBeenCalled();
+			expect(transferMocks.loadTransfer).not.toHaveBeenCalled();
+			gotoSettingsTab("general");
+			fireEvent.click(screen.getByTestId("memory-transfer-export"));
+			await waitFor(() => expect(transferMocks.moduleLoaded).toHaveBeenCalledOnce());
+			await waitFor(() => expect(transferMocks.loadTransfer).toHaveBeenCalledOnce());
+			await waitFor(() => expect(transferMocks.downloadWebTransfer).toHaveBeenCalledOnce());
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("clicking memory tab button shows memory section", () => {
@@ -3396,15 +5228,6 @@ describe("SettingsTab — agent health check (#296)", () => {
 });
 
 // ── #297: Log viewer button ───────────────────────────────────────────────────
-
-const mockOpenPath = vi.fn();
-vi.mock("@tauri-apps/plugin-opener", async (importOriginal) => {
-	const original = (await importOriginal()) as Record<string, unknown>;
-	return {
-		...original,
-		openPath: (...args: unknown[]) => mockOpenPath(...args),
-	};
-});
 
 describe("SettingsTab — log viewer (#297)", () => {
 	afterEach(() => {
@@ -3835,5 +5658,2135 @@ describe("thinkingLevel segmented radiogroup and persistence (#709 / FR-CHAT-THI
 			expect(saved.enableThinking).toBe(true);
 		});
 	});
+
+	it("immediately persists the selected screen locale to the agent config", async () => {
+		await setLocale("ko");
+		localStorage.setItem("naia-adk-path", "/home/user/naia-adk");
+		seedSettings({
+			provider: "gemini",
+			model: "gemini-2.5-flash",
+			apiKey: "test-key",
+			locale: "ko",
+		});
+		mockInvoke.mockClear().mockResolvedValue([]);
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+
+		fireEvent.click(screen.getByRole("button", { name: "언어" }));
+		fireEvent.click(screen.getByRole("button", { name: "English" }));
+		await waitFor(() =>
+			expect(document.getElementById("locale-select")).toHaveAttribute(
+				"data-value",
+				"en",
+			),
+		);
+
+		await waitFor(() => {
+			expect(
+				JSON.parse(localStorage.getItem("naia-config") ?? "{}").locale,
+			).toBe("en");
+			const configWrite = mockInvoke.mock.calls.find(
+				([command]) => command === "write_naia_config",
+			);
+			expect(configWrite).toBeTruthy();
+			const payload = JSON.parse((configWrite?.[1] as { json: string }).json);
+			expect(payload.locale).toBe("en");
+			expect(payload.NAIA_LOCALE).toBe("en");
+			const uiConfigWrite = mockInvoke.mock.calls.find(
+				([command]) => command === "write_naia_ui_config",
+			);
+			expect(uiConfigWrite).toBeTruthy();
+			expect(
+				JSON.parse((uiConfigWrite?.[1] as { json: string }).json),
+			).not.toHaveProperty("locale");
+		});
+	});
+
+	it("shows Ollama runtime state, starts the default endpoint, and stops on provider switch", async () => {
+		await setLocale("en");
+		eventListeners.clear();
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "ollama",
+				model: "qwen3:8b",
+				ollamaHost: "http://localhost:11434",
+			}),
+		);
+		const notInstalled = {
+			state: "not_installed",
+			serverState: "not_installed",
+			ownership: "none",
+			installedVersion: null,
+			installedVersions: [],
+			modelCount: null,
+			reservation: {
+				kind: null,
+				status: "not_requested",
+				bytes: null,
+				reasonCode: null,
+			},
+			operationId: null,
+			phase: null,
+			error: null,
+		};
+		let runtimeStatus = notInstalled;
+		mockInvoke.mockImplementation((command: string) => {
+			if (command === "ollama_runtime_status")
+				return Promise.resolve(runtimeStatus);
+			if (command === "ollama_runtime_start") {
+				runtimeStatus = { ...notInstalled, serverState: "starting" };
+				return Promise.resolve("op-1");
+			}
+			return Promise.resolve([]);
+		});
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue({
+				ok: true,
+				json: async () => ({ models: [] }),
+			}),
+		);
+
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const providerSelect = document.getElementById(
+			"provider-select",
+		) as HTMLSelectElement;
+		fireEvent.change(providerSelect, { target: { value: "ollama" } });
+		await waitFor(() => {
+			expect(screen.getByTestId("ollama-runtime-status").textContent).toContain(
+				"Not installed",
+			);
+		});
+		fireEvent.click(screen.getByTestId("ollama-runtime-start"));
+		await waitFor(() =>
+			expect(mockInvoke).toHaveBeenCalledWith(
+				"ollama_runtime_start",
+				expect.objectContaining({
+					host: "http://localhost:11434",
+					deviceId: null,
+				}),
+			),
+		);
+		await expect(screen.getByTestId("ollama-runtime-start")).toBeDisabled();
+		await waitFor(() => {
+			expect(screen.getByTestId("ollama-runtime-status").textContent).toContain(
+				"Starting",
+			);
+		});
+		fireEvent.change(providerSelect, { target: { value: "gemini" } });
+		await waitFor(() =>
+			expect(mockInvoke).toHaveBeenCalledWith("ollama_runtime_stop"),
+		);
+	});
+
+	describe("Qwen model pull settings (#759)", () => {
+		const tag = "huihui_ai/qwen3.5-abliterated:2B";
+		const policy = (decided: boolean) => ({
+			candidates: [
+				{
+					id: "qwen35-abliterated-2b",
+					displayName: "Qwen 3.5 Abliterated 2B",
+					tag,
+					publishedSize: "1.9 GB",
+					publishedSizeBytes: decided ? 1_900_000_000 : null,
+					minimumFreeBytes: decided ? 3_800_000_000 : null,
+					quantization: "Q4_K_M",
+					sourceUrl: `https://ollama.com/${tag}`,
+					license: "Apache License 2.0",
+					licenseUrl: "https://www.apache.org/licenses/LICENSE-2.0",
+					publishedContextTokens: 262144,
+					parameterSize: "2B",
+				},
+			],
+			defaultModelTag: decided ? tag : null,
+			contextDefaultTokens: decided ? 8192 : null,
+			pullStartPolicy: decided ? "user_confirmed_exact_tag" : null,
+			modelStoreOverride: decided ? "/managed/ollama/models" : null,
+			automaticSelectionPolicy: decided ? "manual_only_until_measured" : null,
+			diskSpaceMultiplier: decided ? 2 : null,
+			modelStoreAvailableBytes: decided ? 4_000_000_000 : null,
+			showLicense: decided ? true : null,
+			measuredPeakVramBytes: null,
+			selectionHeadroomBytes: null,
+		});
+		const readyRuntime = {
+			state: "ready",
+			serverState: "ready_managed",
+			ownership: "managed_child",
+			installedVersion: "0.40.3",
+			installedVersions: ["0.40.3"],
+			modelCount: 1,
+			reservation: {
+				kind: "local_llm",
+				status: "running",
+				bytes: null,
+				reasonCode: null,
+			},
+			operationId: null,
+			phase: null,
+			error: null,
+		};
+		const absentSnapshot = {
+			operationId: null,
+			tag,
+			state: "absent",
+			stage: "status",
+			digest: null,
+			error: null,
+		};
+		const baseConfig = (model = "llama3.2:8b") => ({
+			provider: "ollama",
+			model,
+			llmRoles: { main: { provider: "ollama", model } },
+			ollamaHost: "http://localhost:11434",
+			locale: "en",
+		});
+		const chooseOllamaProvider = () =>
+			fireEvent.change(document.getElementById("provider-select")!, {
+				target: { value: "ollama" },
+			});
+		const mockCatalogAndRuntime = (
+			pullPolicy: ReturnType<typeof policy>,
+			pullStartSnapshot = {
+				operationId: "pull-1",
+				tag,
+				state: "preflight",
+				stage: "preflight",
+				digest: null as string | null,
+				error: null,
+			},
+		) => {
+			mockInvoke.mockReset();
+			mockInvoke.mockImplementation((command: string) => {
+				if (command === "ollama_runtime_status")
+					return Promise.resolve(readyRuntime);
+				if (command === "ollama_model_catalog_list") {
+					return Promise.resolve(pullPolicy);
+				}
+				if (command === "ollama_model_pull_status")
+					return Promise.resolve(absentSnapshot);
+				if (command === "ollama_model_pull_start")
+					return Promise.resolve({
+						operationId: "pull-1",
+						snapshot: pullStartSnapshot,
+					});
+				if (command === "ollama_model_pull_cancel")
+					return Promise.resolve({
+						...absentSnapshot,
+						operationId: "pull-1",
+						state: "paused",
+						stage: "cancelled",
+					});
+				if (command === "ollama_model_pull_retry")
+					return Promise.resolve({
+						operationId: "pull-2",
+						snapshot: {
+							...pullStartSnapshot,
+							operationId: "pull-2",
+							state: "failed",
+							stage: "pull",
+							error: {
+								code: "pull_http_failed",
+								stage: "pull",
+								retryable: true,
+							},
+						},
+					});
+				return Promise.resolve([]);
+			});
+		};
+		const stubModels = (initialModels: Array<{ name: string }>) => {
+			let models = initialModels;
+			const fetchMock = vi.fn(async () => ({
+				ok: true,
+				json: async () => ({ models }),
+			}));
+			vi.stubGlobal("fetch", fetchMock);
+			return {
+				fetchMock,
+				setModels: (next: Array<{ name: string }>) => {
+					models = next;
+				},
+			};
+		};
+		it("confirms one exact tag, filters events, then refreshes and saves that model", async () => {
+			await setLocale("en");
+			localStorage.setItem("naia-config", JSON.stringify(baseConfig()));
+			mockCatalogAndRuntime(policy(true));
+			const models = stubModels([{ name: "llama3.2:8b" }]);
+
+			render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			chooseOllamaProvider();
+			await screen.findByTestId("ollama-pull-model-select");
+			fireEvent.change(screen.getByTestId("ollama-pull-model-select"), {
+				target: { value: tag },
+			});
+			await screen.findByTestId("ollama-pull-disk-requirement");
+			await waitFor(
+				() =>
+					expect(
+						screen.getByTestId("ollama-pull-request-confirmation"),
+					).toBeEnabled(),
+				{ timeout: 5_000 },
+			);
+			fireEvent.click(screen.getByTestId("ollama-pull-request-confirmation"));
+			expect(screen.getByText(`Download exactly ${tag}?`)).toBeTruthy();
+			fireEvent.click(screen.getByTestId("ollama-pull-confirm"));
+			await waitFor(() =>
+				expect(mockInvoke).toHaveBeenCalledWith("ollama_model_pull_start", {
+					tag,
+					confirmedTag: tag,
+				}),
+			);
+			await waitFor(() =>
+				expect(eventListeners.has("ollama_model_pull_progress")).toBe(true),
+			);
+
+			const progressListener = eventListeners.get("ollama_model_pull_progress");
+			await act(async () => {
+				await progressListener?.({
+					payload: {
+						operationId: "pull-1",
+						tag,
+						phase: "downloading",
+						digest: null,
+						completed: null,
+						total: null,
+						layerPercent: 32,
+					},
+				});
+			});
+			await waitFor(() => {
+				expect(
+					screen.getByTestId("ollama-pull-progress").textContent,
+				).toContain("Current layer: 32%");
+			});
+			await act(async () => {
+				await progressListener?.({
+					payload: {
+						operationId: "stale-operation",
+						tag,
+						phase: "downloading",
+						digest: null,
+						completed: null,
+						total: null,
+						layerPercent: 99,
+					},
+				});
+			});
+			expect(
+				screen.getByTestId("ollama-pull-progress").textContent,
+			).not.toContain("99%");
+
+			models.setModels([{ name: "llama3.2:8b" }, { name: tag }]);
+			const stateListener = eventListeners.get(
+				"ollama_model_pull_state_changed",
+			);
+			await act(async () => {
+				await stateListener?.({
+					payload: {
+						operationId: "pull-1",
+						tag,
+						state: "ready",
+						stage: "ready",
+						digest: "sha256:fixture",
+						error: null,
+					},
+				});
+			});
+			await waitFor(() => {
+				expect(
+					(document.getElementById("model-select") as HTMLInputElement).value,
+				).toBe(tag);
+				expect(
+					JSON.parse(localStorage.getItem("naia-config") ?? "{}").model,
+				).toBe(tag);
+				expect(
+					JSON.parse(localStorage.getItem("naia-config") ?? "{}").llmRoles.main,
+				).toMatchObject({ provider: "ollama", model: tag });
+			});
+			expect(models.fetchMock).toHaveBeenCalled();
+		});
+
+		it("does not let an older ready event overwrite a model changed during download", async () => {
+			await setLocale("en");
+			localStorage.setItem("naia-config", JSON.stringify(baseConfig()));
+			mockCatalogAndRuntime(policy(true));
+			const models = stubModels([{ name: "llama3.2:8b" }, { name: tag }]);
+
+			render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			chooseOllamaProvider();
+			await screen.findByTestId("ollama-pull-model-select");
+			fireEvent.change(screen.getByTestId("ollama-pull-model-select"), {
+				target: { value: tag },
+			});
+			await screen.findByTestId("ollama-pull-disk-requirement");
+			await waitFor(
+				() =>
+					expect(
+						screen.getByTestId("ollama-pull-request-confirmation"),
+					).toBeEnabled(),
+				{ timeout: 5_000 },
+			);
+			fireEvent.click(screen.getByTestId("ollama-pull-request-confirmation"));
+			fireEvent.click(screen.getByTestId("ollama-pull-confirm"));
+			await waitFor(() =>
+				expect(mockInvoke).toHaveBeenCalledWith("ollama_model_pull_start", {
+					tag,
+					confirmedTag: tag,
+				}),
+			);
+			await screen.findByTestId("ollama-pull-state");
+			fireEvent.change(document.getElementById("model-select")!, {
+				target: { value: "custom-after-start" },
+			});
+			const stateListener = eventListeners.get(
+				"ollama_model_pull_state_changed",
+			);
+			await act(async () => {
+				await stateListener?.({
+					payload: {
+						operationId: "pull-1",
+						tag,
+						state: "ready",
+						stage: "ready",
+						digest: "sha256:fixture",
+						error: null,
+					},
+				});
+			});
+			await waitFor(() => {
+				expect(
+					(document.getElementById("model-select") as HTMLInputElement).value,
+				).toBe("custom-after-start");
+				expect(
+					JSON.parse(localStorage.getItem("naia-config") ?? "{}").model,
+				).toBe("llama3.2:8b");
+			});
+			expect(models.fetchMock).toHaveBeenCalled();
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+		});
+
+		it("does not save a ready pull after Settings unmounts during the model refresh", async () => {
+			cleanup();
+			eventListeners.clear();
+			await setLocale("en");
+			localStorage.setItem("naia-config", JSON.stringify(baseConfig()));
+			mockCatalogAndRuntime(policy(true), {
+				operationId: "pull-1",
+				tag,
+				state: "ready",
+				stage: "ready",
+				digest: "sha256:fixture",
+				error: null,
+			});
+			type FakeResponse = {
+				ok: boolean;
+				json: () => Promise<{ models: Array<{ name: string }> }>;
+			};
+			let deferTagFetch = false;
+			const pendingTagFetches: Array<(response: FakeResponse) => void> = [];
+			const fetchMock = vi.fn((input: RequestInfo | URL) => {
+				if (String(input).includes("/api/tags") && deferTagFetch) {
+					return new Promise<FakeResponse>((resolve) =>
+						pendingTagFetches.push(resolve),
+					);
+				}
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({ models: [{ name: "llama3.2:8b" }] }),
+				});
+			});
+			vi.stubGlobal("fetch", fetchMock);
+
+			const view = render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			chooseOllamaProvider();
+			await screen.findByTestId("ollama-pull-model-select");
+			fireEvent.change(screen.getByTestId("ollama-pull-model-select"), {
+				target: { value: tag },
+			});
+			await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+			await waitFor(() =>
+				expect(
+					screen.getByTestId("ollama-pull-request-confirmation"),
+				).toBeEnabled(),
+			);
+			fireEvent.click(screen.getByTestId("ollama-pull-request-confirmation"));
+			deferTagFetch = true;
+			fireEvent.click(screen.getByTestId("ollama-pull-confirm"));
+			await waitFor(() =>
+				expect(mockInvoke).toHaveBeenCalledWith("ollama_model_pull_start", {
+					tag,
+					confirmedTag: tag,
+				}),
+			);
+			await waitFor(() => expect(pendingTagFetches.length).toBeGreaterThan(0));
+			const configWritesBeforeResolve = mockInvoke.mock.calls.filter(
+				([command]) => command === "write_naia_config",
+			).length;
+			const modelBeforeResolve = JSON.parse(
+				localStorage.getItem("naia-config") ?? "{}",
+			).model;
+			view.unmount();
+			expect(modelBeforeResolve).toBe("llama3.2:8b");
+
+			await act(async () => {
+				for (const resolve of pendingTagFetches) {
+					resolve({
+						ok: true,
+						json: async () => ({ models: [{ name: tag }] }),
+					});
+				}
+				await Promise.resolve();
+			});
+
+			expect(
+				JSON.parse(localStorage.getItem("naia-config") ?? "{}").model,
+			).toBe("llama3.2:8b");
+			expect(
+				mockInvoke.mock.calls.filter(
+					([command]) => command === "write_naia_config",
+				),
+			).toHaveLength(configWritesBeforeResolve);
+		});
+
+		it("shows undecided policy and sends no start or retry IPC", async () => {
+			cleanup();
+			await setLocale("en");
+			localStorage.setItem("naia-config", JSON.stringify(baseConfig()));
+			mockCatalogAndRuntime(policy(false));
+			stubModels([{ name: "llama3.2:8b" }]);
+
+			render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			chooseOllamaProvider();
+
+			await screen.findByTestId("ollama-pull-policy-pending");
+			fireEvent.change(screen.getByTestId("ollama-pull-model-select"), {
+				target: { value: tag },
+			});
+			await screen.findByTestId("ollama-pull-default-pending");
+			expect(screen.getByTestId("ollama-pull-license-pending")).toBeTruthy();
+			expect(screen.getByTestId("ollama-pull-vram-pending")).toBeTruthy();
+			expect(
+				screen.getByTestId("ollama-pull-request-confirmation"),
+			).toBeDisabled();
+			expect(
+				mockInvoke.mock.calls.filter(([command]) =>
+					["ollama_model_pull_start", "ollama_model_pull_retry"].includes(
+						command as string,
+					),
+				),
+			).toHaveLength(0);
+		});
+
+		it("uses the Rust default candidate without changing the Ollama default or starting a pull", async () => {
+			cleanup();
+			localStorage.clear();
+			eventListeners.clear();
+			await setLocale("en");
+			localStorage.setItem("naia-config", JSON.stringify(baseConfig()));
+			const fourBTag = "huihui_ai/qwen3.5-abliterated:4B";
+			const decided = policy(true);
+			const catalog = {
+				...decided,
+				candidates: [
+					{
+						...decided.candidates[0]!,
+						id: "qwen35-abliterated-4b",
+						displayName: "Qwen 3.5 Abliterated 4B",
+						tag: fourBTag,
+						publishedSize: "3.3 GB",
+						publishedSizeBytes: 3_300_000_000,
+						minimumFreeBytes: 6_600_000_000,
+						parameterSize: "4B",
+					},
+				],
+				defaultModelTag: fourBTag,
+			};
+			mockCatalogAndRuntime(catalog);
+			stubModels([{ name: "llama3.2:8b" }]);
+
+			render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			chooseOllamaProvider();
+
+			const selector = await screen.findByTestId("ollama-pull-model-select");
+			await waitFor(() => expect(selector).toHaveValue(fourBTag));
+			expect(screen.getByTestId("ollama-pull-exact-tag")).toHaveTextContent(
+				fourBTag,
+			);
+			expect(
+				screen.getByTestId("ollama-pull-candidate-details"),
+			).toHaveTextContent("Apache License 2.0");
+			expect(
+				screen.getByTestId("ollama-pull-disk-requirement"),
+			).toHaveTextContent("6,600,000,000");
+			expect(
+				mockInvoke.mock.calls.some(
+					([command]) => command === "ollama_model_pull_start",
+				),
+			).toBe(false);
+			expect(
+				JSON.parse(localStorage.getItem("naia-config") ?? "{}").model,
+			).toBe("llama3.2:8b");
+		});
+	});
 });
 
+describe("web mode brain tab (r4)", () => {
+	beforeEach(() => {
+		cleanup();
+		localStorage.clear();
+		vi.clearAllMocks();
+		mockInvoke.mockResolvedValue([]);
+		resetWebModelStatusForTests();
+	});
+
+	afterEach(() => {
+		setWebAssetsModeForTests(null);
+		resetWebModelStatusForTests();
+		cleanup();
+		localStorage.clear();
+		vi.clearAllMocks();
+	});
+
+	it("preserves a desktop Qwen selection without exposing its model on web", () => {
+		setWebAssetsModeForTests(true);
+		const local = { provider: "ollama", model: "huihui_ai/qwen3.5-abliterated:4B" };
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "gpt-6.1-terra", apiKey: "", llmRoles: { sub: local } }));
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		expect(screen.queryByTestId("small-model-select")).toBeNull();
+		expect(screen.queryByTestId("small-model-single")).toBeNull();
+		expect(screen.queryByTestId("small-model-selected-label")).toBeNull();
+		expect(JSON.parse(localStorage.getItem("naia-config") || "{}").llmRoles.sub).toEqual(local);
+	});
+
+	it("hides DevicePairingSection and does not call device_list in web mode, while keeping both in desktop mode", async () => {
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "gemini",
+				model: "gemini-2.5-flash",
+				apiKey: "test-key",
+				enableTools: true,
+			}),
+		);
+
+		setWebAssetsModeForTests(true);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+
+		expect(screen.queryByTestId("device-section")).toBeNull();
+		expect(
+			screen.queryByText(/디바이스 페어링|Device Pairing/i),
+		).toBeNull();
+		expect(mockInvoke).not.toHaveBeenCalledWith("device_list");
+		expect(mockInvoke).not.toHaveBeenCalledWith("device_list_requests");
+
+		cleanup();
+		vi.clearAllMocks();
+
+		setWebAssetsModeForTests(false);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+
+		expect(await screen.findByTestId("device-section")).toBeTruthy();
+		expect(
+			await screen.findByText(/디바이스 페어링|Device Pairing/i),
+		).toBeTruthy();
+		await waitFor(() => {
+			expect(mockInvoke).toHaveBeenCalledWith("device_list");
+			expect(mockInvoke).toHaveBeenCalledWith("device_list_requests");
+		});
+	});
+
+	it("derives both SettingsTab brain model label and WebModelStatusBar text from the single runtime getWebModelStatus().model source", async () => {
+		registerWebLlmProvider();
+		setWebAssetsModeForTests(true);
+		// Seed initial config with the default f16 model ID, simulating bootstrap
+		// before startWebModel auto-selects f32 on a GPU without shader-f16.
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "webllm",
+				model: WEB_LLM_MODEL_ID,
+				llmRoles: {
+					main: {
+						provider: "webllm",
+						model: WEB_LLM_MODEL_ID,
+					},
+				},
+			}),
+		);
+		setWebModelStatus({
+			phase: "loading",
+			progress: 0.05,
+			model: WEB_LLM_FALLBACK_F32,
+		});
+
+		render(
+			<>
+				<WebModelStatusBar />
+				<SettingsTab />
+			</>,
+		);
+		gotoSettingsTab("brain");
+
+		const activeSourceModel = getWebModelStatus().model;
+		expect(activeSourceModel).toBe(WEB_LLM_FALLBACK_F32);
+		const expectedF32Label = formatWebLlmModelLabel(activeSourceModel);
+		expect(expectedF32Label).toBe("Qwen3.5 4B (4bit f32)");
+
+		const modelSelect = document.getElementById(
+			"model-select",
+		) as HTMLSelectElement;
+		expect(modelSelect).toBeTruthy();
+		expect(modelSelect.value).toBe(activeSourceModel);
+		expect(modelSelect.selectedOptions[0]?.textContent).toBe(expectedF32Label);
+
+		const modelHint = modelSelect
+			.closest(".settings-field")
+			?.querySelector(".settings-hint");
+		expect(modelHint?.textContent).toBe(expectedF32Label);
+
+		const statusBar = screen.getByTestId("web-model-status");
+		expect(statusBar.getAttribute("data-model")).toBe(activeSourceModel);
+		const loadingSummary = statusBar.querySelector("summary")!;
+		expect(loadingSummary).toHaveTextContent("5%");
+		expect(loadingSummary.textContent).not.toContain(expectedF32Label);
+		const loadingModel = screen.getByTestId("web-model-loading-details").querySelector("div");
+		expect(loadingModel).toHaveTextContent(expectedF32Label);
+		expect(loadingModel).not.toBeVisible();
+		fireEvent.click(loadingSummary);
+		expect(loadingModel).toBeVisible();
+
+		// When the single runtime source changes to f16, both UI places update together.
+		act(() => {
+			setWebModelStatus({
+				phase: "ready",
+				progress: 1,
+				model: WEB_LLM_MODEL_ID,
+			});
+		});
+
+		const updatedSourceModel = getWebModelStatus().model;
+		expect(updatedSourceModel).toBe(WEB_LLM_MODEL_ID);
+		const expectedF16Label = formatWebLlmModelLabel(updatedSourceModel);
+		expect(expectedF16Label).toBe("Qwen3.5 4B (4bit f16)");
+
+		expect(modelSelect.value).toBe(updatedSourceModel);
+		expect(modelSelect.selectedOptions[0]?.textContent).toBe(expectedF16Label);
+		expect(modelHint?.textContent).toBe(expectedF16Label);
+		expect(statusBar.getAttribute("data-model")).toBe(updatedSourceModel);
+		const readySummary = statusBar.querySelector("summary")!;
+		expect(readySummary).toHaveAttribute("title", expectedF16Label);
+		expect(readySummary.textContent).not.toContain(expectedF16Label);
+		const readyModel = screen.getByTestId("web-model-ready-details").querySelector("div");
+		expect(readyModel).not.toBeVisible();
+		fireEvent.click(readySummary);
+		expect(readyModel).toHaveTextContent(expectedF16Label);
+		expect(readyModel).toBeVisible();
+	});
+
+	it("R33 switches the running engine on web model select without a page reload", async () => {
+		registerWebLlmProvider();
+		setWebAssetsModeForTests(true);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "webllm",
+				model: WEB_LLM_MODEL_ID,
+				llmRoles: { main: { provider: "webllm", model: WEB_LLM_MODEL_ID } },
+			}),
+		);
+		setWebModelStatus({ phase: "ready", progress: 1, model: WEB_LLM_FALLBACK_F32 });
+		const originalLocation = window.location;
+		const reload = vi.fn();
+		Object.defineProperty(window, "location", {
+			configurable: true,
+			value: { ...originalLocation, reload },
+		});
+		startWebModelSpy.mockClear();
+		try {
+			render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			const modelSelect = document.getElementById(
+				"model-select",
+			) as HTMLSelectElement;
+			expect(modelSelect.value).toBe(WEB_LLM_FALLBACK_F32);
+
+			fireEvent.change(modelSelect, { target: { value: WEB_LLM_MODEL_ID } });
+			fireEvent.click(screen.getByTestId("web-model-switch-confirm-btn"));
+
+			// 실행 중 엔진은 아직 f32 이므로 상태를 미리 f16 으로 바꾸지 않는다.
+			expect(getWebModelStatus().model).toBe(WEB_LLM_FALLBACK_F32);
+			await waitFor(() => expect(startWebModelSpy).toHaveBeenCalledTimes(1));
+			expect(localStorage.getItem(WEB_LLM_MODEL_PREF_KEY)).toBe(WEB_LLM_MODEL_ID);
+			expect(startWebModelSpy).toHaveBeenCalledWith(expect.objectContaining({
+				preferredModel: WEB_LLM_MODEL_ID,
+			}));
+			expect(reload).not.toHaveBeenCalled();
+		} finally {
+			Object.defineProperty(window, "location", {
+				configurable: true,
+				value: originalLocation,
+			});
+		}
+	});
+});
+
+
+
+describe("web mode account login error (r6)", () => {
+	afterEach(() => {
+		setWebAssetsModeForTests(null);
+		cleanup();
+		localStorage.clear();
+		vi.clearAllMocks();
+	});
+
+	it("omits duplicate web-account-section from General tab (account management lives in Profile tab only)", () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+
+		expect(screen.queryByTestId("web-account-section")).toBeNull();
+		expect(screen.queryByTestId("web-login-btn")).toBeNull();
+		expect(screen.getByTestId("web-storage-persist-section")).toBeTruthy();
+	});
+});
+
+describe("web mode backgrounds and NVA (r7)", () => {
+	afterEach(() => {
+		setWebAssetsModeForTests(null);
+		cleanup();
+		localStorage.clear();
+		vi.clearAllMocks();
+	});
+
+	it("renders Korean catalog labels in settings-bg-select in web mode and sets video media type when selecting a live MP4 background", async () => {
+		await setLocale("ko");
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		localStorage.setItem("naia-adk-path", "opfs://naia-adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "webllm",
+				model: WEB_LLM_MODEL_ID,
+				backgroundVideo: "naia-autumn-office-live.mp4",
+			}),
+		);
+
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+
+		const bgSelect = (await screen.findByTestId(
+			"settings-bg-select",
+		)) as HTMLSelectElement;
+		await waitFor(() => {
+			expect(bgSelect.options.length).toBe(10); // None + 9 catalog entries
+		});
+		const labels = Array.from(bgSelect.options)
+			.slice(1)
+			.map((opt) => opt.textContent);
+		expect(labels).toEqual([
+			"가을 사무실 [MP4]",
+			"별빛 호수 [MP4]",
+			"비 오는 작업실 [MP4]",
+			"하늘 정원 [MP4]",
+			"가을 사무실 [WEBP]",
+			"별빛 호수 [WEBP]",
+			"비 오는 작업실 [WEBP]",
+			"강변 해돋이 [WEBP]",
+			"하늘 정원 [WEBP]",
+		]);
+
+		fireEvent.change(bgSelect, {
+			target: { value: "/backgrounds/naia-starlight-lake-live.mp4" },
+		});
+
+		const { useAvatarStore } = await import("../../stores/avatar");
+		await waitFor(() => {
+			expect(useAvatarStore.getState().backgroundMediaType).toBe("video");
+			expect(useAvatarStore.getState().backgroundVideoUrl).toBe(
+				"/backgrounds/naia-starlight-lake-live.mp4",
+			);
+		});
+		const saved = JSON.parse(localStorage.getItem("naia-config") ?? "{}");
+		expect(saved.backgroundVideo).toBe("naia-starlight-lake-live.mp4");
+	});
+
+	it("exposes naia-video-avatar option and 6 NVA bundles in web mode without calling desktop-only invoke commands", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		localStorage.setItem("naia-adk-path", "opfs://naia-adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "webllm",
+				model: WEB_LLM_MODEL_ID,
+				avatarProvider: "vrm",
+			}),
+		);
+
+		render(<SettingsTab />);
+		gotoSettingsTab("avatar");
+
+		const providerSelect = document.getElementById(
+			"avatar-provider",
+		) as HTMLSelectElement;
+		expect(providerSelect).toBeTruthy();
+		const optionValues = Array.from(providerSelect.options).map((o) => o.value);
+		expect(optionValues).toEqual(["naia-video-avatar", "vrm"]);
+
+		mockInvoke.mockClear();
+		fireEvent.change(providerSelect, {
+			target: { value: "naia-video-avatar" },
+		});
+
+		for (const bundle of [
+			"naia",
+			"jina",
+			"jina-anime",
+			"minho",
+			"minho-anime",
+		]) {
+			expect(await screen.findByRole("button", { name: bundle })).toBeTruthy();
+		}
+
+		fireEvent.click(screen.getByRole("button", { name: "jina-anime" }));
+
+		await waitFor(() => {
+			const saved = JSON.parse(localStorage.getItem("naia-config") ?? "{}");
+			expect(saved.avatarProvider).toBe("naia-video-avatar");
+			expect(saved.nvaModel).toBe("jina-anime");
+			expect(mockInvoke).toHaveBeenCalledWith("reload_agent_settings");
+		});
+
+		const invokedCommands = mockInvoke.mock.calls.map(([cmd]) => String(cmd));
+		const disallowedCommands = invokedCommands.filter(
+			(c) => COMMAND_TABLE[c] !== "web" && COMMAND_TABLE[c] !== "stub",
+		);
+		expect(disallowedCommands).toEqual([]);
+		expect(
+			invokedCommands.every(
+				(c) => COMMAND_TABLE[c] === "web" || COMMAND_TABLE[c] === "stub",
+			),
+			`Disallowed desktop-only commands invoked in web mode: ${disallowedCommands.join(", ")}`,
+		).toBe(true);
+		expect(invokedCommands).not.toContain("list_naia_assets");
+		expect(invokedCommands).not.toContain("detect_gpu_vram");
+		expect(invokedCommands).not.toContain("write_slots_manifest");
+		expect(invokedCommands).not.toContain("read_local_binary");
+	});
+
+	it("locks #provider-select, #model-select, #tools-toggle, #thinking-level-select, and #environment-awareness as read-only and hides #environment-terminal-input in kiosk mode while preserving normal web and desktop controls", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		const { registerWebLlmProvider } = await import(
+			"../../lib/web-runtime/llm-provider"
+		);
+		const { unregisterLlmProvider } = await import("../../lib/llm/registry");
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "0");
+		registerWebLlmProvider();
+
+		const { unmount } = render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const normalSelect = document.getElementById(
+			"provider-select",
+		) as HTMLSelectElement;
+		expect(normalSelect.tagName).toBe("SELECT");
+		expect(
+			Array.from(normalSelect.options).map((o) => o.value),
+		).toContain("webllm");
+		const normalTools = document.getElementById(
+			"tools-toggle",
+		) as HTMLInputElement;
+		expect(normalTools.tagName).toBe("INPUT");
+		expect(normalTools.type).toBe("checkbox");
+		expect(screen.getByTestId("thinking-level-low")).toBeTruthy();
+		const normalEnvAwareness = document.getElementById(
+			"environment-awareness",
+		) as HTMLSelectElement;
+		expect(normalEnvAwareness.tagName).toBe("SELECT");
+		expect(
+			Array.from(normalEnvAwareness.options).map((o) => o.value),
+		).toEqual(["off", "auto", "always"]);
+		const normalTerminalInput = document.getElementById(
+			"environment-terminal-input",
+		) as HTMLInputElement;
+		expect(normalTerminalInput.tagName).toBe("INPUT");
+		expect(normalTerminalInput.type).toBe("checkbox");
+		unmount();
+
+		setWebAssetsModeForTests(false);
+		vi.stubEnv("MODE", "production");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "0");
+		const { unmount: unmountDesktop } = render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const desktopEnvAwareness = document.getElementById(
+			"environment-awareness",
+		) as HTMLSelectElement;
+		expect(desktopEnvAwareness.tagName).toBe("SELECT");
+		const desktopTerminalInput = document.getElementById(
+			"environment-terminal-input",
+		) as HTMLInputElement;
+		expect(desktopTerminalInput.tagName).toBe("INPUT");
+		expect(desktopTerminalInput.type).toBe("checkbox");
+		unmountDesktop();
+
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "nextain",
+				model: "gpt-6.1-terra",
+				apiKey: "",
+				enableTools: false,
+				thinkingLevel: "xhigh",
+				enableThinking: false,
+				environmentAwareness: "always",
+				environmentTerminalInput: true,
+				llmRoles: {
+					main: {
+						provider: "nextain",
+						model: "gpt-6.1-terra",
+						thinkingLevel: "xhigh",
+					},
+				},
+			}),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("brain");
+		const kioskProvider = document.getElementById("provider-select")!;
+		expect(kioskProvider.tagName).toBe("DIV");
+		expect(kioskProvider.getAttribute("data-testid")).toBe("provider-single");
+		expect(kioskProvider.textContent).toBe("Naia");
+		const kioskModel = document.getElementById("model-select")!;
+		expect(kioskModel.tagName).toBe("DIV");
+		expect(kioskModel.getAttribute("data-testid")).toBe("model-single");
+		expect(kioskModel.textContent).toContain("Naia Luna");
+		expect(document.getElementById("small-model-select")).toBeNull();
+		expect(screen.queryByTestId("small-model-single")).toBeNull();
+		expect(screen.queryByTestId("small-model-select")).toBeNull();
+		expect(screen.queryByTestId("small-model-selected-label")).toBeNull();
+		const kioskTools = document.getElementById("tools-toggle")!;
+		expect(kioskTools.tagName).toBe("DIV");
+		expect(kioskTools.getAttribute("data-testid")).toBe("tools-single");
+		expect(kioskTools.textContent).toMatch(/On|켬/);
+		const kioskThinking = document.getElementById("thinking-level-select")!;
+		expect(kioskThinking.tagName).toBe("DIV");
+		expect(kioskThinking.getAttribute("data-testid")).toBe(
+			"thinking-level-single",
+		);
+		expect(kioskThinking.textContent).toMatch(/low|낮음/i);
+		expect(screen.queryByTestId("thinking-level-low")).toBeNull();
+		expect(screen.queryByTestId("thinking-level-xhigh")).toBeNull();
+		const kioskEnvAwareness = document.getElementById(
+			"environment-awareness",
+		)!;
+		expect(kioskEnvAwareness.tagName).toBe("DIV");
+		expect(kioskEnvAwareness.getAttribute("data-testid")).toBe(
+			"environment-awareness-single",
+		);
+		expect(kioskEnvAwareness.textContent).toMatch(/Off|끔/);
+		expect(document.getElementById("environment-terminal-input")).toBeNull();
+		unregisterLlmProvider("webllm");
+		vi.unstubAllEnvs();
+	});
+
+	it("keeps Naia Cloud TTS and the onboarding DragonHD voice in ordinary web mode", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "0");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "nextain",
+				model: "gpt-5.6-luna",
+				apiKey: "",
+				ttsEnabled: true,
+				ttsProvider: "nextain",
+				ttsVoice: "ko-KR-Hyunsu:DragonHDLatestNeural",
+			}),
+		);
+
+		render(<SettingsTab />);
+		const profileTtsSelect = screen.getByTestId(
+			"profile-tts-provider",
+		) as HTMLSelectElement;
+		expect(Array.from(profileTtsSelect.options).map((o) => o.value)).toEqual([
+			"nextain",
+			"browser",
+		]);
+		expect(profileTtsSelect.value).toBe("nextain");
+
+		gotoSettingsTab("voice");
+		expect(
+			(screen.getByTestId("gateway-tts-provider") as HTMLSelectElement).value,
+		).toBe("nextain");
+		expect(
+			(document.getElementById("tts-voice-select") as HTMLSelectElement).value,
+		).toBe("ko-KR-Hyunsu:DragonHDLatestNeural");
+
+		fireEvent.change(screen.getByTestId("gateway-tts-provider"), {
+			target: { value: "browser" },
+		});
+		let saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(saved.ttsProvider).toBe("browser");
+		fireEvent.change(screen.getByTestId("gateway-tts-provider"), {
+			target: { value: "nextain" },
+		});
+		saved = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(saved.ttsProvider).toBe("nextain");
+		expect(saved.ttsVoice).toBe("ko-KR-SunHi:DragonHDLatestNeural");
+		vi.unstubAllEnvs();
+	});
+
+	it("R16 updates an open web voice panel when Studio applies an unlisted voice", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		const previousTtsEnabled = useAppStore.getState().ttsEnabled;
+		useAppStore.getState().setTtsEnabled(false);
+		localStorage.setItem("naia-config", JSON.stringify({
+			provider: "nextain",
+			model: "gpt-5.6-luna",
+			apiKey: "",
+			ttsProvider: "browser",
+		}));
+		try {
+			render(<SettingsTab />);
+			gotoSettingsTab("voice");
+			expect(screen.getByTestId("gateway-tts-provider")).toHaveValue("browser");
+
+			localStorage.setItem(STUDIO_PENDING_CHARACTER_STORAGE_KEY, JSON.stringify({
+				spec: "chara_card_v2",
+				spec_version: "2.0",
+				data: {
+					name: "Minho",
+					extensions: {
+						naia_studio: { avatar_id: "av-def-minho-anime", voice_id: "cc0-ko-male-02" },
+					},
+				},
+			}));
+			await act(async () => {
+				expect(await consumePendingStudioCharacterCard()).toMatchObject({ ok: true });
+			});
+
+			expect(screen.getByTestId("gateway-tts-provider")).toHaveValue("nextain");
+			expect(document.getElementById("tts-voice-select")).toHaveValue("naia-voice:cc0-ko-male-02");
+			expect(screen.getByRole("option", { name: "cc0-ko-male-02" })).toBeInTheDocument();
+			expect(useAppStore.getState().ttsEnabled).toBe(true);
+		} finally {
+			useAppStore.getState().setTtsEnabled(previousTtsEnabled);
+		}
+	});
+
+	it("FR-WEB-KIOSK-R3.2, R3.4, R3.7 hides logout buttons, defaults to Naia Cloud TTS in both profile and voice tabs without local-voice starting badge, and shows knowledge tab in kiosk mode", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+		localStorage.setItem("naia-remote-key", "test-kiosk-fixture-only");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "nextain",
+				model: "gpt-5.6-luna",
+				apiKey: "",
+				ttsEnabled: true,
+				ttsProvider: "naia-local-voice",
+			}),
+		);
+
+		render(<SettingsTab />);
+		// Profile tab: no lab-disconnect-btn, no memory-transfer-export in kiosk mode, no local-voice starting badge, LLM main shows nextain / gpt-5.6-luna, profile-tts-provider defaults to nextain (Naia Cloud TTS) with browser fallback option
+		expect(document.querySelector(".lab-disconnect-btn")).toBeNull();
+		expect(screen.queryByTestId("memory-transfer-export")).toBeNull();
+		expect(document.querySelector('[data-testid="slot-tts-live"]')).toBeNull();
+		expect(screen.getByTestId("slot-main").textContent).toContain(
+			"nextain / gpt-5.6-luna",
+		);
+		const profileTtsSelect = screen.getByTestId(
+			"profile-tts-provider",
+		) as HTMLSelectElement;
+		expect(Array.from(profileTtsSelect.options).map((o) => o.value)).toEqual([
+			"nextain",
+			"browser",
+		]);
+		expect(profileTtsSelect.value).toBe("nextain");
+
+		// Knowledge tab is visible in kiosk mode
+		expect(
+			document.querySelector('[data-settings-tab="knowledge"]'),
+		).not.toBeNull();
+
+		// General tab: no web-logout-btn in kiosk mode
+		gotoSettingsTab("general");
+		expect(screen.queryByTestId("web-logout-btn")).toBeNull();
+
+		// Voice tab: shows the same Naia Cloud TTS value and options
+		gotoSettingsTab("voice");
+		const voiceTtsSelect = document.getElementById(
+			"tts-provider-select",
+		) as HTMLSelectElement;
+		expect(Array.from(voiceTtsSelect.options).map((o) => o.value)).toEqual([
+			"nextain",
+			"browser",
+		]);
+		expect(voiceTtsSelect.value).toBe("nextain");
+		const nextainVoiceSelect = document.getElementById(
+			"tts-voice-select",
+		) as HTMLSelectElement;
+		expect(nextainVoiceSelect).not.toBeNull();
+		expect(nextainVoiceSelect.value).toBe("naia-voice:tpl-jina");
+		expect(nextainVoiceSelect.disabled).toBe(true);
+		expect(
+			Array.from(nextainVoiceSelect.options).map((o) => ({
+				value: o.value,
+				label: o.textContent,
+			})),
+		).toEqual([
+			{
+				value: "naia-voice:tpl-jina",
+				label: "지나 목소리",
+			},
+		]);
+
+		vi.unstubAllEnvs();
+	});
+
+	it("FR-WEB-KIOSK-FIX.10, R3.2 shows nextain / gpt-5.6-luna on profile tab in kiosk mode even without saved model and styles memory-transfer-export with voice-preview-btn in normal web mode", () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+		localStorage.removeItem("naia-config");
+
+		const { unmount } = render(<SettingsTab />);
+		expect(screen.getByTestId("slot-main").textContent).toContain(
+			"nextain / gpt-5.6-luna",
+		);
+		expect(screen.queryByTestId("memory-transfer-export")).toBeNull();
+		unmount();
+
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "0");
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		const exportBtn = screen.getByTestId("memory-transfer-export");
+		expect(exportBtn).toHaveClass("voice-preview-btn");
+
+		vi.unstubAllEnvs();
+	});
+
+	it("keeps settings tab bar fixed without collapsing on persona tab and keeps actions bar in flow below content", () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+
+		render(<SettingsTab />);
+		gotoSettingsTab("voice");
+		expect(document.querySelector(".settings-tab-bar")).not.toBeNull();
+		expect(document.querySelector(".settings-actions")).toBeNull();
+
+		gotoSettingsTab("persona");
+		const tabBar = document.querySelector(".settings-tab-bar");
+		expect(tabBar).not.toBeNull();
+		expect(
+			tabBar?.querySelector('[data-settings-tab="persona"]'),
+		).toHaveClass("settings-tab-btn--active");
+
+		// CSS contract: sticky non-collapsing tab bar, non-overlapping mobile close margin, and in-flow sticky actions bar
+		const globalCss = readFileSync(
+			resolve(__dirname, "../../styles/global.css"),
+			"utf8",
+		);
+		const webModeCss = readFileSync(
+			resolve(__dirname, "../../styles/web-mode.css"),
+			"utf8",
+		);
+		expect(globalCss).toMatch(
+			/\.settings-tab-bar\s*\{[^}]*position:\s*sticky;[^}]*min-height:\s*46px;[^}]*overflow-y:\s*hidden;/s,
+		);
+		expect(globalCss).toMatch(
+			/\.settings-actions\s*\{[^}]*position:\s*sticky;[^}]*bottom:\s*0;/s,
+		);
+		expect(globalCss).not.toMatch(
+			/\.settings-actions\s*\{[^}]*position:\s*fixed;/s,
+		);
+		expect(webModeCss).toMatch(
+			/\.settings-tab-bar\s*\{[^}]*margin-right:\s*(?:44|52)px;/s,
+		);
+		expect(webModeCss).not.toMatch(
+			/\[data-naia-web="true"\]\s*\.settings-tab-bar/s,
+		);
+
+		vi.unstubAllEnvs();
+	});
+
+	it("FR-WEB-KIOSK-FIX7B.6 renders all Jina card fields in the Persona tab, marks edited fields with '카드에서 바꿈', injects edits into the conversation prompt, and reverts on '카드 원래대로'", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+		const { buildKioskDemoConfigSeed } = await import("../../lib/config-seed");
+		const { buildSystemPrompt } = await import("../../lib/persona");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify(await buildKioskDemoConfigSeed()),
+		);
+
+		render(<SettingsTab />);
+		gotoSettingsTab("persona");
+
+		expect(screen.getByTestId("charcard-fields-editor")).toBeInTheDocument();
+		expect(screen.getByTestId("charcard-field-name")).toHaveValue("지나");
+		expect(
+			(
+				screen.getByTestId(
+					"charcard-field-description",
+				) as HTMLTextAreaElement
+			).value,
+		).toContain("넥스테인");
+		expect(
+			(
+				screen.getByTestId(
+					"charcard-field-personality",
+				) as HTMLTextAreaElement
+			).value,
+		).toContain("존댓말");
+		expect(
+			(screen.getByTestId("charcard-field-scenario") as HTMLTextAreaElement)
+				.value,
+		).toContain("시연 공간");
+		expect(
+			(screen.getByTestId("charcard-field-first_mes") as HTMLTextAreaElement)
+				.value,
+		).toContain("게스트님, 안녕하세요.");
+		expect(screen.getByTestId("charcard-greeting-select")).toBeInTheDocument();
+		expect(
+			screen.getByTestId("charcard-field-mes_example"),
+		).toBeInTheDocument();
+		expect(screen.getByTestId("charcard-lorebook-list")).toBeInTheDocument();
+		expect(
+			screen.getByTestId("charcard-field-system_prompt"),
+		).toBeInTheDocument();
+		expect(
+			screen.getByTestId("charcard-field-post_history_instructions"),
+		).toBeInTheDocument();
+		expect(screen.getByTestId("charcard-field-creator")).toHaveValue("Nextain");
+		expect(
+			screen.getByTestId("charcard-field-creator_notes"),
+		).toBeInTheDocument();
+		expect(screen.getByTestId("charcard-field-tags")).toHaveValue(
+			"지나, Jina, Nextain, NAIA",
+		);
+		expect(screen.queryByTestId("card-field-modified-badge")).toBeNull();
+		expect(screen.getByTestId("card-revert-original-btn")).toBeDisabled();
+
+		// Edit personality and scenario
+		fireEvent.change(screen.getByTestId("charcard-field-personality"), {
+			target: { value: "고친 성격: 명랑하고 씩씩한 안내원" },
+		});
+		fireEvent.change(screen.getByTestId("charcard-field-scenario"), {
+			target: { value: "고친 상황: 미래형 전시관 로비" },
+		});
+
+		expect(screen.getByTestId("card-modified-personality")).toHaveTextContent(
+			"카드에서 바꿈",
+		);
+		expect(screen.getByTestId("card-modified-scenario")).toHaveTextContent(
+			"카드에서 바꿈",
+		);
+		expect(
+			screen.getByTestId("card-field-modified-badge"),
+		).toHaveTextContent("카드에서 바꿈");
+		expect(screen.getByTestId("card-revert-original-btn")).not.toBeDisabled();
+
+		// Verify edited values enter the actual conversation system prompt.
+		// Card edits refresh the separate card role, never the user persona field.
+		const { resolveEffectivePersonaForConfig } = await import(
+			"../../lib/character-theme"
+		);
+		const updatedCfg = JSON.parse(localStorage.getItem("naia-config")!);
+		const effAfterEdit = resolveEffectivePersonaForConfig(
+			updatedCfg,
+			updatedCfg.userName,
+			updatedCfg.locale,
+		);
+		expect(effAfterEdit.fromCard).toBe(true);
+		const promptAfterEdit = buildSystemPrompt(
+			effAfterEdit.persona,
+			updatedCfg,
+			effAfterEdit.personaDisabled,
+		);
+		expect(promptAfterEdit).toContain("고친 성격: 명랑하고 씩씩한 안내원");
+		expect(promptAfterEdit).toContain("고친 상황: 미래형 전시관 로비");
+
+		// Click "카드 원래대로"
+		fireEvent.click(screen.getByTestId("card-revert-original-btn"));
+		expect(screen.queryByTestId("card-modified-personality")).toBeNull();
+		expect(screen.queryByTestId("card-modified-scenario")).toBeNull();
+		expect(screen.queryByTestId("card-field-modified-badge")).toBeNull();
+		expect(screen.getByTestId("card-revert-original-btn")).toBeDisabled();
+
+		const revertedCfg = JSON.parse(localStorage.getItem("naia-config")!);
+		const effAfterRevert = resolveEffectivePersonaForConfig(
+			revertedCfg,
+			revertedCfg.userName,
+			revertedCfg.locale,
+		);
+		const promptAfterRevert = buildSystemPrompt(
+			effAfterRevert.persona,
+			revertedCfg,
+			effAfterRevert.personaDisabled,
+		);
+		expect(promptAfterRevert).not.toContain(
+			"고친 성격: 명랑하고 씩씩한 안내원",
+		);
+		expect(promptAfterRevert).toContain("존댓말");
+
+		vi.unstubAllEnvs();
+	});
+
+	it("persona tab: legacy card-overwritten persona shows badge + reset-to-default button, which restores DEFAULT_PERSONA only on click", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+		const { buildKioskDemoConfigSeed } = await import("../../lib/config-seed");
+		const { resolveCardRole } = await import("../../lib/character-theme");
+		const { DEFAULT_PERSONA } = await import("../../lib/persona");
+		const seed = await buildKioskDemoConfigSeed();
+		const cardRole = resolveCardRole(
+			seed as never,
+			(seed as { userName?: string }).userName,
+			(seed as { locale?: string }).locale as never,
+		)?.roleplay;
+		expect(cardRole).toBeTruthy();
+		// Legacy state: persona already overwritten by the card text, no preserved user text.
+		const legacy = {
+			...seed,
+			persona: cardRole,
+			uiPreferences: {
+				...((seed as { uiPreferences?: Record<string, unknown> })
+					.uiPreferences ?? {}),
+				b2cUserPersona: undefined,
+			},
+		};
+		localStorage.setItem("naia-config", JSON.stringify(legacy));
+
+		render(<SettingsTab />);
+		gotoSettingsTab("persona");
+
+		expect(screen.getByTestId("persona-card-derived-badge")).toBeInTheDocument();
+		// Nothing is erased before the click.
+		expect(document.getElementById("persona-input")).toHaveValue(cardRole);
+		expect(JSON.parse(localStorage.getItem("naia-config")!).persona).toBe(
+			cardRole,
+		);
+
+		fireEvent.click(screen.getByTestId("persona-reset-default-btn"));
+		expect(document.getElementById("persona-input")).toHaveValue(DEFAULT_PERSONA);
+		expect(screen.queryByTestId("persona-card-derived-badge")).toBeNull();
+		// The card is still active, so config.json persona keeps the card role for core
+		// chat, while the preserved user persona becomes the default persona.
+		const saved = JSON.parse(localStorage.getItem("naia-config")!);
+		expect(saved.uiPreferences.b2cUserPersona).toBe(DEFAULT_PERSONA);
+
+		vi.unstubAllEnvs();
+	});
+
+	it("persona tab: per-field form saves assembled persona + preserved fields + greeting; example button fills; legacy text stays in advanced box", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+		const { buildKioskDemoConfigSeed } = await import("../../lib/config-seed");
+		const seed = await buildKioskDemoConfigSeed();
+		const legacyText = "옛날에 직접 쓴 긴 글 LEGACY-LONG";
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				...seed,
+				persona: legacyText,
+				uiPreferences: {
+					...((seed as { uiPreferences?: Record<string, unknown> })
+						.uiPreferences ?? {}),
+					b2cActiveCardId: undefined,
+					b2cUserPersona: undefined,
+				},
+			}),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("persona");
+
+		// legacy long text is not erased: it sits in the advanced box
+		expect(document.getElementById("persona-input")).toHaveValue(legacyText);
+		expect(screen.getByTestId("persona-advanced")).toBeInTheDocument();
+
+		const set = (id: string, value: string) => {
+			const el = screen.getByTestId(id);
+			fireEvent.change(el, { target: { value } });
+			fireEvent.blur(el);
+		};
+		set("persona-field-personality", "차분한 비서");
+		set("persona-field-tone", "짧게");
+		set("persona-field-rules", "욕설 금지\n반말 금지");
+		set("persona-field-greeting", "안녕하세요 저장된 인사");
+		const saved = JSON.parse(localStorage.getItem("naia-config")!);
+		expect(saved.persona).toContain("차분한 비서");
+		expect(saved.persona).toContain("- 욕설 금지");
+		expect(saved.persona).toContain(legacyText);
+		expect(saved.uiPreferences.b2cPersonaFields.greeting).toBe(
+			"안녕하세요 저장된 인사",
+		);
+		expect(document.getElementById("persona-input")).toHaveValue(legacyText);
+
+		// example button fills empty-state fields with the default assistant example
+		fireEvent.click(screen.getByTestId("persona-example-btn"));
+		expect(screen.getByTestId("persona-field-greeting")).not.toHaveValue(
+			"안녕하세요 저장된 인사",
+		);
+		expect(
+			(screen.getByTestId("persona-field-personality") as HTMLTextAreaElement)
+				.value.length,
+		).toBeGreaterThan(5);
+		vi.unstubAllEnvs();
+	});
+
+	async function renderPersonaTab(locale: "ko" | "en") {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+		const { buildKioskDemoConfigSeed } = await import("../../lib/config-seed");
+		const seed = await buildKioskDemoConfigSeed();
+		localStorage.setItem("naia-adk-path", "opfs://naia-adk");
+		seedSettings({
+			...seed,
+			locale,
+			persona: "",
+			uiPreferences: {
+				...((seed as { uiPreferences?: Record<string, unknown> })
+					.uiPreferences ?? {}),
+				b2cActiveCardId: undefined,
+				b2cUserPersona: undefined,
+			},
+		});
+		await setLocale(locale);
+		render(<SettingsTab />);
+		gotoSettingsTab("persona");
+	}
+
+	it("persona tab (ko): AI fields come first, user name + honorific sit in their own group after them, and speech-style options carry no English tail", async () => {
+		await renderPersonaTab("ko");
+		const aiGroup = screen.getByTestId("persona-group-ai");
+		const userGroup = screen.getByTestId("persona-group-user");
+		for (const id of [
+			"persona-field-name",
+			"persona-field-personality",
+			"settings-speech-style",
+			"persona-field-tone",
+			"persona-field-rules",
+			"persona-field-greeting",
+		]) {
+			expect(aiGroup.contains(screen.getByTestId(id))).toBe(true);
+		}
+		expect(userGroup.contains(screen.getByTestId("persona-user-name"))).toBe(true);
+		expect(userGroup.contains(screen.getByTestId("persona-honorific"))).toBe(true);
+		expect(
+			aiGroup.compareDocumentPosition(userGroup) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+		const options = Array.from(
+			screen.getByTestId("settings-speech-style").querySelectorAll("option"),
+		).map((o) => o.textContent);
+		expect(options).toEqual(["반말", "존댓말"]);
+		expect(screen.getByTestId("persona-field-tone").parentElement).toHaveTextContent(
+			"위에서 존댓말·반말을 고른 뒤",
+		);
+		vi.unstubAllEnvs();
+	});
+
+	it("persona tab (en): no speech-style select, so the tone hint never points at a choice above", async () => {
+		await renderPersonaTab("en");
+		expect(screen.queryByTestId("settings-speech-style")).toBeNull();
+		const hint = screen.getByTestId("persona-field-tone").parentElement!;
+		expect(hint.textContent).not.toMatch(/above/i);
+		expect(hint.textContent).not.toMatch(/polite or casual/i);
+		vi.unstubAllEnvs();
+	});
+
+	it("persona tab: leaving a field shows a short saved notice; a failed save shows an error instead", async () => {
+		await renderPersonaTab("ko");
+		expect(screen.queryByTestId("persona-save-status")).toBeNull();
+		const el = screen.getByTestId("persona-field-personality");
+		fireEvent.change(el, { target: { value: "차분한 비서" } });
+		fireEvent.blur(el);
+		const status = screen.getByTestId("persona-save-status");
+		expect(status).toHaveAttribute("role", "status");
+		expect(status).toHaveTextContent("저장됨");
+		expect(screen.queryByTestId("persona-save-error")).toBeNull();
+
+		// Vitest may install localStorage from a separate jsdom window.
+		const spy = vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, "setItem").mockImplementation(() => {
+			throw new Error("quota");
+		});
+		try {
+			fireEvent.change(el, { target: { value: "다른 성격" } });
+			fireEvent.blur(el);
+			expect(spy).toHaveBeenCalledWith("naia-config", expect.any(String));
+			const err = screen.getByTestId("persona-save-error");
+			expect(err).toHaveAttribute("role", "alert");
+			expect(err).toHaveTextContent("저장하지 못했습니다");
+			expect(screen.queryByTestId("persona-save-status")).toBeNull();
+		} finally {
+			spy.mockRestore();
+		}
+		vi.unstubAllEnvs();
+	});
+
+	it("R8: unlocks Memory and Skills tabs in kiosk demo, keeps Radio DJ + web skills without CLI detection, and shows naia-memory integration banner on Memory tab with options and apply buttons hidden", async () => {
+		const { resetWarnedCommands } = await import(
+			"../../lib/web-runtime/router"
+		);
+		const { createMemoryWebFs, setWebFsForTests } = await import(
+			"../../lib/web-runtime/web-fs"
+		);
+
+		resetWarnedCommands();
+		const fs = createMemoryWebFs();
+		setWebFsForTests(fs);
+		setWebAssetsModeForTests(true);
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+
+		try {
+			mockInvoke.mockImplementation(async () => []);
+
+			localStorage.setItem(
+				"naia-config",
+				JSON.stringify({
+					provider: "nextain",
+					model: "gpt-5.6-luna",
+					apiKey: "",
+				}),
+			);
+
+			render(<SettingsTab />);
+
+			// R8': Memory, Knowledge, and Skills tabs are all present in kiosk demo
+			expect(
+				document.querySelector('[data-settings-tab="memory"]'),
+			).not.toBeNull();
+			expect(
+				document.querySelector('[data-settings-tab="knowledge"]'),
+			).not.toBeNull();
+			expect(
+				document.querySelector('[data-settings-tab="skills"]'),
+			).not.toBeNull();
+
+			// R8'': Skills tab shows web notice, built-in web skills, Radio DJ card, and integration notice without CLI detection
+			gotoSettingsTab("skills");
+			expect(screen.getByTestId("skills-web-notice").textContent).toContain(
+				"향후 앱과 동일하게 지원 예정",
+			);
+			expect(document.querySelector('[data-skill-id="knowledge"]')).not.toBeNull();
+			expect(document.querySelector('[data-skill-id="memory"]')).toBeNull();
+			expect(document.querySelector('[data-skill-id="weather"]')).not.toBeNull();
+			expect(screen.getByTestId("gesture-enable-youtube")).toBeInTheDocument();
+			expect(
+				screen.getByTestId("youtube-bgm-skill-settings"),
+			).toBeInTheDocument();
+			expect(screen.getByTestId("skills-web-unavailable").textContent).toContain(
+				"웹버전 통합 진행중",
+			);
+			expect(mockInvoke).not.toHaveBeenCalledWith(
+				"cli_detect_refresh",
+				expect.anything(),
+			);
+
+			// R8''': Memory tab shows ONLY "나이아 메모리(naia-memory) 향후 통합 예정" banner (choices & save/apply buttons hidden, zero memory_* IPC)
+			gotoSettingsTab("memory");
+			const memoryBanner = screen.getByTestId("memory-web-notice");
+			expect(memoryBanner).toHaveClass("settings-coming-soon-banner");
+			expect(memoryBanner.textContent).toBe(
+				"나이아 메모리(naia-memory) 향후 통합 예정",
+			);
+			expect(
+				document.querySelector('input[name="memory-embedding"]'),
+			).toBeNull();
+			expect(
+				document.querySelector('input[name="memory-adapter"]'),
+			).toBeNull();
+			expect(document.querySelector(".settings-save-btn")).toBeNull();
+			expect(screen.queryByTestId("memory-pending")).toBeNull();
+			expect(
+				mockInvoke.mock.calls.some(([cmd]) => String(cmd).startsWith("memory_")),
+			).toBe(false);
+		} finally {
+			setWebFsForTests(null);
+			setWebAssetsModeForTests(null);
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("R21-8 localizes xhigh thinking level in Korean and English without raw xhigh text and wraps narrow mobile settings tabs without clipping", async () => {
+		const { setLocale } = await import("../../lib/i18n");
+		const { readFileSync } = await import("node:fs");
+		const { resolve } = await import("node:path");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "nextain",
+				model: "gpt-6.1-terra",
+				apiKey: "",
+				naiaKey: "test-key",
+				llmRoles: {
+					main: {
+						provider: "nextain",
+						model: "gpt-6.1-terra",
+						thinkingLevel: "xhigh",
+					},
+					sub: { inherit: "main" },
+				},
+			}),
+		);
+		mockInvoke.mockResolvedValue([]);
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+			ok: true,
+			status: 200,
+			json: async () => [],
+		} as unknown as Response);
+
+		try {
+			await setLocale("ko");
+			const koView = render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			expect(screen.getByTestId("thinking-level-off")).toHaveTextContent("끔");
+			expect(screen.getByTestId("thinking-level-low")).toHaveTextContent("낮음");
+			expect(screen.getByTestId("thinking-level-high")).toHaveTextContent("높음");
+			expect(screen.getByTestId("thinking-level-xhigh")).toHaveTextContent(
+				"매우 높음",
+			);
+			expect(
+				screen.getByTestId("thinking-level-section").textContent,
+			).not.toContain("xhigh");
+			koView.unmount();
+
+			await setLocale("en");
+			const enView = render(<SettingsTab />);
+			gotoSettingsTab("brain");
+			expect(screen.getByTestId("thinking-level-xhigh")).toHaveTextContent(
+				"Very High",
+			);
+			expect(
+				screen.getByTestId("thinking-level-section").textContent,
+			).not.toContain("xhigh");
+			enView.unmount();
+
+			const webModeCss = readFileSync(
+				resolve(__dirname, "../../styles/web-mode.css"),
+				"utf8",
+			);
+			expect(webModeCss).toMatch(
+				/\[data-layout-orientation="portrait"\]\s*\.settings-tab-bar\s*\{[^}]*margin-right:\s*44px;[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/s,
+			);
+			expect(webModeCss).toMatch(
+				/\[data-layout-orientation="portrait"\]\s*\.settings-tab-btn\s*\{[^}]*padding:\s*8px 6px;[^}]*font-size:\s*12px;/s,
+			);
+		} finally {
+			fetchSpy.mockRestore();
+			await setLocale("ko");
+		}
+	});
+
+	it("shows the web background upload control in the general tab instead of the desktop-only dialog", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "webllm", model: WEB_LLM_MODEL_ID }),
+		);
+		try {
+			render(<SettingsTab />);
+			gotoSettingsTab("general");
+			expect(
+				await screen.findByTestId("settings-bg-web-upload"),
+			).toBeInTheDocument();
+		} finally {
+			setWebAssetsModeForTests(null);
+		}
+	});
+
+	it("keeps the existing background selection when the web file dialog is cancelled", async () => {
+		await setLocale("ko");
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "webllm", model: WEB_LLM_MODEL_ID }),
+		);
+		try {
+			render(<SettingsTab />);
+			gotoSettingsTab("general");
+			const select = (await screen.findByTestId(
+				"settings-bg-select",
+			)) as HTMLSelectElement;
+			fireEvent.change(select, {
+				target: { value: "/backgrounds/naia-sunrise-river.webp" },
+			});
+			const savedBefore = localStorage.getItem("naia-config");
+			const input = screen.getByTestId(
+				"settings-bg-web-file-input",
+			) as HTMLInputElement;
+			Object.defineProperty(input, "files", { value: [], configurable: true });
+			fireEvent.change(input);
+			expect(localStorage.getItem("naia-config")).toBe(savedBefore);
+			expect(
+				(screen.getByTestId("settings-bg-select") as HTMLSelectElement).value,
+			).toBe("/backgrounds/naia-sunrise-river.webp");
+			expect(screen.queryByRole("alert")).toBeNull();
+		} finally {
+			setWebAssetsModeForTests(null);
+		}
+	});
+
+	it("shows the web NVA upload control in the avatar tab instead of the desktop-only dialog", async () => {
+		mockInvoke.mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({
+				provider: "webllm",
+				model: WEB_LLM_MODEL_ID,
+				avatarProvider: "naia-video-avatar",
+				nvaModel: "naia",
+			}),
+		);
+		try {
+			render(<SettingsTab />);
+			gotoSettingsTab("avatar");
+			expect(
+				await screen.findByTestId("settings-nva-web-upload"),
+			).toBeInTheDocument();
+		} finally {
+			setWebAssetsModeForTests(null);
+		}
+	});
+});
+
+describe("web background selection races and persistence (fx1 review fixes)", () => {
+	class MemDir {
+		readonly kind = "directory";
+		dirs = new Map<string, MemDir>();
+		files = new Map<string, Blob>();
+		gates = new Map<string, () => Promise<Blob>>();
+		failWrite: DOMException | null = null;
+		constructor(readonly name: string) {}
+		async getDirectoryHandle(name: string, opts?: { create?: boolean }) {
+			let dir = this.dirs.get(name);
+			if (!dir) {
+				if (!opts?.create) {
+					throw new DOMException("missing", "NotFoundError");
+				}
+				dir = new MemDir(name);
+				this.dirs.set(name, dir);
+			}
+			return dir;
+		}
+		async getFileHandle(name: string, opts?: { create?: boolean }) {
+			if (!this.files.has(name) && !this.gates.has(name)) {
+				if (!opts?.create) {
+					throw new DOMException("missing", "NotFoundError");
+				}
+				this.files.set(name, new Blob([]));
+			}
+			const self = this;
+			return {
+				kind: "file",
+				name,
+				getFile: async () => {
+					const gate = self.gates.get(name);
+					const blob = gate ? await gate() : (self.files.get(name) ?? new Blob([]));
+					return new File([blob], name);
+				},
+				createWritable: async () => {
+					let data: Blob = new Blob([]);
+					return {
+						write: async (blob: Blob) => {
+							if (self.failWrite) throw self.failWrite;
+							data = blob;
+						},
+						close: async () => {
+							self.files.set(name, data);
+						},
+						abort: async () => {},
+					};
+				},
+			};
+		}
+		async removeEntry(name: string) {
+			if (!this.files.delete(name) && !this.dirs.delete(name)) {
+				throw new DOMException("missing", "NotFoundError");
+			}
+		}
+		async *values() {
+			for (const name of this.files.keys()) yield { kind: "file", name };
+			for (const dir of this.dirs.values()) yield dir;
+		}
+	}
+
+	function stubOpfs(root: MemDir) {
+		vi.stubGlobal("navigator", {
+			storage: { getDirectory: async () => root },
+			locks: { request: async (_name: string, fn: () => unknown) => fn() },
+		});
+	}
+
+	function stubObjectUrls() {
+		const urls = new Map<string, Blob>();
+		let seq = 0;
+		(URL as unknown as Record<string, unknown>).createObjectURL = vi.fn(
+			(blob: Blob) => {
+				seq += 1;
+				const url = `blob:fx1-bg-${seq}`;
+				urls.set(url, blob);
+				return url;
+			},
+		);
+		(URL as unknown as Record<string, unknown>).revokeObjectURL = vi.fn();
+	}
+
+	beforeEach(async () => {
+		await setLocale("ko");
+		mockInvoke.mockReset().mockResolvedValue([]);
+		setWebAssetsModeForTests(true);
+		localStorage.setItem("naia-adk-path", "opfs://naia-adk");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "webllm", model: WEB_LLM_MODEL_ID }),
+		);
+	});
+
+	afterEach(() => {
+		cleanup();
+		localStorage.clear();
+		setWebAssetsModeForTests(null);
+		vi.clearAllMocks();
+		vi.unstubAllGlobals();
+	});
+
+	async function bgSelectWithUserFiles(userFiles: string[]) {
+		const root = new MemDir("");
+		const bg = await root
+			.getDirectoryHandle("naia-adk", { create: true })
+			.then((d) => d.getDirectoryHandle("naia-settings", { create: true }))
+			.then((d) => d.getDirectoryHandle("background", { create: true }));
+		for (const name of userFiles) bg.files.set(name, new Blob(["img"]));
+		stubOpfs(root);
+		stubObjectUrls();
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		const select = (await screen.findByTestId(
+			"settings-bg-select",
+		)) as HTMLSelectElement;
+		await waitFor(() => {
+			expect(select.options.length).toBe(10 + userFiles.length);
+		});
+		return { root, bg, select };
+	}
+
+	it("keeps the latest background when an earlier selection resolves late", async () => {
+		const { bg, select } = await bgSelectWithUserFiles(["slow-a.png", "fast-b.png"]);
+		const { useAvatarStore } = await import("../../stores/avatar");
+		let releaseA!: (blob: Blob) => void;
+		const gateA = new Promise<Blob>((resolve) => {
+			releaseA = resolve;
+		});
+		bg.gates.set("slow-a.png", () => gateA);
+		const userA = "opfs://naia-adk/naia-settings/background/slow-a.png";
+		const userB = "opfs://naia-adk/naia-settings/background/fast-b.png";
+		fireEvent.change(select, { target: { value: userA } });
+		fireEvent.change(select, { target: { value: userB } });
+		await waitFor(() => {
+			expect(useAvatarStore.getState().backgroundVideoUrl).toBe("blob:fx1-bg-1");
+		});
+		releaseA(new Blob(["late-a"]));
+		await act(async () => {
+			await Promise.resolve();
+		});
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(useAvatarStore.getState().backgroundVideoUrl).toBe("blob:fx1-bg-1");
+		expect(select.value).toBe(userB);
+	});
+
+	it("keeps a background clear when an earlier file read resolves late", async () => {
+		const { bg, select } = await bgSelectWithUserFiles(["slow.png"]);
+		const { useAvatarStore } = await import("../../stores/avatar");
+		let release!: (blob: Blob) => void;
+		const reading = new Promise<Blob>((resolve) => { release = resolve; });
+		bg.gates.set("slow.png", () => reading);
+		fireEvent.change(select, { target: { value: "opfs://naia-adk/naia-settings/background/slow.png" } });
+		fireEvent.change(select, { target: { value: "" } });
+		await act(async () => {
+			release(new Blob(["late"]));
+			await reading;
+		});
+		await waitFor(() => expect(select.value).toBe(""));
+		expect(useAvatarStore.getState().backgroundVideoUrl).toBe("");
+	});
+
+	it("keeps the displayed background and cache when the web UI file cannot be written", async () => {
+		const { select } = await bgSelectWithUserFiles(["unwritable.png"]);
+		const previous = select.value;
+		mockInvoke.mockImplementation((command: string) => {
+			if (command === "write_naia_ui_config") return Promise.reject(new Error("OPFS write failed"));
+			if (command === "read_naia_ui_config" || command === "read_naia_config") return Promise.resolve("{}");
+			return Promise.resolve([]);
+		});
+		fireEvent.change(select, { target: { value: "opfs://naia-adk/naia-settings/background/unwritable.png" } });
+		expect(await screen.findByText(t("settings.saveFailed"))).toBeTruthy();
+		expect(select.value).toBe(previous);
+		expect(JSON.parse(localStorage.getItem("naia-config") ?? "{}").backgroundVideo).toBeUndefined();
+	});
+
+	it("labels a user background differently from a bundled file with the same name", async () => {
+		const { select } = await bgSelectWithUserFiles(["naia-sunrise-river.webp"]);
+		const userValue =
+			"opfs://naia-adk/naia-settings/background/naia-sunrise-river.webp";
+		const bundledOption = Array.from(select.options).find((opt) =>
+			opt.value.endsWith("/naia-sunrise-river.webp"),
+		);
+		const userOption = Array.from(select.options).find(
+			(opt) => opt.value === userValue,
+		);
+		expect(bundledOption).toBeTruthy();
+		expect(userOption).toBeTruthy();
+		expect(userOption?.textContent).not.toBe(bundledOption?.textContent);
+	});
+
+	it("deletes a user background from the list and keeps the bundled entry", async () => {
+		vi.stubGlobal("confirm", () => true);
+		const { select } = await bgSelectWithUserFiles(["mine.png"]);
+		const user = "opfs://naia-adk/naia-settings/background/mine.png";
+		fireEvent.change(select, { target: { value: user } });
+		const del = await screen.findByTestId("settings-bg-web-delete");
+		fireEvent.click(del);
+		await waitFor(() => {
+			expect(select.options.length).toBe(10);
+		});
+		expect(
+			Array.from(select.options).some((opt) => opt.value === user),
+		).toBe(false);
+	});
+
+	it("shows no delete control for a bundled background", async () => {
+		await bgSelectWithUserFiles(["mine.png"]);
+		expect(screen.queryByTestId("settings-bg-web-delete")).toBeNull();
+	});
+
+	it("shows an error and keeps the previous selection when the desktop config write fails", async () => {
+		setWebAssetsModeForTests(false);
+		localStorage.setItem("naia-adk-path", "/bg");
+		mockInvoke.mockImplementation((command: string) => {
+			if (command === "list_naia_assets") {
+				return Promise.resolve(["bg-a.webp"]);
+			}
+			if (command === "read_local_binary") {
+				return Promise.resolve("");
+			}
+			return Promise.reject(new Error("disk full"));
+		});
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "webllm", model: WEB_LLM_MODEL_ID }),
+		);
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+		const select = (await screen.findByTestId(
+			"settings-bg-select",
+		)) as HTMLSelectElement;
+		await waitFor(() => {
+			expect(select.options.length).toBe(2);
+		});
+		fireEvent.change(select, {
+			target: { value: "/bg/naia-settings/background/bg-a.webp" },
+		});
+		const alert = await screen.findByRole("alert");
+		expect(alert.textContent).not.toBe("");
+		expect(select.value).toBe("");
+		expect(
+			JSON.parse(localStorage.getItem("naia-config") ?? "{}"),
+		).not.toHaveProperty(
+			"backgroundVideo",
+			"/bg/naia-settings/background/bg-a.webp",
+		);
+	});
+
+	it("hides leftover .settings-save-btn buttons in Web mode and renders expandable OSS credits in About", () => {
+		setWebAssetsModeForTests(true);
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "nextain", model: "auto" }),
+		);
+		const { container } = render(<SettingsTab />);
+
+		for (const tab of ["brain", "voice", "general"] as const) {
+			gotoSettingsTab(tab);
+			expect(container.querySelectorAll(".settings-save-btn").length).toBe(0);
+		}
+
+		// AboutSection is rendered inside the general tab
+		const ossDetails = screen.getByTestId("settings-about-oss-credits");
+		expect(ossDetails.tagName.toLowerCase()).toBe("details");
+		expect(ossDetails.textContent).toContain("Vivari");
+		expect(ossDetails.textContent).not.toContain("Herdr");
+		expect(ossDetails.textContent).toContain("Three.js");
+		expect(ossDetails.textContent).toContain("xterm.js");
+
+		// Desktop-only YouTube RTMP broadcast settings section is hidden in Web mode
+		expect(screen.queryByTestId("broadcast-settings-section")).toBeNull();
+		expect(screen.queryByTestId("broadcast-save-btn")).toBeNull();
+	});
+
+	it("does not mount WebOpfsCloudBackupSection or call /v1/opfs-backup in Web mode", () => {
+		setWebAssetsModeForTests(true);
+		localStorage.setItem("naia-remote-key", "test-web-key-no-opfs-backup");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ provider: "nextain", model: "auto" }),
+		);
+		const fetchSpy = vi.fn(
+			async (_url: string | URL | Request, _init?: RequestInit) =>
+				new Response(JSON.stringify({}), { status: 200 }),
+		);
+		vi.stubGlobal("fetch", fetchSpy);
+
+		render(<SettingsTab />);
+		gotoSettingsTab("general");
+
+		expect(screen.queryByTestId("opfs-cloud-backup-section")).toBeNull();
+		const opfsBackupCalls = fetchSpy.mock.calls.filter(([url]) =>
+			String(url).includes("/v1/opfs-backup"),
+		);
+		expect(opfsBackupCalls).toHaveLength(0);
+	});
+});

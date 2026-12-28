@@ -2,6 +2,7 @@ import { PortraitFace, portraitRig } from '@naia-avatar/portrait-face.ts';
 import { motionAt } from '@naia-avatar/nva-procedural-motion.ts';
 import { makeBust } from '@naia-avatar/gnm-bust.ts';
 import { avatarPicker } from './avatar-picker.js';
+import { house } from './house-client.js';
 
 const catalog=PORTRAITS;
 const labels={neutral:'기본',happy:'기쁨',sad:'슬픔',angry:'화남',think:'생각 중',surprised:'놀람'};
@@ -20,6 +21,7 @@ export function create(api,onChange=()=>{}){
  const stage=$('portrait'),canvas=$('portraitView'),c=canvas.getContext('2d',{alpha:true});
  let view=null,gen=0,frame=0,last=0,large=false,stream=null,mood='neutral',thinking=false,resetTimer;
  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+ const home=house(api,catalog,resize,()=>view?.bust?null:view?.videos.idle);
  function state(){
   $('portraitState').textContent=thinking?'생각 중':stream?'말하는 중':mood!=='neutral'?labels[mood]:'대화 대기 중';
   stage.classList.toggle('speaking',!!stream);
@@ -66,6 +68,7 @@ export function create(api,onChange=()=>{}){
   view?.bust?.dispose();delete canvas.dataset.gnm;
   if(view)for(const v of Object.values(view.videos))release(v);
   view=null;stage.hidden=true;c.clearRect(0,0,canvas.width,canvas.height);
+  home.reset();
   stage.removeAttribute('data-active');state()
  }
  const resetPicker=avatarPicker(api,catalog,id=>{select(id);onChange()});
@@ -115,7 +118,7 @@ export function create(api,onChange=()=>{}){
    if(item.gen!==gen)return;
    const model=await makeBust(data,item.id);
    if(item.gen!==gen){model.dispose();return}
-   item.bust=model;canvas.dataset.gnm='ready';
+   item.bust=model;canvas.dataset.gnm='ready';home.place();
   }catch{if(item.gen===gen)canvas.dataset.gnm='fallback'}
  }
  function select(id){
@@ -131,7 +134,10 @@ export function create(api,onChange=()=>{}){
  }
  function resize(){
   if(!view||!visible())return;
-  const ratio=Math.min(2.5,window.devicePixelRatio||1);
+  // Keep fine facial detail on a narrow speaker, without supersampling
+  // the full mobile screen or allocating another WebGL surface.
+  const narrow=large&&stage.classList.contains('in-house')&&canvas.clientWidth<190;
+  const ratio=Math.min(2.5,Math.max(narrow?2.25:1,window.devicePixelRatio||1));
   canvas.width=Math.ceil(canvas.clientWidth*ratio);canvas.height=Math.ceil(canvas.clientHeight*ratio);
   last=0
  }
@@ -143,13 +149,14 @@ export function create(api,onChange=()=>{}){
   const {face,videos,meta}=view;
   if(view.bust){
    try{view.bust.draw(c,t,mood,!!stream,level(),!large,reduced.matches);return}
-   catch{view.bust.dispose();view.bust=null;canvas.dataset.gnm='fallback'}
+   catch{view.bust.dispose();view.bust=null;canvas.dataset.gnm='fallback';home.place()}
   }
   const v=stream&&videos.talk?.readyState>=2?videos.talk:videos.idle;
   if(!v||v.readyState<2)return;
   const w=v.videoWidth,h=v.videoHeight,cw=canvas.width,ch=canvas.height;
-  const [x,y,size]=large?[w/2,h/2,0]:(meta.focus||[w/2,h*0.412,h*0.60]);
-  const k=size?Math.min(ch/size,cw/(size*1.15)):Math.min(cw/w,ch/h)*0.98;
+  const box=home.frame;
+  const [x,y,size]=large?[box?.x??w/2,box?.y??h/2,0]:(meta.focus||[w/2,h*0.412,h*0.60]);
+  const k=size?Math.min(ch/size,cw/(size*1.15)):Math.min(cw/(box?.w??w),ch/(box?.h??h))*0.98;
   c.clearRect(0,0,cw,ch);c.save();c.translate(cw/2,ch/2);c.scale(k,k);
   if(face&&!reduced.matches){
    const {breath,angleDeg}=motionAt(t,meta.manifest.motion);
@@ -161,12 +168,13 @@ export function create(api,onChange=()=>{}){
  }
  function resume(){
   cancelAnimationFrame(frame);frame=0;
+  home.sync();
   if(!view?.loaded)return;
   choose();if(visible()){resize();frame=requestAnimationFrame(draw)}
  }
  $('portraitZoom').onclick=()=>{
   const history=$('history'),bottom=history.scrollHeight-history.scrollTop-history.clientHeight<60;
-  large=!large;stage.classList.toggle('large',large);resize();
+  large=!large;stage.classList.toggle('large',large);home.sync();resize();
   $('portraitZoom').textContent=large?'작게 보기':'크게 보기';$('portraitZoom').setAttribute('aria-expanded',String(large))
   if(bottom)history.scrollTop=history.scrollHeight;
  };

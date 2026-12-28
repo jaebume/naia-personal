@@ -219,6 +219,23 @@ function restore(): Room | null {
 	}
 }
 
+export function savedHouseLayout() {
+	const { committed, unreadable } = loadDraft();
+	if (unreadable) return null;
+	return {
+		light: committed.light,
+		followClock: !!committed.followClock,
+		items: committed.items.map(({ kind, x, y, scale, slot, unlit }) => ({
+			kind,
+			x,
+			y,
+			scale,
+			slot,
+			unlit: !!unlit,
+		})),
+	};
+}
+
 function loadDraft() {
 	const stored = restore();
 	const layout = stored ?? initial;
@@ -351,6 +368,7 @@ export function HouseInterior({
 			try {
 				localStorage.setItem(key, JSON.stringify(next));
 				stored = next;
+				window.dispatchEvent(new Event("naia-house-saved"));
 			} catch {
 				// Preserve the exact snapshot and its undo chain until retry or undo.
 			}

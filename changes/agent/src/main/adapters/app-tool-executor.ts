@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // adapters/app-tool-executor — UC-APP(FR-APP): 환경 app skill(BGM·브라우저·workspace) 실행기.
 // E1(brain-body-environment): agent 는 환경을 실행하지 않는다 — execute() 는 app_tool_call 을 egress 로 emit(셸에
 // 위임)한 뒤 AppToolResult(셸 실행 결과)가 resolveResult() 로 도착할 때까지 기다려 반환. 셸이 실제 실행 주체.

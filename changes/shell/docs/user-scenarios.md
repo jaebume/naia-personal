@@ -1,5 +1,16 @@
-<!-- Naia Personal · Modified 2026-12-28 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0 -->
+<!-- Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0 -->
 # 사용자 시나리오 (P01) + 테스트 커버리지 맵 — 2단계 산출물
+
+## UC-WEBGPU-MODEL-DEFAULTS-20261124
+
+웹 사용자가 처음 나이아 클라우드에 연결하면 이용 가능한 `gpt-6-luna`를 메인 `high`와 보조 `low`로 사용한다. 두뇌 설정에서 Luna의 `max`를 직접 선택할 수 있다. 카탈로그에 Luna가 없으면 다음 후보를 쓰고, 이전에 저장한 모델과 강도는 보존한다.
+
+검증은 `web-auth.test.ts`의 첫 로그인·저장·폴백, `OnboardingWizard.test.tsx`의 IT-SM-05, `ChatArea.web.test.tsx`의 R21-2, `small-model.test.ts`의 일반·키오스크 카탈로그, `openai-compat-provider.test.ts`의 요청 본문을 사용한다.
+
+
+UC-HOUSE · 집의 친구들. 사용자가 모바일에서 집을 열면 PC에 저장된 소품과 초대한 친구들을 볼 수 있다. 휴대폰의 손님만 바꾸거나 PC 구성을 다시 불러온다. 주인공의 3D 의상과 손에 든 물건을 PC와 비교하고 축소, 회전, 연결 해제, 재진입, 그림 누락과 음성 재생을 검사한다.
+
+UC-HOUSE · 전신 비율. 아바타 8종은 PC와 모바일 크게 보기에서 원화에 가까운 8등신으로 보인다. gnm-figure.test.ts에서 머리·무릎·신발·손 위치를 점검한다. 로컬 렌더링과 chat-tools.spec.ts에서 좁은 창, 대기·발화·회전, 얼굴 보기 복귀와 모델 누락 시 대체 화면을 확인한다.
 
 UC-HOUSE · 두 아바타가 동시에 승인을 기다릴 때 한쪽의 기한이 지나면 그쪽의 배지와 작업 내역에서만 승인 버튼이 사라진다. 연달아 요청이 와도 이전 버튼으로 다음 작업을 승인할 수 없다. house-resume.test.ts와 chat-tools.spec.ts에서 확인한다.
 
@@ -74,6 +85,7 @@ attachment.test.cjs / attachment_test.go: 기본·빈 선택, 선택 취소, 읽
 데스크톱: read-chat-file.test.ts — 크기, 인코딩, 문서 추출, 잘못된 형식. chat-tools.spec.ts UC-CHAT-FILE — 기본·빈 상태, 진행·취소, 사진·문서 미리보기, 전송 및 후속 대화 기록 분리, 오류 복구, 좁은 화면, 키보드/ARIA 및 IPC 요청 확인. 기존 Tauri agent_grpc.rs 검증 경로를 유지한다.
 P04 (2026-12-26): 관련 Vitest 67건, 빌드된 UI의 Chrome 4건 통과(모의 Tauri IPC). 360px 화면에서 긴 이름은 말줄임 처리되고 본문 미리보기와 첨부 삭제, 입력창, 전송 버튼이 겹치지 않음을 확인했다. 실제 계정 전송과 네이티브 검증은 별도다.
 
+
 > **현재 Windows 로컬 표현 시나리오:** GPU 감지는 온보딩에서 로컬 음성 사용 가능성만 안내하며 프로파일을 자동 활성화하지 않는다. 사용자는 이후 음성 설정에서 로컬 음성과 레퍼런스 음성을 선택한다. 사전 생성 NVA 외모는 GPU 프로파일과 독립적으로 선택한다. 과거 8GB 서버 렌더링 NVA 기록은 [`windows-8gb-nva.md`](windows-8gb-nva.md)에 보존한다.
 
 `[Phase 03·04 (P01 시나리오 + P02 테스트맵)]`
@@ -91,7 +103,7 @@ UC 를 인지흐름이 *어디까지 도는가*로 묶는다(기능 나열 ❌).
 
 | UC | 시나리오 (실제 기능) | 인지흐름 경로 | 관통 슬라이스/포트 |
 |---|---|---|---|
-| **UC1 텍스트 대화** | ChatApp 에 입력→응답 | Chat(ingress) → 사고(llm) → 표현(speech-intent) | ChatPort·llm·ExpressionPort |
+| **UC1 텍스트 대화** | ChatApp 에 입력→응답. 좁은 폭에서도 한글 응답은 낱말 단위로 줄을 바꾸고, 공백 없는 긴 문자열은 말풍선 밖으로 넘치지 않는다. | Chat(ingress) → 사고(llm) → 표현(speech-intent) | ChatPort·llm·ExpressionPort |
 | **UC2 음성 대화** | wake→말하기→음성응답+아바타 | 감각(audio→STT) → 지각 → 사고 → 표현(음성+emote) | SensoryPort·voice(provider)·affect·ExpressionPort(avatar) |
 | **UC3 기억하는 대화** ★ | "지난번 그거 기억해?" | 감각/Chat → 지각 → **장기기억 recall** → 사고 → 표현 | memory(naia-memory)·conversation·llm |
 | **UC4 경험→능동 회상** ★ | 기념일·시간 앵커에 naia가 *먼저* 말 검 | (시간 trigger) → 장기기억 → 동기 → 표현 | temporal(cron)·memory·motivation·ExpressionPort |
@@ -99,7 +111,7 @@ UC 를 인지흐름이 *어디까지 도는가*로 묶는다(기능 나열 ❌).
 | **UC6 환경 조작-브라우저** | "이거 찾아서 눌러줘" | Chat → 사고 → **환경 행위**(browser navigate/click) + 관측 | EnvironmentPort(app-surface)·skill |
 | **UC7a 시스템 관측(read-only)** | 파일/프로세스 *상태 조회*(변경 X) | Chat → 사고 → 환경 관측 | EnvironmentPort(host-system) observe |
 | **UC7 시스템 조작(mutating)** | 파일 편집·명령 실행 + **결과 관측**(reafference) | Chat → 사고 → 환경 행위 → observed→mismatch | EnvironmentPort(host-system) + reafference |
-| **UC8 공간 분위기** | "음악 틀어줘"(BGM) | Chat → 사고 → 환경 변경(space) + 관측(BGM context) | EnvironmentPort(space)·youtube-bgm skill |
+| **UC8 공간 분위기** | "음악 틀어줘"(BGM) | Chat → 사고 → 환경 변경(space) + 관측(BGM context). YouTube 검색은 메타데이터만 얻고 재생은 공식 YouTube iframe을 쓰며, 셸 `<audio>`는 로컬 파일만 재생한다. | EnvironmentPort(space)·youtube-bgm skill |
 | **UC9 앱** | 앱 설치→그 앱 스킬 사용 | Chat → 능력(app install) → 환경(app-surface tool) | skill(app)·EnvironmentPort.app-surface |
 | **UC10 멀티 채널(기본)** | discord/slack 에서 naia 응답 — **단일 active owner(동시 점유 없음)**. 동시성·충돌 중재 = UC10a | (채널 ingress) → 사고 → 표현(채널) | gateway·channels |
 | **UC11 자기상태 인지** | "너 지금 상태 어때?"(system-status/진단) | **내수용**(시스템 상태) → 지각 → 표현 | InteroceptivePort·system-status·ExpressionPort |
@@ -155,7 +167,7 @@ UC15 제품 수용 확장(#84):
 | S19 | avatar 표현(VRM, AvatarCanvas) | UC2 | ExpressionPort | 측정 |
 | S19a | VRM/WebGL 초기화 실패·아바타 변경 재초기화 | UC2 | ExpressionPort·fault surface | 측정 — blank canvas/crash 없이 기존 현지화 오류 안내를 표시하고 ready 상태를 거짓으로 표시하지 않으며, 부분 초기화 자원을 정리한다. 다른 아바타 선택으로 `modelPath`가 바뀌면 다시 초기화하고 chat/settings는 계속 사용 가능 |
 | S20 | time | UC5 | skill(temporal) | 측정 |
-| S21 | weather | UC5 | skill(외부) | 측정 |
+| S21 | weather | UC5 | skill(외부·웹 워커 Open-Meteo) | 측정 (`web-app-tools.test.ts`, `docs/web-weather-tool.md`) |
 | S22 | memo(로컬 노트) | UC5 | skill(로컬 fs) | 측정 |
 | S23 | github(skill_github) | UC5 | skill·mcp(외부 auth) | 측정 |
 | S24 | obsidian(skill_obsidian) | UC5 | skill(로컬/외부) | 측정 |
@@ -163,9 +175,9 @@ UC15 제품 수용 확장(#84):
 | S26 | agent-browser(브라우저 조작) | UC6 | EnvironmentPort.app-surface | 측정 |
 | S27 | browser 앱 | UC6 | EnvironmentPort.app-surface | 측정 |
 | S28 | app 설치(app) | UC9 | skill·EnvironmentPort.app-surface | 측정 |
-| S29 | generic-installed 앱 | UC9 | EnvironmentPort.app-surface | 측정 |
+| S29 | generic-installed 앱: 설치 HTML iframe URL/origin 정규화 (#761) | UC9 | EnvironmentPort.app-surface | 측정 |
 | S30 | sample-note 앱 | UC9 | EnvironmentPort.app-surface | ❌ 제품에서 내림 — `App.tsx` 의 등록 import 가 주석 처리돼 앱바에 뜨지 않는다. 그 UI 를 재던 90번 앱 시스템 스펙도 2026-09-06 에 지웠다(#567 "능력이 죽으면 삭제"). 메모 앱이 들어오면 이 줄과 스펙을 함께 되살린다 |
-| S31 | youtube-bgm | UC8 | EnvironmentPort.space | 측정(YouTube 변동) |
+| S31 | youtube-bgm | UC8 | EnvironmentPort.space | 메타데이터 검색 + 공식 iframe 재생 (YouTube 변동 측정) |
 | S32 | 배경화면/scene | UC8 | EnvironmentPort.space | 측정 |
 | S33 | workspace(fs·editor·filetree) | UC7 | EnvironmentPort.host-system | 측정 |
 | S34 | terminal(pty) | UC7 | EnvironmentPort.host-system | 측정 |
@@ -221,6 +233,9 @@ UC15 제품 수용 확장(#84):
 > - **S72b 저장 분리**: UI 정체성(vrmModel·backgroundImage·backgroundVideo·bgmTrack·customVrms·customBgs)을 워크스페이스별 `{adkPath}/naia-settings/ui-config.json` 에 저장. agent config.json 은 `stripForAgent` 유지(env 오염 방지) — UI키는 ui-config.json 으로만. persona/이름/말투/locale 은 기존 config.json(agent 도 소비).
 > - **검증(P02)**: adk-store 계약(`writeNaiaUiConfig`/`readNaiaUiConfig` 분리·경계) + 복원 병합 계약(`applyWorkspaceConfigToLocal`: config.json+ui-config.json → naia-config) + e2e(워크스페이스 A→B 전환 시 VRM·persona 변경).
 
+> **S-LOCALE-SETTINGS 설정 언어의 에이전트 전달 (2026-10-29)**: 설정에서 언어를 고르면 config/workspace가 준비됐는지 확인한 뒤 화면 번역과 localStorage 렌더 캐시를 갱신하고 워크스페이스 `naia-settings/config.json`에 저장한다. 저장 중 피커가 잠기고 접근 가능한 진행 상태가 보인다. 파일 쓰기가 성공한 뒤 음성 locale 이벤트를 보내며, 파일 저장이 실패하면 화면과 캐시를 이전 언어로 복원한다. 선택 중 피커를 잠가 빠른 선택의 저장 순서가 뒤집히지 않게 한다. Agent가 없으면(`available: false`) 정상으로 넘기고, 실행 중 Agent reload 실패는 파일 저장 성공을 유지한 채 오류와 재시도 버튼을 보인다. 재시도 중에는 언어 선택을 잠근다. 재기동 후 config 파일 locale이 화면과 agent 시스템 프롬프트의 언어 지시를 함께 결정한다. 이전 파일에 `ko`가 남아 있어도 다음 언어 선택에서 선택값으로 교체되며, agent config locale이 있을 때만 기존 `ui-config.json` locale 사본을 저장 때 제거한다. agent locale이 없는 구버전 설정은 기존 UI 파일 locale을 부트 폴백으로 쓰고, config/UI 파일에 locale이 없는 첫 실행은 감지 locale을 온보딩의 전체 config 쓰기에 넘긴다. 구 셸에서 바꾼 언어는 새 셸로 왕복 복원되지 않으므로 현재 셸 설정에서 다시 선택한다.
+> - **P02 상태/회귀 매핑**: `packages/shell/src/lib/__tests__/adk-store.test.ts`에서 agent config wire/UI locale 보존·조건부 제거·저장과 reload 실패 분리·저장 페이로드→`mergeBootConfig`→persona 영어 지시 왕복을 확인한다. `config-boot-merge.test.ts`는 파일 locale 우선과 구 UI fallback을 확인한다. `packages/shell/e2e/settings-locale.spec.ts`에서 첫 실행 감지 locale 파일 저장·기본 표시·키보드 선택·피커 잠금·voice 이벤트 저장 후 발생·Agent 미실행 reload·파일 쓰기 실패 rollback 및 재시도·800px 좁은 폭을 확인한다. 언어 목록은 번들에 고정된 14개 항목이라 빈 목록 상태는 발생하지 않는다.
+
 > **UC-CONFIG-SOT localStorage 는 adkPath 뿐, 설정 SoT = naia-settings/ (2026-07-15, 루크 원칙)**: 앱이 켜질 때 사용자가 보는 설정(페르소나·이름·말투·locale·모델·VRM·배경)은 **`naia-settings/config.json`·`ui-config.json` 이 유일한 진실(SoT)**이어야 한다. localStorage 는 오직 `naia-adk-path`(어느 ADK 를 볼지 = 부트스트랩 포인터)만 **권위**로 갖고, `naia-config` 는 파일에서 하이드레이트되는 **순수 렌더 캐시**(107곳 동기 `loadConfig()` 리더용, 권위 없음)일 뿐이다.
 > - **현 버그(재현 100%)**: `naia-settings/config.json` 을 바꿔도 재기동마다 **스테일 localStorage 값이 이겨** 파일을 덮는다. 원인 = 부팅 병합 `App.tsx:367` 만 유일하게 `merged = { ...local, ...fileConfig, ...uiConfig }` 로 **local 을 base** 로 쓴다(워크스페이스 전환 `adk-store.ts:413` 은 이미 파일만 base = 정답). ① `readNaiaConfig()` 가 null/부분 config 면 `fileConfig.persona` 부재 → 스테일 `local.persona` 가 스프레드에서 살아남음. ② `App.tsx:457` `syncConfigToFile()` 이 하이드레이션 전 스테일 localStorage 를 800ms 디바운스로 **config.json 에 되씀**(persona 는 strip 대상 아님) → 영구화.
 > - **S-CONFIG-SOT-1 부팅 병합 = 파일 우선**: 부팅 병합에서 `...local` 제거 → `merged = { ...(fileConfig ?? {}), ...(uiConfig ?? {}) }`. 부트스트랩 키(`workspaceRoot`/adkPath·`onboardingComplete`)만 명시 보존. `if(!fileConfig && !uiConfig) return`(read 실패 시 캐시 wipe 방지). `applyWorkspaceConfigToLocal`(전환)과 **동형**(부팅↔전환 비대칭 해소).
@@ -241,6 +256,7 @@ foundation UC 카탈로그와 직교하는 셸 feature(S72 선례). 각 시나�
 | 시나리오 | 사용자 경험 | 인지/레이어 | 검증(P02) |
 |---|---|---|---|
 | **S-TTS** (#363) | omni 아닌 모델로 음성 대화 시 **소리가 난다**(browser/edge/nextain/local). 기본 edge 가 무음이면 browser 폴백 | 표현(speech) — 셸이 합성(agent 우회) | `synthesize.test.ts`·`edge-tts.test.ts`·셸 vitest. ⚠️ 라이브 합성=실 앱(naiaKey) |
+| **S-TTS 시연판 바쁨** | 지나 목소리가 바쁘면 지연 후 지나로 한 번 더 요청하고, 그래도 실패하면 그 문장만 구글 목소리로 대체한다. 다른 실패는 즉시 대체하며 대기 중 중단하면 재요청하지 않는다. | 표현(speech) | `synthesize.test.ts`: 503·429, 재요청 성공·실패, 400·디코딩·네트워크 오류, Retry-After 기본값·상한, 대기 중 중단, 비시연판 회귀 |
 | **S-VOICE-CLOUD-OFF** (#603, epic #589) | 사용자는 음성 설정에서 타사 Google/OpenAI/ElevenLabs TTS·STT와 Gemini Live/OpenAI Realtime을 볼 수 없고, Azure Neural HD·Azure Voice Live·로컬 GPU/vLLM·browser/Edge/Vosk/Whisper만 쓴다. 이전 설정은 안전한 retained route로 이동하며 제거된 키는 저장·agent wire에 남지 않는다 | 설정 제어면 + 표현/감각 | `third-party-cloud-voice-absent.test.ts` · `config.test.ts` · `config-secrets.test.ts` · Settings/ChatArea focused tests · `cargo check` |
 | **S-CAP** (#365) | 모델을 고르면 그 모델 **능력에 맞춰 설정이 전개**(omni→STT/TTS 슬롯 숨김, 텍스트→노출). gateway 가 능력 선언 | 제어면(설정) — capability manifest 도출 | `test_models.py`·`capability-fetch.test.ts`·`slots.test.ts`. ⚠️ 라이브 /v1/models=게이트웨이 배포 |
 | **S-VRAM** (#2) | 내 GPU VRAM 을 감지해 **로컬에서 돌릴 수 있는 tier**(아바타·음성)를 보여주고 선택. opt-in 시 외부 슬롯 대신 로컬 | 제어면(설정) — VRAM→capability 브리지 | `vram-tiers.test.ts`. ⚠️ 실 VRAM 감지=실 GPU, 로컬 serving=windows-manager 로더(DEFER) |
@@ -252,21 +268,27 @@ foundation UC 카탈로그와 직교하는 셸 feature(S72 선례). 각 시나�
 | **S-VOICE-READY** (#418, FR-VOICE.14~15 — 2026-08-13) | 로컬 음성이 선택된 상태에서 사용자는 "포트가 열렸다"가 아니라 **음성 엔진의 준비 신호(façade `/health` 의 TTS ready)** 를 기준으로 상태를 본다: 엔진 미실행이면 Voice Reference 영역이 침묵 대기·일반 네트워크 오류 대신 "엔진 실행 필요"를 명시하고 그 자리에서 시작할 수 있으며, 엔진이 떠 있지만 TTS 미가용이면 준비 중임을 안내한다. e2e/하니스 시드는 제품 config 스키마의 시드 빌더(`config-seed.ts`)에서 생성되어 폐기 필드가 하니스로 재유입되지 않는다(2026-08-11 voice-6g 하니스 사고 재발 방지). | 표현(설정 Voice Reference) + e2e 하니스 | `local-runtime.test.ts`(health 파싱·미도달 null) + `RefAudioSection.test.tsx`(엔진 미실행 명시 상태+시작 액션) + `config-seed.test.ts`(폐기 키 런타임 거부·마이그레이션 폐기 목록 일치) + Tauri 94 실측 `/health` |
 | **S-SHELL-ISO** (#425, FR-SHELL-ISO.1 — 2026-08-13) | 개발자는 운영 설치본(Naia)을 켜 둔 채 개발 인스턴스(**Naia Dev**)를 동시에 실행한다. 두 앱은 설정·로그인·로컬 데이터를 서로 침범하지 않으며(별도 identifier + `~/.naia-dev`), 단일 GPU 음성 런타임(VoxCPM2 :8910)은 **공유**한다 — 나중에 뜬 인스턴스가 건강한 엔진을 죽이고 재스폰하는 대신 입양해 그대로 쓴다(상대 인스턴스의 발화 절단·GPU 이중 적재 방지). 뇌(naia-agent)는 인스턴스별 자식 프로세스로 비공유. | 개발 워크플로 + Windows lifecycle + 공유 GPU 표현 | Rust 단위 2건(홈 오버라이드·입양 계약) + `local-runtime.test.ts` 입양 페이로드 핀 + 실기 동시 실행 스모크(운영 발화 중 dev 기동 → 발화 무절단, 수동 1회) |
 | **S-ADK-PATH-ONE-ROOT** (#664, FR-ADK-PATH.1 — 2026-09-18) | Shell Dev adk-path 가 `D:\alpha-adk` 이면 agent spawn env 와 SetWorkspace 도 그 루트다. leftover `C:\Users\<user>\naia-adk` clone 의 memory store 를 쓰지 않는다. | 제어면(workspace) + agent spawn | Rust `agent_spawn_env_uses_adk_path_not_leftover_home_clone` |
-| **S-VOICE-AVATAR** (FR-VOICE.5 — #397 갱신) | Windows 8GB 프로파일은 LLM을 외부(Naia 계정·원격 Ollama·외부 API)에 유지한다. 로컬 표현은 VoxCPM2 W8A16 + TensorRT LocDiT 음성을 재생하고 **같은 WAV를 Ditto TensorRT-native `/stream`에 직렬 전달**해 립싱크한다. 음성 서버 미가용이면 NVA idle을 유지하고 1회 알림+무음 원칙을 따른다. | 표현(speech+avatar) — 외부 두뇌와 GPU 표현의 half-duplex 결합점 | `synthesize.test.ts` · `cascade-renderer.test.ts` · 실제 :8910→:8901/:8902 façade probe · Tauri 94 NVA 출력/발화 |
+| **S-ADK-SOURCE** (#739, FR-ADK-SRC.1 — 2026-10-03) | 처음 설치한 사용자가 ADK 설정 화면에서 새 워크스페이스를 받으면 셸은 `nextain/naia-adk` 를 받는다(git 이 없으면 같은 저장소의 main zip). 기본 목록의 기대값은 VRM 2개, NVA 3개, 배경 6개와 음악 3개다. | 제어면(workspace) — ADK 부트스트랩(S57) | Rust `naia_adk_source_tests`, `naia_adk_source_network_tests`(수동 `--ignored`), e2e-tauri `packages/shell/e2e-tauri/specs/24-adk-setup-flow.spec.ts`(모의 받기, 설치 화면 흐름 회귀) |
+| **UC-SHELL-APP-EXPOSURE-024** | 사용자는 Shell 앱 막대의 기본 동작에서 앱스토어를 바로 열고, 아바타 설정에서 나이아 비디오 스튜디오의 NVA 아바타 만들기를 시작한다. 앱스토어는 단일 Tauri 창에서 현재 로케일의 `/apps`를 열며 기존 창을 앞으로 가져오고 활성 앱을 바꾸지 않는다. Steam 판에서는 숨긴다. `+` 대화상자의 기존 앱스토어 동작은 유지한다. 슬라이드 앱은 작은 아이콘과 앱스토어 미리보기에서 발표 화면·기능을 알아볼 수 있다. | AppBar 단일 창 + 설정 Avatar CTA + Slides 패키지 아트워크 | `AppBar.test.tsx`: 기본/Steam 표시, 단일 창 포커스 및 활성 앱 불변; `SettingsTab.test.tsx`: 아바타 탭 CTA/Studio URL/오류 로그; `i18n-user-facing.test.ts`: 14개 locale 키; `e2e/app-store-nva-entry.spec.ts`: 실제 UI 표시·클릭·좁은 폭; `pnpm build:slides`: 공개 SVG 산출 확인 |
+| **UC-BROADCAST-STREAM-026** | 사용자는 OBS 없이 설정의 방송 절에서 플랫폼(유튜브·트위치·치지직·숲), 서버 주소, 해상도(1080p30/720p30), 방송 키(비밀 저장소, 화면 가림)를 설정하고 AI 막대의 방송 단추로 송출을 켜고 끈다. 방송 중에는 단추에 빨간 점과 경과 시간이 표시되고, 키가 없으면 단추가 비활성화된다. 앱 화면과 앱 소리(공유 AudioContext 의 TTS + 로컬 반주, AudioWorklet 48kHz PCM)만 내보내며, 방송 중 유튜브 반주 선택 시 내 곡만 안내하고 차단한다. ffmpeg 가 비정상 종료되면 끊김 알림과 함께 10초 간격으로 최대 3회 자동 재시작하고, 방송 종료 시 `<ADK>/data-private/broadcast/log.jsonl` 에 요약 한 줄을 남긴다. | Tauri ffmpeg sidecar + `broadcast.rs` + WebAudio PCM Worklet + Settings/AiControlBar | `packages/shell/src-tauri/src/broadcast.rs` 단위 시험(플랫폼별 `-g`/비트레이트·키 `***` 마스킹·곁프로그램 탐색 순서·리눅스 캡처 자리 오류·`log.jsonl` 한 줄 기록); `packages/shell/src/lib/__tests__/broadcast.test.ts` 단위 시험(PCM 프레임 묶기·유튜브 반주 차단·기록 요약·키 마스킹) |
+| **UC-APP-STORE-UPDATE-WINDOW** | 사용자는 앱바 스토어 버튼을 여러 번 눌러도 앱스토어 창 하나만 열고, 다시 누르면 그 창을 앞으로 가져온다. 서명·SHA-256·매니페스트·권한 검증을 통과한 같은 앱은 같은 버전으로 복구 설치할 수 있고, 더 낮은 버전은 설치 거부된다. 권한이 넓어지면 추가 권한을 보고 명시적으로 승인해야 한다. 업데이트 준비/교체가 실패하면 기존 앱과 private data root가 남는다. 설치·삭제가 성공하거나 스토어 창을 닫으면 메인 창이 설치 앱 목록을 다시 읽어 앱바에 반영한다. | Tauri app-store 창 + 스토어 설치·삭제 이벤트 + 설치 앱 목록 새로고침 | `app.rs` store update lifecycle tests; `AppBar.test.tsx` 단일 창/포커스; `App.tsx` store event listener contract; Playwright `e2e/app-store-nva-entry.spec.ts`: 기본·빈 목록·진행·성공·오류·좁은 폭과 close refresh |
+| **S-VOICE-AVATAR** (FR-VOICE.5 — #397 갱신) | Windows 8GB 프로파일은 LLM을 외부(Naia 계정·원격 Ollama·외부 API)에 유지한다. 로컬 표현은 VoxCPM2 W8A16 + TensorRT LocDiT 음성을 재생하고 **같은 WAV를 Ditto TensorRT-native `/stream`에 직렬 전달**해 립싱크한다. 음성 서버 미가용이면 NVA idle을 유지하고 1회 알림+무음 원칙을 따른다. | 표현(speech+avatar) — 외부 두뇌와 GPU 표현의 half-duplex 결합점 | `synthesize.test.ts` · cascade-renderer.test.ts(지워짐, 700f855c) · 실제 :8910→:8901/:8902 façade probe · Tauri 94 NVA 출력/발화 |
 | **UC-WIN-NVA-8G** (#397·#413, FR-CASCADE.9~14 — 2026-08-02) | Windows의 **지원되는 NVIDIA GPU, VRAM 8GB 이상** PC에서 Naia 계정의 외부 LLM(원격 Ollama 또는 외부 API)을 그대로 사용하면서 로컬 음성과 NVA 비디오 아바타를 실행한다. 프로파일 UI는 CUDA·INT8·TensorRT·VoxCPM2·Ditto 같은 구현명을 노출하지 않는다. 프로파일은 LLM provider/model/host를 바꾸거나 로컬 Ollama·NPU를 설치/기동하지 않는다. 보안 저장소의 Naia 로그인은 재시작 뒤 NVA 렌더와 회원 manifest에 복원되며, 일반 설정 동기화가 이를 로그아웃으로 덮지 않는다. 8GB 미만 또는 VRAM 미확인 상태에서는 NVA 선택·자동기동·재시작 복원을 모두 막고 VRM으로 안전하게 복귀한다. 초기화가 느리거나 실패해도 NVA Player는 idle 화면을 먼저 표시한다. 실시간 속도는 지원 조건이 아니다. | 제어면(온보딩·프로파일·두뇌·아바타) + 표현(NVA Player) + Windows lifecycle | secure-store App 회귀 · `adk-store.test.ts` manifest 재덮기 회귀 · `VideoAvatarCanvas.test.tsx` · `vram-tiers.test.ts` · `nva-gate.test.ts` · `SettingsTab.test.tsx` · 실제 `tauri:dev` manifest/8910 health/NVA 캡처 |
+| **UC-LOCAL-LLM-MODEL-PULL-759** (#759 단계 3, 6) | 8GB 장치 사용자는 Settings에서 Rust 정책의 초기 4B 후보(Q4_K_M)를 확인하고, 정확 태그·게시 크기·출처·카탈로그 라이선스와 게시 크기의 2배 이상인 디스크 여유를 본 뒤 명시적으로 받기를 확인한다. 초기 후보는 VRAM 실측 적합 판정이 아니며, 실측 전 자동 fallback/recommendation 없이 사용자가 모델을 고른다(0.8B 자동 fallback 없음, 9B 수동 선택만). 관리 서버는 셸 전용 `app_data_dir()/ollama/models`를 사용하고 기존 Ollama 폴더는 유지한다. 받기 시작 전 공간·경로 검사가 불가능하면 차단하고 필요한/가용 용량을 알 수 있을 때 표시한다. 준비된 관리 서버에서만 진행·취소·재시도·오류를 확인한다. 앱을 다시 열면 받기 이력은 이어지지 않아 사용자가 다시 시작하며 Ollama는 남은 조각을 재사용할 수 있다. 완료 뒤 `/api/tags`가 갱신되고, 대기 중 provider/host/model 선택을 사용자가 바꾸지 않았을 때만 확인한 태그가 기존 Ollama 모델 설정에 저장되어 기존 대화 admission 경로로 전달된다. 관리형 로컬 Qwen 요청만 정책의 8192 context를 받고, 원격 Ollama·다른 모델·다른 공급자는 기존 경로를 유지한다. 외부·원격 Ollama의 목록·선택은 유지하고 pull 요청은 보내지 않는다. 기존 로컬 음성은 자동 중지하지 않는다. | Settings — 후보 선택·확인·진행·복구 + Ollama 대화 모델 연결 | `SettingsTab.test.tsx`, `ChatArea.test.tsx`, `ollama-runtime.test.ts`, `ollama-chat-admission.test.ts`, `i18n-user-facing.test.ts`; `packages/shell/e2e/ollama-settings.spec.ts`의 기본/정책 대기/확인/진행/취소/재시도/오류/성공/원격/좁은 폭 + `thinking-settings.spec.ts` 회귀; Ollama fake-fetch의 `options.num_ctx`
+| **UC-LOCAL-MODEL-VRAM-RESERVATION** (#757 단계 4 · #758 접점) | 사용자가 로컬 음성 또는 로컬 LLM 시작을 요청하면 Shell은 fresh inventory로 stable device ID를 확인하고 예약을 원자적으로 처리한다. 승인 예약량이 `Some(bytes)`이면 provider의 `available_vram_bytes`가 알려져 있고 충분해야 하며, 총 VRAM으로 대신하지 않는다. 승인 예약량이 `None`이면 가용량 확인·차감 없이 종류 단위 lease를 허용하고 조회 바이트는 `null`로 표시한다. 8 GiB 장치에서는 음성과 로컬 LLM을 함께 승인하지 않고 기존 실행을 유지한다. 8 GiB 초과 장치의 서로 다른 종류 공존 정책은 결정 전 `policy_undecided`로 거절한다. 프로파일별 예약량은 추정하지 않고 Pending으로 둔다. 기존 오류 전달 형식은 유지하고 새 UI 문구·대기열·자동 종료를 만들지 않는다. 시작 준비·실행 전이와 실패·자식 회수 뒤 반납 규칙은 두 종류의 lease에 동일하게 적용한다. Naia 계정 실시간 음성은 이 예약에서 제외한다. | 로컬 모델 시작·종료 수명주기 + 장치별 예약 계약 | `vram_reservation.rs` fixture tests: byte admission·8 GiB 충돌·kind-only Voice 승인/unknown availability/LocalLlm 충돌/retry/중복 release·snapshot null·child reap · `lib.rs` released 프로파일 수치가 None으로 유지되고 시작 요청에 전달되는지 확인 · Settings/Onboarding 회귀 |
 | **UC-WIN-VOICE-6G** (#406, FR-CASCADE.20~22 — 2026-08-01) | 등록 후 Naia에 로그인한 사용자는 Windows NVIDIA RTX VRAM 6GB 이상 PC에서 기존 Naia 계정 LLM·원격 Ollama·외부 API 설정을 유지하면서 로컬 VoxCPM2 W8A16 + TensorRT LocDiT 음성을 사용한다. Shell은 3D VRM을 유지하며 Ditto/NVA/로컬 LLM/Ollama/NPU/STT를 시작하지 않는다. 로그아웃 또는 VRAM 미달이면 profile/manifest/IPC가 모두 fail-closed다. 첫 기동이 느려도 기능 대상이지만 실시간 속도와 실제 6GB cold boot는 측정 전 보장하지 않는다. 실제 화면 검증 자산은 `naia-settings/vrm-files/01-OL_Woman.vrm`이며 SHA-256으로 동일성을 고정한다. | 설정 프로파일 + 외부 대화 + 로컬 TTS + VRM + Windows lifecycle | `vram-tiers` · `tier-slots` · `config` · `slots-manifest` · Settings Playwright · Rust account/VRAM/install tests · manager profile/manifest/launch tests · labs CPU-quantization tests · 실제 Tauri Shell voice/VRM probe |
 | **UC-SHELL-RECOVERY** (#406, FR-RUNTIME.1/FR-VOICE.10/FR-SETTINGS.1 — 2026-08-01) | 통합테스트 뒤 일반 `pnpm run tauri:dev`를 실행해도 Shell은 실제 ADK와 Naia 계정의 외부 LLM을 로드해 대답한다. 로컬 음성 목록은 파일명 대신 사람이 읽을 수 있는 이름을 보이며, 준비되지 않은 Connections 설정에는 들어갈 수 없다. 일반 dev/build와 release staging은 `agent-pairing.json`의 exact Agent commit·proto SHA, 필수 entrypoint/proto, clean checkout을 함께 만족하는 같은 paired-agent resolver 결과를 사용하며, 잘못된 sibling을 조용히 선택하지 않는다. | 일반 개발 실행 + 외부 LLM + 로컬 음성 설정 | 환경 scrub·E2E sentinel·path-cache 격리 단위, paired-agent resolver targeted coverage(candidate order, exact commit/proto/clean rejection, dev/build same selected root), Settings/RefAudio FE, 실제 Tauri `SetWorkspace loaded=true`와 채팅 응답 |
 | **UC-WIN-VOICE-CONTINUOUS** (FR-VOICE.11~12 — 2026-08-01) | 여러 문장 답변에서 첫 문장만 들리고 나머지가 `429 busy`로 사라지지 않는다. 첫 문장을 생성한 뒤 다음 문장을 한 개씩 준비하며, 생성이 재생보다 느릴 때는 한 문장을 더 버퍼링해 문장 사이의 무음을 줄인다. 사용자가 음성으로 끼어들어 앞 발화를 끊었을 때도 서버에 남은 이전 GPU 작업이 끝날 때까지 새 첫 문장을 제한적으로 재시도해 무음 응답으로 버리지 않는다. | Windows 6GB VoxCPM2 + Shell VRM 연속 발화 | ChatArea/AudioQueue 단위 + synthesize busy retry/abort + 실제 façade 연속·겹침 로그에서 최종 200 |
 | **UC-WIN-VOICE-WARMUP** (#519, FR-VOICE.19 — 2026-08-31) | #688 로 개정: 엔진이 실시간보다 느려도 답 전체를 기다리지 않는다. 첫 문장은 준비 후 약 1초 뒤에, 이후 문장은 준비되는 대로 들린다 (루크 2026-09-22). 로컬 음성 엔진이 기동/재설치 직후라 합성이 실시간보다 느린 동안(RTF>1), 사용자는 "쉬었다 째지는" 언더런 발화 대신 기존 "음성 모델 준비 중…" 표시를 본다. 폴백 음성으로 바꾸지 않는다(루크 결정 2026-08-31). 재생은 ① 엔진이 실시간 속도를 회복하거나(RTF<1) ② 답변 전 문장이 WAV로 완성된 뒤(complete-then-play, 갭 0) 시작한다. 임의 시간 캡으로 굶주린 큐를 강제 재생하지 않는다. | Windows 로컬 음성 워밍업 + 재생 게이트 | `local-voice-scheduler.test.ts` warming hold 3해제조건 + `sentence-pipeline.test.ts` 전 문장 RTF 측정·preparing 이벤트 |
 | **UC-WIN-NVA-LATENCY** ([alpha-adk #14](https://github.com/nextain/alpha-adk/issues/14), REQ-051, FR-CASCADE.15~19 — 2026-07-31) | 같은 외부 LLM 대화 경로에서 사용자는 요청이 겹쳐도 숨은 GPU 대기열 때문에 앞선 발화까지 느려지지 않는다. 사용자가 발화를 중단하면 Shell의 미디어 요청과 Ditto 작업이 종료되고 NVA idle로 돌아간다. 성능 판정은 같은 텍스트·음성지문·NVA·warm 상태에서 요청→첫 오디오, 첫 미디어 바이트, 첫 Shell 발화 프레임, 전체 완료, A/V 종료차, 취소 회수 시간을 전후 비교한다. 완성 A/V 응답 캐시는 사용하지 않는다. | Shell MSE/취소 + cascade 스트림 수명 + Ditto TRT 역압력 + manager 실행 환경 | P02: labs `test_render_admission.py`(첫 요청·동시 429·해제), manager `test_service_plan.py`(렌더 크기), Shell `cascade-renderer` 단위/FE(AbortSignal·MSE 조기 재생), cascade adapter 취소 테스트, Tauri 94 실제 NVA 계측 |
 | **UC-WIN-NVA-TTS-SYNC** (FR-VOICE.8~9 — 2026-08-01) | TTS를 켠 사용자가 메시지를 보내면 Shell은 `생각 중 → 음성 처리 중 → 렌더 중`을 현재 언어로 보여 준다. 답 텍스트는 음성 상태와 무관하게 도착하는 대로 화면에 나타난다(2026-09-07 #571 로 개정 — 그전에는 재생 시작까지 가렸고, 음성이 느린 기계에서 그 가림이 본문을 무기한 붙잡았다). Ditto video가 `playing`에 들어가면 음소거가 풀리고 진행 표시가 사라지며, ESC·새 발화·합성 실패에서도 이전 답변이나 상태가 늦게 되살아나지 않는다. 느린 처리 중에도 화면이 멈춘 것처럼 보이지 않아야 한다. | ChatArea 즉시 렌더 + AudioQueue/Cascade playback callback + 14-locale i18n + GPU single-flight | `ChatArea.test.tsx` 느린 합성 중 본문·비용 배지 노출/CJK/실패/ESC · `i18n-output-stage.test.ts` · Tauri 94 실제 4060 |
-| **UC-VRM-EXPRESSION** ([#361](https://github.com/nextain/naia-shell/issues/361)·[#422](https://github.com/nextain/naia-shell/issues/422), FR-AVATAR.1) | Naia 전용 VRM 1.0을 선택한 사용자가 TTS 응답을 들으면 텍스처 전환형 `aa/ih/ou/ee/oh` 입모양이 한 번에 하나씩 모두 나타나고, 발화 종료·중단 시 입이 즉시 닫힌다. 생각 신호에는 외주 모델의 custom `think` 표정을 사용한다. 이 경로는 실제 음소 동기화가 아닌 발화 상태 기반 5모음 시뮬레이션이며, 전신 동작은 별도 VRMA 클립이 제공된 경우에만 가능하다. | UC2/S19 ExpressionPort(VRM) | `mouth.test.ts` 5모음·binary/continuous·VRM 0.0·정지, `expression.test.ts` think 우선·fallback, 외주 VRM 메타데이터 실측 |
-| **UC-VRM-ACTIVE-EXPRESSION** ([#423](https://github.com/nextain/naia-shell/issues/423), FR-AVATAR.2) | 사용자가 질문하면 Naia가 대기 중 custom `think` 표정을 보이고, 응답의 명시적 감정 표정과 실제 음성 발화 5모음 입모양을 함께 사용한다. 감정은 마지막 음성이 끝날 때까지 유지되고 취소·중단·오류 시 neutral로 안전하게 돌아온다. 외주 파일의 blink·lookAt·hair springBone과 외부 idle VRMA는 계속 동작하되, 파일에 없는 전신 감정 모션은 실행하지 않는다. | UC2/S19 ExpressionPort(VRM) + audio playback lifecycle | `ChatArea.test.tsx` request/emotion/TTS/interrupt, `pipeline-voice.spec.ts`, `mouth.test.ts`, `expression.test.ts`, `AvatarCanvas.tsx` load-time sync |
+| **UC-VRM-EXPRESSION** ([#361](https://github.com/nextain/naia-shell/issues/361)·[#422](https://github.com/nextain/naia-shell/issues/422), FR-AVATAR.1) | Naia 전용 VRM 1.0을 선택한 사용자가 TTS 응답을 들으면 텍스처 전환형 `aa/ih/ou/ee/oh` 입모양이 한 번에 하나씩 모두 나타나고, 발화 종료·중단 시 입이 즉시 닫힌다. 생각 신호에는 외주 모델의 custom `think` 표정을 사용한다. 이 경로는 실제 음소 동기화가 아닌 발화 상태 기반 5모음 시뮬레이션이며, 전신 동작은 별도 VRMA 클립이 제공된 경우에만 가능하다. | UC2/S19 ExpressionPort(VRM) | mouth.test.ts(지워짐, 2c218adb) 5모음·binary/continuous·VRM 0.0·정지, `expression.test.ts` think 우선·fallback, 외주 VRM 메타데이터 실측 |
+| **UC-VRM-ACTIVE-EXPRESSION** ([#423](https://github.com/nextain/naia-shell/issues/423), FR-AVATAR.2) | 사용자가 질문하면 Naia가 대기 중 custom `think` 표정을 보이고, 응답의 명시적 감정 표정과 실제 음성 발화 5모음 입모양을 함께 사용한다. 감정은 마지막 음성이 끝날 때까지 유지되고 취소·중단·오류 시 neutral로 안전하게 돌아온다. 외주 파일의 blink·lookAt·hair springBone과 외부 idle VRMA는 계속 동작하되, 파일에 없는 전신 감정 모션은 실행하지 않는다. | UC2/S19 ExpressionPort(VRM) + audio playback lifecycle | `ChatArea.test.tsx` request/emotion/TTS/interrupt, `pipeline-voice.spec.ts`, mouth.test.ts(지워짐, 2c218adb), `expression.test.ts`, `AvatarCanvas.tsx` load-time sync |
 | **UC-WIN-NVA-8G evidence correction** | #397 supersedes the CPU/NPU Ollama brain clauses in S-VOICE-AVATAR and S-8G: the LLM remains external and only VoxCPM2 W8A16 + TensorRT LocDiT and TensorRT-native Ditto run locally. | Same surfaces as UC-WIN-NVA-8G. | Implemented automation: `VideoAvatarCanvas.test.tsx` (idle/start failure/retry/<8GB no-start), `capability-settings.spec.ts`, `settings-slots.spec.ts`, Rust `cascade_vram_requires_detected_nvidia_8gb_or_more`, windows-manager profile/manifest tests, and Tauri 94 real 4060 output path. Model-wide VoxCPM2 TensorRT and model-wide RTX compatibility gates remain follow-up work. |
-| **S-BGM-SKILL** (UC8/FR-BGM.1 — 2026-07-16, 시연 크리티컬) | 사용자가 나이아에게 **"잔잔한 음악 틀어줘"** 라고 하면 나이아가 `skill_youtube_bgm` 도구로 BGM 위젯을 제어한다 — 검색(사이드카 :18791) 첫 결과 재생·정지·일시정지·재개·다음/이전(즐겨찾기)·볼륨. 구 monolith 의 내장 BGM 스킬이 new-core 이식에서 누락돼(위젯·사이드카·에이전트 UC8 어댑터는 있으나 **도구 등록 배선 0**) 나이아가 BGM 존재 자체를 몰랐던 갭 해소. 배선 = **앱(환경) 도구 경로**(E1 — agent 무변경): 부팅 등록 → `app_tool_call` → 셸 실행 → 위젯이 이미 듣는 `bgm_youtube_*` 이벤트 | 환경(ambiance) — 위젯 도구화, 뇌 무변경 | `bgm-skill.test.ts`(액션 라우팅·검색→첫결과·볼륨 clamp·인자검증·이벤트 payload 형상) [단위] + **`e2e/bgm-skill.spec.ts`(실 UI 배선 회귀 가드: (A) 부팅 app_skills 에 skill_youtube_bgm 등록 (B) 채팅 턴 app_tool_call → BgmPlayer 실제 재생 `.bgm-icon--playing`)** — 단위테스트로 못 잡는 *배선 누락*(이번 회귀 유형)을 실 UI 로 고정. 실 음악 재생=부스 리허설(수동, 2026-07-16) |
+| **S-BGM-SKILL** (UC8/FR-BGM.1 — 2026-07-16, 시연 크리티컬) | 사용자가 나이아에게 **"잔잔한 음악 틀어줘"** 라고 하면 나이아가 `skill_youtube_bgm` 도구로 BGM 위젯을 제어한다 — 메타데이터만 검색(사이드카 :18791)해 첫 결과를 선택하고, YouTube 재생은 공식 iframe에서 한다. 정지·일시정지·재개·다음/이전(즐겨찾기)·볼륨도 위젯을 통해 제어한다. 셸 `<audio>`는 로컬 파일만 재생한다. new-core 이식에서 도구 등록 배선이 누락된 갭을 해결한다. 배선 = 앱(환경) 도구 경로(E1 — agent 무변경): 부팅 등록 → `app_tool_call` → 셸 실행 → 위젯이 듣는 `bgm_youtube_*` 이벤트. | 환경(ambiance) — 위젯 도구화, 뇌 무변경 | `bgm-skill.test.ts` — 검색 입력, 검색 결과 메타데이터(스트림 필드 제외), 액션과 이벤트 payload; `BgmPlayer.test.tsx` — YouTube 선택은 공식 iframe을 쓰고 `<audio>`에 YouTube 주소가 없으며 로컬 재생은 로컬 Blob URL만 사용; `e2e/bgm-skill.spec.ts` — 부팅 등록과 채팅 도구 호출 후 iframe 재생 상태 확인; `e2e/bgm-youtube-live-smoke.spec.ts` — 실제 `/yt/search` 응답으로 고른 동영상의 공식 iframe이 미디어 시계를 진행 |
 | **S-CASCADE-HISTORICAL** (Round 2, 2026-06-30) | 과거 8GB 음성 단독/fp16 가정 기록. **현재 Windows 8GB 실행 계약이 아니다.** 현재는 `windows_trt_8g`가 VoxCPM2 W8A16 + TensorRT LocDiT와 Ditto를 함께 계획한다. | 이력 | 현재 시나리오는 UC-WIN-NVA-8G 참조 |
 | **S-8G-HISTORICAL** (2026-07-08) | 과거 로컬 LLM/아바타/both 3모드와 8GB 음성 클라우드 전용 가정. **Windows `windows_trt_8g`에는 적용하지 않는다.** | 이력 | 현재 시나리오는 UC-WIN-NVA-8G 참조 |
-| **S-CASCADE-T3** (BYO 원격 cascade, 2026-07-15) | 로그인 사용자가 직접 운영하거나 별도로 제공받은 Host URL을 입력한다. 이는 향후 Nextain cloud cascade와 별개이며 현재 cloud endpoint·entitlement·자동 폴백을 뜻하지 않는다. 명시한 Host가 로컬 façade보다 우선한다. | 제어면(설정) + 표시계면(NVA idle/발화) | `config.test.ts`·`capability-settings.spec.ts`·`nva-remote-idle.live.spec.ts` |
+| **S-CASCADE-T3** (BYO 원격 cascade, 2026-07-15) | 로그인 사용자가 직접 운영하거나 별도로 제공받은 Host URL을 입력한다. 이는 향후 Nextain cloud cascade와 별개이며 현재 cloud endpoint·entitlement·자동 폴백을 뜻하지 않는다. 명시한 Host가 로컬 façade보다 우선한다. | 제어면(설정) + 표시계면(NVA idle/발화) | `config.test.ts`·`capability-settings.spec.ts`·nva-remote-idle.live.spec.ts(지워짐, 700f855c) |
 | **S-VN** (#ui-reorg, 신규 — 2026-06-29) | 홈(기본) 화면에서 naia와 **몰입형 VN 대화** — 전체화면 VRM 아바타 + 하단 넓은 대화박스(탭 없는 집중형). 좁게 떠 있던 채팅 앱 제거("대화 집중 안 됨" 해소) | 표현(셸 UI) — 단일 ChatApp을 CSS로 재배치(variant=vn), 무리마운트 | `119-pty-terminal.spec.ts` T6(VN variant 노출). ⚠️ 미감=실 앱 |
 | **S-WS4** (#ui-reorg) | 워크스페이스 진입 시 **4단 관제탑**: 대화창(좌 레일)·워크트리·문서뷰어(상)+터미널(하)·서브에이전트 리스트. 레일 접기·상하 비율 자유 리사이즈·터미널 탭/그리드 | 표현(셸 UI) — App.tsx `data-ui-mode` 파생 + WorkspaceCenterArea center 상하분할 | T7(레일 variant)·T8(레일 접기 시 ChatApp 무리마운트)·T9(문서뷰어/터미널 분할) + 91 18/18(무회귀) |
 | **S-DOC** (#ui-reorg) | 대량 작업문서를 **탭으로 유지·전환**(문서 탭바)해 "터미널에서 문서 찾기 어려움" 해소. 서브에이전트 클릭 시 그 에이전트 최근문서가 탭으로 surface. Ctrl+P QuickOpen 유지 | 표현(셸 UI) — `openDocs` 상태 + DocTabBar | T10(세션 클릭→문서 탭 surface) + 91 S3/S6(에디터 무회귀) |
@@ -274,7 +296,7 @@ foundation UC 카탈로그와 직교하는 셸 feature(S72 선례). 각 시나�
 | **S-INSTALL** (#377, FR-INSTALL — 2026-07-17) | 사용자가 **설치 파일을 받아 자기 OS(Windows/Linux/macOS)에 설치하고 첫 실행**한다 — Windows 는 NSIS(사용자 권한, 관리자 불요, **WSL 불요**) + MSI(관리자 설치 — WiX 표준), Linux 는 deb/rpm/AppImage, macOS 는 app/dmg(**arm64(Apple Silicon) 전용** · 미서명 — 우클릭 열기). Node 런타임이 3 OS 모두 동봉되어 **Node 미설치 머신에서도 에이전트가 뜬다**. 개발자는 clean checkout 에서 **명령 1개**로 자기 OS 의 설치 파일을 재현 빌드한다(수동 파일 배치 0). 플랫폼 차이(타깃·동봉 리소스·설치자 설정·기대 산출물)는 **매트릭스 데이터 1곳**이 정의하고, 스크립트는 OS 별 분리 없이 1개 | 배포(설치·첫 부팅) — 매트릭스→생성 conf, OS 분기=데이터 | `scripts/__tests__/platform-matrix.test.ts`(매트릭스 스키마 + conf 생성 golden, 3 OS) [단위] · `check-build-contract.mjs` PASS [계약] · **Windows 실측: 실 NSIS 무인 설치(/S) → 설치본 기동 — 핸드셰이크 AND `[Naia] node = ` 포함 줄이 최소 2줄 AND 전부 `$INSTDIR` 하위**(2조건, FR-INSTALL.4 — 빌드 머신엔 시스템 node 가 있어 기동만으론 번들 분기가 증명 안 됨. 개수 단언은 공허참 차단)(e2e-tauri `TAURI_BINARY` 설치 경로 지정) · **Linux: CI ubuntu job 이 deb 설치 → xvfb 기동 스모크 — 마커 `[Naia] agent-core gRPC @` **AND** node 줄 최소 2줄 **AND** 그 경로가 전부 설치본 resource_dir 하위**(R5: "PATH 에서 node 제거" 는 폐기 — 폴백이 PATH 무관하게 nvm 디렉토리를 직접 스캔하므로 번들 node 를 증명하지 못함. mutation probe 로 red 도 확인) — **Windows·Linux 양쪽 모두 판정 범위 = 마지막 `=== Session started ===` 포함 줄 이후**(`naia.log` 는 누적 파일) · macOS 실빌드 = CI(`build-installers.yml`) · **산출물 검증 스크립트 `scripts/verify-artifacts.mjs` 실행(빌드 머신 + CI 3 OS) + 부정(negative) 케이스 단위 테스트**(FR-INSTALL.6). ⚠️ mac = **arm64 전용**(CI `macos-latest` = arm64 러너, Intel 산출물 미제공 — 후속) + 실기기 설치 실측 미보유(정직 표기: 이번 완료선 = arm64 CI 빌드 성공) |
 | **UC-CLI-OPEN** ([#484](https://github.com/nextain/naia-shell/issues/484), FR-CLI.1~3) | 설치 사용자가 새 터미널에서 `naia`를 실행하면 Naia Shell이 열리거나 기존 창이 포커스된다. `naia <file>`은 상대 경로를 호출 터미널 기준으로 해석해, 셸이 꺼져 있든 실행 중이든 같은 워크스페이스 에디터에 해당 파일을 연다. 존재하지 않는 경로와 디렉터리는 열지 않는다. | 설치 alias/PATH 스모크 · Rust 인자/경로 계약 테스트 · 실행 중/콜드 스타트 네이티브 인수 테스트 |
 
-| **S-MAC-UNIVERSAL** (#505, FR-INSTALL.7 — 2026-08-27) | macOS 사용자는 Intel 또는 Apple Silicon Mac에서 동일한 Universal `Naia.app`을 실행한다. 릴리스 운영자는 동일 커밋을 `macos-15-intel`과 `macos-15`에서 각각 빌드하고, 공통 경로의 Mach-O(셸·Node·네이티브 Node 모듈)를 재귀 병합한다. `darwin-x64`/`darwin-arm64`처럼 런타임 선택용 경로에 든 네이티브 payload는 두 slice를 함께 보존하되, 경로와 slice가 다르거나 그 밖의 한쪽 파일 누락·일반 파일 불일치·thin Mach-O가 있으면 Universal 산출물을 만들지 않는다. 기존 단일 아키텍처 app/dmg는 유지한다. | 배포 — 두 독립 빌드 → 재귀 `lipo` → 전체 Mach-O 검증 | `assemble-macos-universal.test.ts`(파일 집합·분류·thin 바이너리 부정 계약), Intel 실기기 설치본 스모크(agent/BGM/번들 Node), CI arm64+x64 빌드 및 Universal 전체 Mach-O 검사. Apple Silicon 실기기 실행은 별도 출시 증거로 남긴다. |
+| **S-MAC-UNIVERSAL** (#505, FR-INSTALL.7 — 2026-08-27) | macOS 사용자는 Intel 또는 Apple Silicon Mac에서 동일한 Universal `Naia.app`을 실행한다. 릴리스 운영자는 동일 커밋을 `macos-15-intel`과 `macos-15`에서 각각 빌드하고, 공통 경로의 Mach-O(셸·Node·네이티브 Node 모듈)를 재귀 병합한다. `darwin-x64`/`darwin-arm64` 또는 `bin/.../darwin/x64`/`darwin/arm64`처럼 런타임 선택용 경로에 든 네이티브 payload는 두 slice를 함께 보존하되, 경로와 slice가 다르거나 그 밖의 한쪽 파일 누락·일반 파일 불일치·thin Mach-O가 있으면 Universal 산출물을 만들지 않는다. Developer ID 인증서가 있을 때만 아키텍처별 앱을 서명해 DMG에 담으며, Universal 조립으로 무효화된 서명은 결과 앱의 모든 Mach-O를 다시 서명해 복구한다. App Store Connect 키가 있을 때는 공증·staple하고, 없으면 서명 상태로만 산출한다. 내부 unsigned 빌드는 서명과 공증을 건너뛴다. 기존 단일 아키텍처 app/dmg는 유지한다. | 배포 — 두 독립 빌드 → 재귀 `lipo` → hardened-runtime 재서명 → 조건부 공증/staple → 코드 서명·공증 검증 | `assemble-macos-universal.test.ts`(파일 집합·분류·thin 바이너리 부정 계약), Intel 실기기 설치본 스모크(agent/BGM/번들 Node), CI arm64+x64 빌드 및 Universal 전체 Mach-O 검사, `codesign --verify --deep --strict --verbose=2`; 공증 자격증명이 있는 경우 `spctl -a -vv -t exec` 및 `xcrun stapler validate`. Apple Silicon 실기기 실행은 별도 출시 증거로 남긴다. |
 
 > S-INSTALL의 arm64-only 표기는 #377 완료 당시의 역사적 기준이다. #505 이후 macOS 릴리스 경로는 S-MAC-UNIVERSAL/FR-INSTALL.7을 따른다.
 
@@ -307,7 +329,7 @@ foundation UC 카탈로그와 직교하는 셸 feature(S72 선례). 각 시나�
 | **S-RADIO-DJ-4** | 동의한 사용자에게만 유효한 IANA 시간대와 신선한 날씨 결과를 DJ/행사 맥락에 맞게 짧게 쓴다. 동의를 철회하면 원 좌표와 날씨 캐시가 폐기되고 이후 멘트에 날씨가 나오지 않는다. 잘못된 시간대는 정규화/시간 언급 비활성으로 관측 가능하게 처리하며, DST 경계도 일관되게 계산한다. | 최소 노출·TTL·정밀도·폐기·유효/무효 IANA·DST 검증: FR-RADIO-DJ.6~7. |
 | **S-RADIO-DJ-5** | DJ가 곡 제목·아티스트·길이를 언급할 때는 현재 `playbackId`의 관측된 `playing` 결과에 근거한다. 명령 접수 성공만으로는 소개하지 않는다. 5초가 지난 `playing` 스냅샷이 `ended/error`로 바뀌면 재관측 뒤 소개·TTS를 하지 않는다. | 도구 결과→activity provenance·freshness 계약: FR-RADIO-DJ.1·5. |
 | **S-RADIO-DJ-6** | CI는 외부 YouTube 의존 없이 로컬 iframe event fixture로 ready/playing/error/ended와 도구 결과·발화 조건을 검증한다. 실제 YouTube 검증은 부스/릴리스 전 선택적 smoke로 분리한다. | 결정론적 Tauri E2E + 선택적 smoke: FR-RADIO-DJ.7. |
-| **S-RADIO-DJ-7** | 외부 LLM과 Windows 로컬 TRT를 함께 쓰는 개인 라디오에서 곡 A의 `playing`을 확인한 뒤 자동 DJ 문장을 만든다. 문장은 음성 준비 전에는 채팅에 노출하지 않고, VoxCPM2가 만든 같은 오디오를 Ditto에 보내 영상 재생이 시작될 때 표시한다. activity가 곡 B를 요청하면 현재 곡과 대기열을 교체하고 B의 `playing`을 확인한 뒤 한 번만 다시 말한다. 렌더 중 사용자가 Enter로 끼어들면 250ms 안에 현재 렌더를 취소하되 BGM은 유지한다. | 실제 Tauri + TRT NVA 통합: `94-avatar-4060-facade.spec.ts`; Shell #405, agent #103. 일반 채팅의 BGM 요청은 기존 대기열 의미를 유지한다. |
+| **S-RADIO-DJ-7** | 외부 LLM과 Windows 로컬 TRT를 함께 쓰는 개인 라디오에서 곡 A의 `playing`을 확인한 뒤 자동 DJ 문장을 만든다. 문장은 음성 준비 전에는 채팅에 노출하지 않고, VoxCPM2가 만든 같은 오디오를 Ditto에 보내 영상 재생이 시작될 때 표시한다. activity가 곡 B를 요청하면 현재 곡과 대기열을 교체하고 B의 `playing`을 확인한 뒤 한 번만 다시 말한다. 렌더 중 사용자가 Enter로 끼어들면 250ms 안에 현재 렌더를 취소하되 BGM은 유지한다. | 실제 Tauri + TRT NVA 통합: 94-avatar-4060-facade.spec.ts(지워짐, 700f855c); Shell #405, agent #103. 일반 채팅의 BGM 요청은 기존 대기열 의미를 유지한다. |
 
 | **S-RADIO-DJ-8** | 사용자가 설정의 스킬 탭을 열면 `Youtube Radio DJ`가 시스템 스킬 다음이자 `memo` 바로 앞에 다른 기본 스킬과 같은 2열 카드로 보인다. 접힌 상태에는 짧은 설명만 표시되고, 카드를 누르면 대기시간·멘트 간격·시간대·BGM 자동재생 상세 설정이 펼쳐진다. 처음 열어도 숫자 입력이 비어 있지 않으며 자동 발화는 사용자가 켜기 전까지 시작하지 않는다. | FR-RADIO-DJ.9. Settings RTL + `settings-slots.spec.ts` Playwright. |
 | **S-RADIO-DJ-9** | 사용자가 어느 언어로든 “계속 음악을 골라 소개해 줘”처럼 유사한 뜻을 말하면 LLM이 `radio_dj` 모드를 선택해 음악 재생과 능동 발화를 함께 켠다. 단순히 한 곡이나 BGM을 요청하면 `player`로 실행되어 능동 발화 설정을 바꾸지 않는다. | FR-RADIO-DJ.10. 키워드 매칭 없이 스킬 schema와 구조화 `mode` 호출 검증. |
@@ -403,17 +425,20 @@ Before starting the Agent, the instructor opens **Coding Workers**, enables Jeon
 
 Success means the visible confirmation identifies the saved target and fixed boundary without exposing a token or raw Git output. A failed save keeps the prior target unchanged and gives only the folder-readiness guidance.
 
-## UC-NAIA-AZURE-MODELS — Naia 계정으로 저가 채팅 모델을 일반 대화에 사용한다
+## UC-NAIA-AZURE-MODELS — Naia 계정으로 호스팅 채팅 모델을 일반 대화에 사용한다
 
 Naia 계정으로 로그인한 사용자는 설정의 Naia 모델 목록에서
-`deepseek-v4-flash`, `solar-pro4`, `solar-mini`, `gpt-5.6-luna`(Naia Luna)만
+`deepseek-v4-flash`, `solar-pro4`, `solar-mini`, `motif-3`(Motif 3),
+`gpt-5.6-luna`(Naia Luna)만
 선택하고 저장할 수 있다. Codex ChatGPT 모델은 Codex 공급자에 그대로 남는다.
 
 선택 가능한 모든 Naia 채팅 모델은 동일한 Shell 스킬 목록을 전달받아 호출할 수 있다. 도구 호출이 검증되지 않았거나 운영 catalog에서 사용할 수 없는 모델은 선택 가능한 모델로 취급하지 않는다.
 목록에서 빠진 이전 Naia 모델 id는 기본값 `deepseek-v4-flash`로 옮긴다.
 재시작 후 선택이 복원되며 일반 채팅은
 기존 Shell→Agent provider pipeline과 같은 Naia 키를 통해 선택한 정확한 모델로 전달된다.
-Gateway가 제공한 Azure provenance와 tool 지원 여부는 정직하게 반영하고, gateway가
+Gateway가 제공한 upstream provenance와 tool 지원 여부는 정직하게 반영한다. Motif 3은
+두 차례 실측에서 구조화 tool_calls 9/10, 10/10(요청 함수 일치 8/10, 9/10)을 반환해
+기준(9/10 이상)을 충족한 뒤 목록에 포함한다. Gateway가
 일시적으로 응답하지 않으면 정적 fallback을 사용하되 다른 모델/provider로 바꾸지 않는다.
 Gateway의 가격은 이미 10%가 반영된 고객가이므로 Shell은 다시 가산하지 않는다.
 
@@ -433,21 +458,60 @@ Naia 계정에서 의도적으로 퇴역된 id(#670 선택기 축소, #603)인 �
 
 ## Test Coverage Map (P02)
 
-**UC-JEONJU-COURSE-WORKER** 의 화면은 지금 없다. 코딩 작업자 패널이 2026-09-05 에 없어졌고(#554, Herdr 창의 agents 탭과 IDE 뷰어가 그 자리를 대신한다), 그 패널을 그려서 재던 단위 테스트와 실기 수용 스펙을 함께 지웠다 — 97-course-worker-guidance 는 2026-09-05 에(6eeb1433), coding-workers 단위 테스트와 91-jeonju-course-worker 스펙은 같은 날 그 뒤에 지웠다. 남은 것은 화면이 아닌 계약이다: `apps/workspace/__tests__/coding-workers-tauri.test.ts` 가 작업자 어댑터의 Tauri 경계를, `src-tauri/src/lib.rs` 가 생성·취소·재개의 네이티브 계약을 재다. 화면을 되살릴지는 #554 에서 정한다. The proposal worker may inherit a read-only parent sandbox, because it no longer writes the course repository: Naia performs the constrained apply and post-apply verification.
+0.2.5 표에서 단위 시험(UT)과 통합 시험(IT)은 리눅스에서, 종단 시험(E2E)은 각 기기에서 확인한다. 파일 지정 예정은 아직 시험 파일이 정해지지 않은 계획이다.
 
-**UC-JEONJU-DISCORD-COURSE-TARGET** maps to `apps/workspace/__tests__/jeonju-course-target.test.ts` for the fixed schema parser and no caller-supplied allowed files. 저장 단추를 누르는 화면은 코딩 작업자 패널과 함께 없어졌으므로, 지금 재는 것은 그 단추가 아니라 문서 자체의 계약이다. `src-tauri/src/lib.rs` contracts cover canonical containment and exact schema rejection. Its native Tauri coverage extends the Jeonju course acceptance fixture so the saved target exists before Agent startup.
+**UC9/S29 설치 앱 iframe (#761):** `packages/shell/src/lib/__tests__/asset-url.test.ts`는 Linux `asset://localhost` 변환, 이미 정규화된 URL, Windows URL, percent-encoded 경로를 검증한다. `packages/shell/src/apps/__tests__/generic-installed-slides.test.tsx`는 실제 컴포넌트 iframe `src`를 확인하고, `packages/shell/src/lib/__tests__/slides-host-bridge.test.ts`와 `slides-files-bridge.test.ts`는 정규화된 프레임 주소와 origin으로 브리지를 검증한다.
+
+**UC-JEONJU-COURSE-WORKER** 의 화면은 지금 없다. 코딩 작업자 패널이 2026-09-05 에 없어졌고(#554, Herdr 창의 agents 탭과 IDE 뷰어가 그 자리를 대신한다), 그 패널을 그려서 재던 단위 테스트와 실기 수용 스펙을 함께 지웠다 — 97-course-worker-guidance 는 2026-09-05 에(6eeb1433), coding-workers 단위 테스트와 91-jeonju-course-worker 스펙은 같은 날 그 뒤에 지웠다. 남은 것은 화면이 아닌 계약이다: `packages/shell/src/apps/workspace/__tests__/coding-workers-tauri.test.ts` 가 작업자 어댑터의 Tauri 경계를, `src-tauri/src/lib.rs` 가 생성·취소·재개의 네이티브 계약을 재다. 화면을 되살릴지는 #554 에서 정한다. The proposal worker may inherit a read-only parent sandbox, because it no longer writes the course repository: Naia performs the constrained apply and post-apply verification.
+
+**UC-JEONJU-DISCORD-COURSE-TARGET** maps to `packages/shell/src/apps/workspace/__tests__/jeonju-course-target.test.ts` for the fixed schema parser and no caller-supplied allowed files. 저장 단추를 누르는 화면은 코딩 작업자 패널과 함께 없어졌으므로, 지금 재는 것은 그 단추가 아니라 문서 자체의 계약이다. `src-tauri/src/lib.rs` contracts cover canonical containment and exact schema rejection. Its native Tauri coverage extends the Jeonju course acceptance fixture so the saved target exists before Agent startup.
 
 작업자 입력 양식은 2026-09-05 까지 제어 루트와 실행 대상을 따로 보여 주었고, 수업 모드를 고르면 대상 라벨과 안내 문구가 바뀌었다. 그 양식이 없어졌으므로 이것을 재던 단위 테스트도, 수업 저장소를 만들던 실기 스펙도 남아 있지 않다. 수업 대상을 다시 사람이 고를 수 있게 할 것인지는 #554 에서 정한다.
 
 **시각 검토 게이트:** 기능 UI 변경은 구현 전 상태 매트릭스(기본·빈 목록·진행·성공·오류·좁은 폭)를 P02에 기록한다. P04에서는 해당 상태를 컴포넌트/Playwright와 실제 Tauri Shell에서 확인하고, 스크린샷 또는 동등한 DOM·레이아웃 증거를 남긴다. 기능 계약 테스트만 통과한 경우에는 P05 완료로 선언하지 않는다.
 
+**UC1 채팅 응답의 한글 줄바꿈 (2026-10-29):** `ChatArea.test.tsx`는 빈 전송·스트리밍 표시·복구 가능한 오류를 확인하고, `packages/shell/e2e/chat-korean-keepall.spec.ts`는 성공 응답을 실제 셸에서 확인한다. Chromium 360px 화면 안에서 말풍선을 105px로 좁혀 `그냥… 우연히 여기 있었을 뿐이야.`의 `뿐이야.`가 한 줄에 놓이고, 80자 공백 없는 주소가 말풍선 너비를 넘지 않는지 측정한다. 이 변경은 빈 상태·진행·오류 동작을 바꾸지 않는다.
+
 | UC | 단위/계약 | UI 통합 |
 |---|---|---|
-| UC-CODEX-WORKER-LIFECYCLE | `apps/workspace/__tests__/coding-workers-tauri.test.ts`: 작업자 어댑터가 Tauri 명령으로 생성·취소·재개를 보내는 경계. 화면 쪽 단위 테스트는 코딩 작업자 패널과 함께 2026-09-05 에 지웠다(#554) | `e2e/coding-workers.spec.ts` (후속): Tauri adapter fixture로 두 isolated worktree와 cancel/reconciliation을 검증한다. 실제 Agent schema 수신 전에는 fixture가 성공 실행을 가장하지 않는다. |
+| UC-FIX-024-I1 | `packages/shell/src/lib/__tests__/background-selection.test.ts`: 저장 배경 보존과 기본·대체 순서; `packages/shell/scripts/__tests__/platform-matrix.test.ts`: 설치·삭제 훅과 설치 경로 안의 프로세스 종료 검사 | `packages/shell/e2e-tauri/specs/app-store-window.spec.ts`: Windows 스토어 창 열기·재포커스·닫기와 본 창 응답. Windows 실제 설치·갱신·삭제는 직접 확인 대기 |
+| UC-NVA-CAMERA-GESTURE-1022 (0.2.5) | `packages/shell/src/components/__tests__/AiControlBar.test.tsx`: 조작 접기·펼치기와 확대·축소, `shows accessible AI and TTS icons with an off slash`의 인공지능·음성 꺼짐 빗금 | T10 직접 시험: 윈도우 2070·4060, 리눅스 각각; 인공지능·음성 각각 켜고 끄며 그림 확인; `packages/shell/e2e/nva-prebaked.spec.ts` 확대·축소·초기화 |
+| UC-FIX-024-I1 | `packages/shell/src-tauri/tests/async_window_commands.rs`: 창을 만드는 Tauri 명령이 모두 async 인지 소스에서 검사(WebView2 교착 방지) | `packages/shell/e2e-tauri/specs/app-store-window.spec.ts`: 윈도우에서 스토어 창 하나를 열고 다시 앞으로 가져온 뒤 닫는 동안 주 창이 응답; 직접 시험: 윈도우 2070·4060 |
+| UC-025-01 | T1: `packages/shell/src/components/__tests__/BgmPlayer.test.tsx` 자막 기본·전환·저장 | `packages/shell/e2e/nva-prebaked.spec.ts` 좁은 화면; T1 직접 시험: 윈도우 2070·4060, 리눅스 |
+| UC-025-02 | T2: `packages/shell/src/components/__tests__/BgmPlayer.test.tsx` 키 입력·연속 이동·입력칸 제외 | T2 직접 시험: 윈도우 2070·4060, 리눅스 |
+| UC-025-03 | T3: `packages/shell/src/apps/projects/__tests__/ProjectsApp.test.tsx` 이름·기존 화면 | T3 직접 시험: 윈도우 2070·4060, 리눅스 |
+| UC-025-04 | T4 `browser_webview.rs`의 `download_tests`: `confines_suggested_names_to_download_folder`, `rejects_invalid_adk_directory`, `rejects_downloads_symlink_outside_adk`(유닉스), `rejects_unconvertible_default_download_destination`(리눅스), `chooses_adk_download_folder_and_numbers_collisions` | T4 직접 시험: 윈도우 2070·4060, 리눅스 각각에서 정상 파일과 중복 이름 확인. 목적지 설정 실패 뒤 기본 위치 대체 연결은 자동 시험 없음, 남은 위험 |
+| UC-025-05 | T5: `packages/shell/src/lib/__tests__/adk-assets-e2e.test.ts` 기본 자산 목록 | T5 한국어·영어 라디오 곡 각각 끝까지 직접 재생: 윈도우 2070·4060, 리눅스 |
+| UC-025-06 | T11: `releases/v0.2.5.yaml`과 후보 동작·제외 범위 대조 | T11 출시 글 직접 검토: 시험 담당자가 윈도우 2070·4060과 리눅스 후보 동작을 각각 대조 |
+| UC-025-07 | UT-01 쪽 이동, IT-01 파일 연결: 기존 `packages/shell/src/lib/__tests__/slides-files-bridge.test.ts` 연결 확인, 각 시험의 전체 범위는 파일 지정 예정; 리눅스 | T8, E2E-01 설치·쪽 이동·음성·녹화: 직접 시험, 윈도우 2070·4060, 리눅스 |
+| UC-025-09 | UT-02 카드 순서는 앱 몫: 별도 타로 작업 트리의 tools.test.ts에 공개 순서·미공개 카드 시험이 있으나 현재 후보에 포함되는지는 미확인; IT-02 일부: `packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx`의 문장별 낭독 완료 대기 및 낭독 완료·취소·실패, `packages/shell/src/apps/__tests__/installed-app-host-bridge.test.ts`의 낭독 요청·취소와 취소 결과 전달; 리눅스 | E2E-02 카드·낭독, E2E-05 공용 낭독·취소: 직접 시험, 윈도우 2070·4060과 리눅스 각각. 실제 앱과 음성의 전체 경계는 미검증. 대화 벤치 카드 순서 판정은 정의만 있고 모델 실행 대기 |
+| UC-025-10 | UT-03 탭·복사 안내는 앱 저장소 몫; IT-03 일부: `packages/shell/src/apps/__tests__/generic-installed-slides.test.tsx`는 권한 있는 설치 앱 iframe에만 클립보드 쓰기를 위임하고 읽기는 위임하지 않는지 확인; 이음오피스의 `clipboard.write` 선언은 앱 저장소 몫; 리눅스 | E2E-03 주소 복사: 직접 시험, 윈도우 2070·4060, 리눅스. 설치 앱의 실제 복사 동작은 미검증 |
+| UC-025-11 | UT-04: `packages/shell/src/apps/charcard/__tests__/card-parser.test.ts`, `packages/shell/src/apps/charcard/__tests__/prompt-builder.test.ts`; IT-04: `packages/shell/src/components/__tests__/ChatArea.test.tsx` (`chat-area-cases-01.tsx`); UT-06·IT-06: `packages/shell/src/apps/generic-installed/__tests__/GenericInstalledApp.context.test.tsx`, `packages/shell/src/lib/__tests__/app-loader.test.ts`, `packages/shell/src/components/__tests__/ChatArea.test.tsx` (`chat-area-cases-01.tsx`); 리눅스 | E2E-04 역할극·닫기, E2E-06 카드 → 슬라이드 → 일반 대화 문맥 전환·슬라이드 자료 보존: 직접 시험, 윈도우 2070·4060, 리눅스 각각. 대화 벤치 역할극 응답 판정은 정의만 있고 모델 실행 대기 |
+| UC-025-12 | UT-05 권한·출처: `packages/shell/src/apps/__tests__/installed-app-host-bridge.test.ts`, IT-05 질문·낭독·언어: `packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx`; UT-07 서명 목록, IT-07 설치·복구: 시험 파일 지정 예정; 리눅스 | T8 기존 기능, T9 `run-regression.mjs` 회귀 기록, E2E-05 공용 연결, E2E-07 네 앱 설치: 윈도우 2070·4060과 리눅스 각각. 대화 벤치 앱 질문 응답 판정은 정의만 있고 모델 실행 대기 |
+| UC-CODEX-WORKER-LIFECYCLE | `packages/shell/src/apps/workspace/__tests__/coding-workers-tauri.test.ts`: 작업자 어댑터가 Tauri 명령으로 생성·취소·재개를 보내는 경계. 화면 쪽 단위 테스트는 코딩 작업자 패널과 함께 2026-09-05 에 지웠다(#554) | `e2e/coding-workers.spec.ts` (후속): Tauri adapter fixture로 두 isolated worktree와 cancel/reconciliation을 검증한다. 실제 Agent schema 수신 전에는 fixture가 성공 실행을 가장하지 않는다. |
 | UC-CODEX-WORKER-LIFECYCLE 시각 수용 | 재는 자리가 없다 — provider 표현·빈 목록·상태 배지를 보여 주던 화면이 2026-09-05 에 없어졌다(#554). 다시 만들면 그때 상태 매트릭스를 다시 적는다 | `e2e/coding-workers.spec.ts`: Shell 분할 폭(1,100px 이하)에서 입력·수업 경계·주요 행동의 순서와 접근 가능한 상태 표현을 검증. |
 | UC-CODEX-ROLES | `src/lib/llm/__tests__/roles.test.ts`, `src/components/__tests__/SettingsTab.test.tsx`: main 상속, 역할별 provider/model 저장, main 전용 provider 차단 | 실 UI 스펙(95-llm-role-settings)은 #589/#598 이 두뇌 화면의 역할 편집기를 지우며 함께 지웠다 — 실 UI 확인 없음 |
-| UC-NAIA-AZURE-MODELS | `packages/shell/src/lib/llm/__tests__/registry-gateway-models.test.ts` · `registry.test.ts`: 나이아 계정 선택기가 `deepseek-v4-flash` · `solar-pro4` · `solar-mini` · `gpt-5.6-luna` 네 개만 노출하고 Codex 목록은 그대로인지. `packages/shell/src/components/__tests__/SettingsTab.test.tsx`: 가격 순·성능 순과 빠진 모델 숨김. `e2e/capability-settings.spec.ts`: 실 UI 선택기 네 개. | 실 대화 403은 게이트웨이 소유 — 선택기 축소가 고치지 않는다 |
+| UC-NAIA-AZURE-MODELS | `packages/shell/src/lib/llm/__tests__/registry-gateway-models.test.ts` · `registry.test.ts`: 나이아 계정 선택기가 `deepseek-v4-flash` · `solar-pro4` · `solar-mini` · `motif-3` · `gpt-5.6-luna` 다섯 개를 노출하고 Codex 목록은 그대로인지, Motif 가격·tool support 메타데이터가 반영되는지. `packages/shell/src/components/__tests__/SettingsTab.test.tsx`: 가격 순·성능 순과 빠진 모델 숨김. `e2e/capability-settings.spec.ts`: 실 UI 선택기 다섯 개. | 실 대화 403은 게이트웨이 소유 — 선택기 축소가 고치지 않는다 |
 | UC-NAIA-LEGACY-MAIN-MODEL | `packages/shell/src/lib/llm/__tests__/registry-gateway-models.test.ts`: 선택기 모델 유지, 퇴역 id(#670·#603)는 게이트웨이가 제공해도 기본값으로, 그 밖의 id는 게이트웨이 목록에 있으면 유지(`gpt-5.4-nano`)·없으면 기본값·목록을 못 읽으면 그대로, `gatewayServedModelIds` 가 live·상태 없음만 센다. `packages/shell/src/hooks/__tests__/useAgentAuthSync.test.ts`: 기동 훅이 게이트웨이 제공 모델을 저장하지 않고, 퇴역 id는 즉시 옮기고, 목록 실패 시 건드리지 않고, 확인 중 바뀐 설정을 덮지 않는다. | 실 Shell 기동 확인은 대기 — 화면 변화 없음(설정 값만) |
+| UC-LOCAL-LLM-MODEL-PULL-759 | `packages/shell/src/lib/__tests__/ollama-runtime.test.ts`: Rust camelCase policy/status/start/cancel/retry 인자와 상태·오류 해석; `ChatArea.test.tsx`·`chat-service.test.ts`: 관리형 Qwen에만 정책 context 전달; `ollama-chat-admission.test.ts`: managed/external-local·원격 허용 경계; `SettingsTab.test.tsx`: 초기 후보·확인·2배 공간·라이선스 표시·정책 미결 차단·진행·취소·재시도·오류·ready 목록 저장과 provider/model 변경 보존; `i18n-user-facing.test.ts`: 14개 locale 키 | `packages/shell/e2e/ollama-settings.spec.ts`: 가짜 Tauri만 사용해 기본/정책 대기/확인/진행/취소/재시도/오류/성공, 이벤트 작업 ID·태그 불일치 무시, 원격 host pull 0회, 키보드/ARIA·좁은 폭; Rust fake HTTP tests: decimal GB conversion·exact 2× boundary·same store preflight; paired Agent fake-fetch: `options.num_ctx=8192`; `thinking-settings.spec.ts`: 기존 설정·대화 생각 상태 회귀. 실제 Ollama/GPU는 사용하지 않는다.
+| UC-LOCAL-MODEL-VRAM-RESERVATION | Rust `vram_reservation::tests`: 8 GiB 상호 배타, 다른 장치 독립성, byte reservation의 unknown/insufficient VRAM, 8 GiB 초과 `policy_undecided`, starting/running 계산, 동시 요청 승자 1개, kind-only Voice의 빈 장치·unknown availability 승인, 8 GiB LocalLlm 충돌, 반납 후 retry, 스냅샷 byte `null`, stale 이중 반납 방지, child reap 뒤 lease 반환 및 인벤토리 실패 후 재조회. `ollama_runtime::tests::ollama_no_window_child_supports_ctrl_break_shutdown`: Windows에서 실제 관리형 자식을 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED`로 띄우고, 창 핸들이 없는 상태와 기존 CTRL_BREAK 종료 및 부모 콘솔 복귀를 확인한다. `lib.rs` fixture는 released 프로파일 예약량을 None으로 유지하고 그 값을 실제 Voice 시작 예약 요청에 전달한다. 명시적 종료·상태 감지의 end-to-end fixture는 P04 진행 중으로 남는다. | 화면·Tauri IPC 변경 없음. 기존 Settings/Onboarding Vitest는 회귀로 실행하고 실제 GPU 경로는 실행하지 않는다. |
+| S-ADK-SOURCE (#739) | `packages/shell/src-tauri/src/lib.rs` `naia_adk_source_tests`: 받기 주소 상수 두 개와 옛 주소 부재 / `naia_adk_source_network_tests`: 실제 얕은 git clone 과 zip 받기 뒤 기본 VRM 2개, NVA manifest 3개, 배경 6개, 음악 3개가 비어 있지 않은 파일로 존재하는지 확인(네트워크가 필요한 수동 시험) | e2e-tauri 기존 `packages/shell/e2e-tauri/specs/24-adk-setup-flow.spec.ts`: 모의 받기와 설치 화면 흐름. 실제 받기 대상과 자산은 왼쪽 네트워크 시험이 맡는다. |
+| UC-NVA-CAMERA-GESTURE-1022 | `packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx` · `packages/shell/src/lib/__tests__/ui-preferences.test.ts` · `packages/shell/src/lib/avatar/__tests__/camera-actions.test.ts` · `packages/shell/src/components/__tests__/AiControlBar.test.tsx`: NVA 확대·축소(0.5~3배)·이동 결합·저장·초기화·잘못된 값 정규화와 접근성 조작; `packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts`: 대기 영상 위치 이어 재생·gesture 목록·무음 1회 재생 후 복귀·발화 중 무시·없는 key 무시; `packages/shell/src/lib/avatar/__tests__/nva-gesture-trigger.test.ts` · `packages/shell/src/lib/__tests__/persona.test.ts` · `packages/shell/src/lib/__tests__/persona-disabled.test.ts` · `packages/shell/src/components/__tests__/ChatArea.test.tsx`: 조건부 gesture 프롬프트 안내, 완성·분할 표기 파싱 및 화면·TTS 문장 제거; `packages/shell/src/components/__tests__/SettingsTab.test.tsx`: 실행 중 로컬 음성 엔진에서 Edge→local 전환 복귀 및 설정 저장 | `packages/shell/e2e/nva-prebaked.spec.ts`: 확대·축소·초기화 단추, 동작 단추·클립 재생, 빈 gesture 목록, 키보드 조작 및 360px 좁은 폭 배치; `packages/shell/e2e/settings-slots.spec.ts`: 실행 중 로컬 음성 제공자 전환과 영속 확인 |
+| UC-NVA-ACTION-HOTKEYS-20261025 | `packages/shell/src/lib/avatar/__tests__/nva-action-hotkeys.test.ts`: `Digit1`~`Digit9` 판정, 맥 Option 문자 key, Ctrl/Meta/Shift/AltGr(AltGraph)/repeat/IME/키패드/범위 밖/xterm 제외, 플랫폼 표기; `packages/shell/src/lib/avatar/__tests__/nva-gesture-rate-limiter.test.ts`: AI 최소 간격 15초·같은 key 60초, 수동 실행 기록; `packages/shell/src/components/__tests__/NvaGestureActions.test.tsx` · `AiControlBar.test.tsx`: 입력 막대 위치, 툴팁·접근성 이름, 빈 목록, 오버레이 중복 제거, 재생 시작 시에만 기록; `packages/shell/src/lib/__tests__/persona.test.ts` · `persona-disabled.test.ts`: 조건부 권장 안내와 단축키 표기; `packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts` · `camera-actions.test.ts` · `VideoAvatarCanvas.test.tsx`: 재생 시작 여부 반환; `packages/shell/src/components/__tests__/ChatArea.test.tsx`: Alt+n 입력 보존, 음성 idle 까지 AI 동작 미룸, 전송·취소·아바타 교체·TTS/슬라이드 인터럽트 시 폐기, 초안 편집 시 유지, 실시간 음성 턴마다 목록 갱신 | `packages/shell/e2e/nva-prebaked.spec.ts`: 입력 중 Alt+1/Alt+2 재생과 입력 내용 불변, 입력 막대 옆 단추와 툴팁 단축키, 동작 없는 아바타의 단추 없음·Alt+1 무반응, 360px 좁은 폭 겹침 없음 |
+| UC-SHELL-STUDIO-NVA-APPLY-105 | Rust `packages/shell/src-tauri/src/studio_nva_apply.rs` tests: `naia://studio-nva-apply` 파싱(정상·호스트 밖·비밀 query·잘못된 id), 같은 아바타·환경 대기열 중복 제거, 200 MiB 상한 스트리밍 임시 파일, 크기·SHA-256·ZIP 매니페스트 검사; `packages/shell/src-tauri/src/lib.rs` `mutex_name_matches_tauri_identifier`; `packages/shell/src/lib/__tests__/studio-nva-apply.test.ts`: 확인 전 내려받기 없음, 검사 실패 시 가져오기·적용 안 함, 지연 수신기의 대기 링크 회수와 확인 창 1회; `packages/shell/scripts/__tests__/check-bundle-budget.test.mjs`: 적용 수신기·창이 첫 청크 밖 | 윈도 실기기(쉘 꺼짐·켜짐·같은 링크 두 번·Lab 로그인 딥링크 유지)는 설치판 수락 확인으로 남김 |
+| UC-SHELL-APP-EXPOSURE-024 — 기본·빈 목록 | 앱 막대의 앱스토어 고정 버튼은 앱 레지스트리 목록이 비어 있어도 보이고, Avatar 탭은 NVA 파일이 없어도 스튜디오 시작 버튼을 보인다. | `AppBar.test.tsx`, `SettingsTab.test.tsx` |
+| UC-SHELL-APP-EXPOSURE-024 — 진행 | 스토어 창 생성이 진행 중이어도 기존 셸 화면을 유지하고 연속 클릭은 같은 창 열기 작업으로 합친다. NVA 제작 URL은 시스템 브라우저로 연다. | `AppBar.test.tsx`: 생성 진행 중 중복 클릭; `SettingsTab.test.tsx`: NVA 링크 |
+| UC-SHELL-APP-EXPOSURE-024 — 성공·오류 | 성공 시 앱스토어는 단일 Tauri 창에서 열리고 기존 창은 앞으로 온다. NVA 제작은 시스템 브라우저 경로를 유지한다. 창 생성 오류는 `Logger.warn`으로 기록하며 AppBar/Settings 화면을 유지한다. Steam은 앱스토어 고정 버튼과 `+` 항목을 모두 숨긴다. | `AppBar.test.tsx`, `SettingsTab.test.tsx` |
+| UC-SHELL-APP-EXPOSURE-024 — 좁은 폭·키보드 | AppBar 탭 줄은 기존 가로 스크롤 안에서 고정 버튼에 키보드 초점을 주고 Enter/Space로 실행한다. 360px 화면에서도 아바타 탭 버튼과 설명은 설정 콘텐츠 경계 안에 남는다. | `e2e/app-store-nva-entry.spec.ts`: Chromium 360px, 키보드·bounding box·수평 overflow |
+| UC-APP-STORE-UPDATE-WINDOW — 기본·빈 목록 | 설치 앱 목록이 비어도 앱스토어 버튼이 보이고 한 개의 고정 `app-store` 창을 만든다. | `AppBar.test.tsx`; `e2e/app-store-nva-entry.spec.ts` |
+| UC-APP-STORE-UPDATE-WINDOW — 진행 | 창 생성 중 재클릭은 추가 창을 만들지 않는다. 업데이트 중에는 서명·해시·매니페스트·권한 검사가 교체 전에 끝나야 한다. | `AppBar.test.tsx`; Rust `app.rs` store update tests |
+| UC-APP-STORE-UPDATE-WINDOW — 성공·오류 | 동일 버전 복구 설치와 상향 업데이트를 허용하고 낮은 버전·서명 불일치·교체 실패는 이전 앱을 유지한다. 성공 설치·삭제와 백엔드 스토어 닫힘 이벤트는 300ms 디바운스 뒤 목록을 비교하고 실제 변경만 반영한다. 권한 확대 미승인·해시 불일치도 이전 앱을 유지한다. | Rust `app.rs` update lifecycle tests; `e2e/app-store-nva-entry.spec.ts` event refresh |
+| UC-APP-STORE-UPDATE-WINDOW — 좁은 폭·키보드 | 고정 폭의 별도 창에서 스토어를 열어 좁은 메인 셸 앱바의 가로 배치를 바꾸지 않는다. 키보드 활성화는 앱바 버튼의 기본 Enter/Space 동작을 사용한다. | `e2e/app-store-nva-entry.spec.ts`: 360px·키보드·bounding box |
+| UC-PROJECT-APP-SELECT-OPEN-756-S1 | `packages/shell/src-tauri/src/project_catalog.rs`, `packages/shell/src/apps/projects/__tests__/project-catalog.test.ts`, `packages/shell/src/apps/projects/__tests__/ProjectsApp.test.tsx`: 선택된 체크아웃의 중첩 `project.yaml` 메타데이터 읽기와 템플릿(`_template`, `_template-local`) 제외, 빈 목록·설정 오류 복구 안내, 프로젝트 선택 후 세 탭 유지 및 키보드 접근성 확인 | `packages/shell/e2e/project-app.spec.ts`, `packages/shell/e2e-tauri/specs/project-catalog-native.spec.ts`: 프로젝트 검색·선택·열기, 세 탭 빈 상태, 빈 목록·설정 오류 복구 조치, 키보드 조작·좁은 화면 및 네이티브 카탈로그 IPC 확인 |
+| UC-PROJECT-APP-SINGLE-OPEN-756-S2 | `packages/shell/src-tauri/src/project_catalog.rs`, `packages/shell/src/apps/projects/__tests__/project-catalog.test.ts`, `packages/shell/src/apps/projects/__tests__/ProjectsApp.test.tsx`, `packages/shell/src/apps/projects/__tests__/project-session.test.ts`: 1·2단 후보 탐색과 밑줄·심볼릭 링크 제외, 저장된 naia-adk 경로 우선 조회·복구, 프로젝트 단일 열기·전환·취소 복귀, 프로젝트별 마지막 탭 저장·복원 및 행·YAML 크기 상한 확인 | `packages/shell/e2e/project-app.spec.ts`, `packages/shell/e2e-tauri/specs/project-catalog-native.spec.ts`: 저장된 경로 카탈로그 스캔, 단일 프로젝트 전환·취소 복귀·셸 재시작 복원, 단일 앱 막대 항목 유지, 메타데이터 오류·잘림 안내 및 키보드·좁은 화면 확인 |
+| UC-PROJECT-APP-LOCAL-756-S3 | `packages/shell/src/apps/projects/__tests__/project-catalog.test.ts`, `packages/shell/src/apps/projects/__tests__/project-agent-runtime.test.ts`, `packages/shell/src/apps/projects/__tests__/ProjectsApp.test.tsx`, `packages/shell/src/apps/projects/__tests__/project-session.test.ts`, `packages/shell/src-tauri/src/project_catalog_runtime.rs`, `packages/shell/src-tauri/src/project_agent_pty.rs`, `packages/shell/src-tauri/src/project_agent_pty/lifecycle.rs`, `packages/shell/src-tauri/src/project_agent_pty/commands.rs`, `packages/shell/src-tauri/src/project_catalog.rs`, `packages/shell/src-tauri/src/project_webview.rs`, `packages/shell/src-tauri/src/herdr/pty.rs`, `packages/shell/src/apps/__tests__/browser-center-area.test.tsx`: checkout 경로 경계 검증, 네 고정 에이전트(`claude`·`codex`·`muse`·`opencode`) PATH 탐색·고정 argv·PTY 프로젝트별 격리·중단·종료 정리, `dashboard_url`·`issues_url` 주소 검증과 프로젝트 전용 WebView 동일 출처 분리 확인 | `packages/shell/e2e/project-app.spec.ts`, `packages/shell/e2e/91-workspace-app.spec.ts`, `packages/shell/e2e/197-browser-login.spec.ts`: 단계 3 checkout 복구 안내, 에이전트 라디오 선택·설치 안내, 프로젝트 전환(A→B→A)·중단, 대시보드·이슈 주소 상태와 프로젝트 WebView IPC 경계 및 기존 Workspace·Browser 회귀 확인 |
+| UC-BROADCAST-STREAM-026 | `packages/shell/src-tauri/src/broadcast.rs`: 플랫폼별 키프레임(`-g 60`/`-g 30`)·비트레이트(`6M`/`8M`)·해상도·인코더(`h264_nvenc`/`libx264`) 인자 생성, 방송 키 `***` 마스킹, 곁프로그램(`binaries/ffmpeg-<triple>` → `NAIA_FFMPEG_PATH` → `PATH`) 탐색 순서, 리눅스 화면 캡처 자리 오류(`미구현 — 실측 대기`), `log.jsonl` 한 줄 기록; `packages/shell/src/lib/__tests__/broadcast.test.ts`: 48kHz 스테레오 PCM 프레임 묶기, 플랫폼 프리셋·키 마스킹, 방송 중 유튜브 반주 차단 안내, 응답 수·크레딧 차이·두뇌(`local`\|`gateway`\|`both`) 기록 계산 | 윈도우(4060)·리눅스 웨이랜드(3090) 실기 송출·녹화 확인은 별도 실측 단계 |
+| UC-NVA-BROADCAST-HOTFIX | `packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts`: interrupt·루프 전환 뒤 이전 play 의 늦은 reject 를 오류로 올리지 않고 현재 클립의 실제 timeout 만 오류로 본다. `packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx`·`ResilientVideo.test.tsx`: 디코더 거절·무응답 때 시험 VRM 캡처 없이 투명 상태와 상태 안내 | `packages/shell/e2e/broadcast-transparent-fallback.spec.ts`: 빈 미디어·로딩·성공·오류·재마운트 복구를 360/1100px 에서 투명 DOM·상태 안내로 확인. 자세한 표는 아래 UC-NVA-BROADCAST-HOTFIX 절 |
 
 각 시나리오의 **검증 3단(verification stack)** — 어느 하나로 "됐다" 판정 금지(R1 codex·gemini 보강):
 1. **Old-Baseline 측정**(이식 *전*, old): 입력/출력 trace + **상태 전이**(세션·캐시·fs·프로세스·권한 = hidden state, trace만으론 부족) + 설정/버전/키 상태 + **오류 분류축**(아래). **환경 정규화**(외부 의존 stub/mock → 루크 env 부작용을 코드 로직으로 오인 방지). **flaky**=1회 측정 금지, 반복+안정도 표기. **record-replay 한계**(외부시간·랜덤·네트워크·ws/streaming 재현 불안정) 명시.
@@ -563,7 +627,7 @@ default-skills 60+ "각 1회 측정"=존재확인≠동작보장(공통 runtime/
 | 환경-공간 | S31·S32 | BGM/배경 Old-Baseline → EnvironmentPort.space |
 | 채널 | S35~S39·S60 | 외부 인증 Old-Baseline(깨짐 분류) → channels/ClientSessionPort |
 | 설정·control | S01~S08·S47·S51·S53·S54·S57~S59·S67 | control-plane Old-Baseline → 각 port |
-| 설정 SoT | S72 · **UC-CONFIG-SOT** | **부팅 병합 계약**: `mergeBootConfig({local,file,ui})` 순수함수 = 파일 절대 우선(스테일 localStorage persona 를 config.json 이 덮는가) → `lib/__tests__/config-boot-merge.test.ts` [계약] / **되쓰기 게이트**: 하이드레이션 전 `syncConfigToFile` 호출 없음 → 동 파일 [계약] / **e2e-tauri**(⚠️ 미작성 — 2026-07-15 리뷰 적발, 실 파일 부재): config.json=나이아 · localStorage=알파 → 부팅 → 나이아 유지·config.json 미오염 시나리오는 단위 계약(`config-boot-merge.test.ts`)으로만 검증됨, e2e-tauri 통합 스펙은 **후속 작성 대상**(P04 미충족 명시) |
+| 설정 SoT | S72 · **UC-CONFIG-SOT** | **부팅 병합 계약**: `mergeBootConfig({local,file,ui})` 순수함수 = 파일 절대 우선(스테일 localStorage persona 를 config.json 이 덮는가) → `packages/shell/src/lib/__tests__/config-boot-merge.test.ts` [계약] / **되쓰기 게이트**: 하이드레이션 전 `syncConfigToFile` 호출 없음 → 동 파일 [계약] / **e2e-tauri**(⚠️ 미작성 — 2026-07-15 리뷰 적발, 실 파일 부재): config.json=나이아 · localStorage=알파 → 부팅 → 나이아 유지·config.json 미오염 시나리오는 단위 계약(`config-boot-merge.test.ts`)으로만 검증됨, e2e-tauri 통합 스펙은 **후속 작성 대상**(P04 미충족 명시) |
 | OS-core(DEFER) | S45·S46 | SafetyPort·ClientSessionPort 계약(F3 후) |
 | 보류 | S41·S42·S52b | naia-memory 트랙(미배선 = **격리/면제 목록**, golden baseline 아님) |
 
@@ -710,7 +774,7 @@ Test Coverage Map:
   `persists validated proactive settings after cache-clear native reload`,
   `starts exhibition introduction without waiting for ordinary chat`.
 - S-RADIO-DJ-7 / Shell #405 →
-  `packages/shell/e2e-tauri/specs/94-avatar-4060-facade.spec.ts`
+  packages/shell/e2e-tauri/specs/94-avatar-4060-facade.spec.ts(지워짐, 700f855c)
   `runs radio A-to-B switching, TRT speech/lipsync, and render-time barge-in through real Tauri`.
   이 검증은 실제 `/v1/audio/speech`와 `/stream`, A→B `playing`, 재생 시작 전 문장 숨김,
   Enter→render 취소 250ms 기준, BGM 지속을 한 흐름에서 확인한다. 수백 회 장시간 soak와
@@ -778,6 +842,15 @@ P02 검증:
 - **무결성**: 업로드 디포에는 모든 파일의 상대 경로와 SHA256을 담은 `steam-files.sha256`이 포함된다.
 - **범위 경계**: Steamworks App ID·depot ID·계정 비밀·스토어 심사 제출은 저장소 밖 운영 단계이며 #314에서 추적한다.
 
+## UC-CREDITS-DISPLAY — 사용 비용 크레딧 표시와 Steam판 결제 버튼 숨김 (#727)
+
+- **사용자 목표**: Naia 계정으로 쓴 비용을 잔액과 같은 단위(크레딧)로 보고, Steam판에서는 앱 안에서 외부 결제로 가는 길이 보이지 않는다.
+- **환산**: 1크레딧 = $0.001. 셸은 배수를 곱하지 않고 단위만 바꾼다(달러 × 1,000). 배수는 게이트웨이(`/v1/pricing`)에만 있다.
+- **Naia 계정(nextain)**: 대화 배지·세션 합계·비용 상세·작업 진행·실시간 음성 요약은 "약 N 크레딧", 모델 선택은 "100만 토큰당 N 크레딧", 참조 음성은 "10 크레딧"·잔액은 크레딧.
+- **자기 API 키 제공자**: 달러를 유지하되 "제공사 요금 추정"으로 표시한다. 구독형 CLI·로컬 모델은 표시하지 않거나 "무료".
+- **Steam판**: 데포 준비 스크립트가 설치 폴더 최상위에 `naia-distribution.txt`(내용 `steam`)를 넣고, 셸이 시작할 때 읽는다. 보조 신호는 환경 변수 `SteamAppId`=5354630. Steam판에서는 "크레딧 충전"·대시보드 링크가 없고, 크레딧 부족·구독 필요 안내에 웹 결제 안내 문구가 없다. 잔액 표시는 남는다.
+- **상태**: 기본(표시 파일 없음)·Steam(표시 파일 있음)·채널 확인 전(숨김)·네이티브 호출 실패(일반판).
+
 ## UC-DISCORD — Discord 채널 에이전트 (신규 요구, 2026-07-20)
 
 ### UC-DISCORD-1: 개인 봇 연결과 채널 활동 허용
@@ -841,6 +914,12 @@ When a development task is delegated, Shell hands the saved workspace configurat
 
 ## UC-NAIA-MODEL-ORDER — Compare only usable Naia models
 
+### UC-RECOMMENDED-MODELS-ICON-WEB-PATH
+
+사용자는 계정에서 쓸 수 있는 모델을 추천·가격·성능 순서로 비교한다. 새 계정의 메인 기본값은 Terra 6.1이 제공되면 가장 높은 생각 수준(`xhigh`)으로 고르고, 없으면 다음으로 이용 가능한 추천 서버 모델을 고른다. 로컬 Qwen 모델은 직접 선택하며 요청된 PC 메모리 안내를 보인다. 비용을 줄이는 추천에는 표시를 붙인다. 앱에는 투명한 점 세 개 모양을 쓴다. 웹에서 파일 트리를 열면 작업 공간 경로가 보이며 데스크톱 동작도 유지한다.
+
+시험 범위: 단위 시험은 세 가지 순서, 기본값, 표시와 웹·데스크톱 경로 동작을 다룬다. 웹 시험은 설정·모델 선택·파일 트리와 좁은 화면·자료 부재를 확인한다. 아이콘 미리보기는 앱과 알림 영역 크기를 다룬다. 기본값 시험의 갱신은 [요구별 시험 계획](requirements.md#요구별-시험-계획--메인-모델과-작은-모델)을 따른다.
+
 A signed-in Naia user opens the AI model picker. The picker contains only
 currently usable routes; models marked `comingSoon` or otherwise unavailable
 are not offered. The default view is price order and there is no separate
@@ -860,6 +939,7 @@ reorders the same native WebView picker without changing the selected model.
 | weighted price is the default | registry weighted-score and stable-sort tests | Settings component and Playwright option-order assertions |
 | unavailable routes are absent | registry metadata/filter contract | Settings component and Playwright absence assertions |
 | performance order is evidence-based | dated recommendation-order contract | Settings sort-change assertion |
+| UC-RECOMMENDED-MODELS-ICON-WEB-PATH | 추천·가격·성능 순서, 메인 기본값과 비용 절감 표시: `registry.test.ts` | 설정 화면 순서·표시 `SettingsTab.test.tsx`, 웹 파일 트리 작업 공간 경로 `web-file-tree-path.test.tsx`, `web-workspace-path.test.tsx` |
 
 ## UC-RADIO-DJ-DURABLE — Radio DJ changes music truthfully and keeps one settings owner (#414)
 
@@ -1103,8 +1183,8 @@ Those older sections are historical evidence only.
 | **UC-NVA-COMPOSITE** | NVA가 대기·발화·대기를 오갈 때 앱 배경이 항상 유지되고, 알파를 가질 수 없는 발화 클립(mp4 등)이라도 검은 배경이 노출되지 않는다. | prebaked-renderer 유닛 테스트; 실기 Windows 시각 검증은 이 세션에서 미실시 |
 | **UC-SETTINGS-AVATAR-SYNC** | 로그인·원격 설정 반영 등으로 메인 화면의 아바타가 NVA로 바뀌면, 설정 탭의 상세/미리보기도 같은 시점에 NVA로 갱신된다(재시작 불요). | SettingsTab hydration 회귀 테스트 |
 | **UC-DISCORD-TAB-LIVE** | 대화창 하단 🌐 Channels 탭을 열면 실제 연결 상태·서버·채널 목록·대화 스레드가 보인다("안정화 작업 중" 정적 문구가 아니다). | NaiaMetaArea + ChannelsTab 컴포넌트 테스트 |
-| **UC-BGM-NO-FALSE-SKIP** | YouTube 곡이 실제로 재생 중이면, iframe의 "재생 중" 신호 메시지가 유실되더라도(WebView2 핸드셰이크 이슈) 12초 워치독이 다른 곡으로 강제 전환하지 않는다. 진행률(`infoDelivery`) 신호가 독립적으로 재생을 확인한다. | `components/__tests__/BgmPlayer.test.tsx`(신규) + `e2e/bgm-skill.spec.ts` 실 브라우저 재작성(대기열 보존·상태 diagnostic 확인) |
-| **UC-BGM-ENDED-NOTIFY** | 곡이 실제로 끝나면(타이머 아님, 진짜 ended 이벤트) Shell이 트랙 시작 때와 동일한 방식으로 에이전트에게 즉시 통지한다. 에이전트가 다음 곡을 고르거나 멘트를 하는 결정은 naia-agent 소관(이 저장소 범위 밖)이라 이 시나리오는 "통지가 나가는지"까지만 다룬다. | `components/__tests__/BgmPlayer.test.tsx`(신규, music_ended 발신 검증) |
+| **UC-BGM-NO-FALSE-SKIP** | YouTube 곡이 실제로 재생 중이면, iframe의 "재생 중" 신호 메시지가 유실되더라도(WebView2 핸드셰이크 이슈) 12초 워치독이 다른 곡으로 강제 전환하지 않는다. 진행률(`infoDelivery`) 신호가 독립적으로 재생을 확인한다. | `packages/shell/src/components/__tests__/BgmPlayer.test.tsx`(신규) + `e2e/bgm-skill.spec.ts` 실 브라우저 재작성(대기열 보존·상태 diagnostic 확인) |
+| **UC-BGM-ENDED-NOTIFY** | 곡이 실제로 끝나면(타이머 아님, 진짜 ended 이벤트) Shell이 트랙 시작 때와 동일한 방식으로 에이전트에게 즉시 통지한다. 에이전트가 다음 곡을 고르거나 멘트를 하는 결정은 naia-agent 소관(이 저장소 범위 밖)이라 이 시나리오는 "통지가 나가는지"까지만 다룬다. | `packages/shell/src/components/__tests__/BgmPlayer.test.tsx`(신규, music_ended 발신 검증) |
 | **UC-BGM-AI-LOCAL-NEXT** | 유튜브·로컬 혼합 플레이리스트에서 AI next/prev가 UI 버튼과 같이 로컬 파일을 재생하고, 확인되면 제목을 돌려 준다. | `BgmPlayer.test.tsx` AI next 로컬 재생 + `bgm-skill.test.ts` navigate ack |
 | **UC-BGM-TAURI-OBSERVE** | Tauri가 YouTube `source=null`로 메시지를 보내도 playing/infoDelivery를 관측하고, play 확인은 loading이 아니라 playing이다. | `decideIframeMessageSource` 단위 + BgmPlayer null-source playing + `waitForBgmObservedPlayback` |
 | **UC-VOICE-ONBOARDING** | 로그인 이후 온보딩에 음성 단계가 있다: 무료 Web TTS on/off + 시스템 보이스 미리듣기, 그리고 VRAM 6GB+ 감지 시 실제로 로컬 VoxCPM2를 켜고 끌 수 있는 버튼(안내 링크가 아니라 진짜 `start_cascade`/`stop_cascade` 호출). | OnboardingWizard 컴포넌트 테스트(음성 단계 내비게이션 + 실제 invoke 호출 + 저장된 config 필드 검증) + `e2e/onboarding-fresh.spec.ts` 실 브라우저 3/3 통과 |
@@ -1115,7 +1195,7 @@ Those older sections are historical evidence only.
 
 | Scenario | User-observable outcome | Coverage |
 |---|---|---|
-| **UC-LLM-DEFAULT-DEEPSEEK-FLASH** | Naia 계정으로 로그인하거나 온보딩을 완료하면 메인 LLM이 `DeepSeek V4 Flash`로 자동 선택된다. 설정 탭 Naia 선택기에는 `deepseek-v4-flash`, `solar-pro4`, `solar-mini`, `gpt-5.6-luna`만 나타나고, "Naia 기본값 적용"을 눌러도 메인은 Flash로 채워진다. | `lib/llm/__tests__/registry*.test.ts`, `lib/slots/__tests__/settings-slots.contract.test.ts`, `components/__tests__/SettingsTab.test.tsx`, `e2e-tauri/specs/70c-nextain-default-chat.spec.ts`(라이브, NAIA_API_KEY 필요) |
+| **UC-LLM-DEFAULT-DEEPSEEK-FLASH** | Naia 계정으로 로그인하거나 온보딩을 완료하면 메인 LLM이 `DeepSeek V4 Flash`로 자동 선택된다. 설정 탭 Naia 선택기에는 `deepseek-v4-flash`, `solar-pro4`, `solar-mini`, `gpt-5.6-luna`만 나타나고, "Naia 기본값 적용"을 눌러도 메인은 Flash로 채워진다. | `lib/llm/__tests__/registry*.test.ts`, `packages/shell/src/lib/slots/__tests__/settings-slots.contract.test.ts`, `packages/shell/src/components/__tests__/SettingsTab.test.tsx`, `e2e-tauri/specs/70c-nextain-default-chat.spec.ts`(라이브, NAIA_API_KEY 필요) |
 
 ### 2026-09-13 로그인하지 않고 쓰기 (#591, 에픽 #589)
 
@@ -1141,12 +1221,12 @@ any-llm 게이트웨이 쪽(라우팅·가격)은 이미 구현·테스트돼 �
 | **UC-V017-LIVE-AUTH-ACTIVATION** (#449) | A successful clean-install login refreshes the account balance and activates the persisted Naia credential in the already-running chat core before onboarding completes. The first request works in the same app process; a restart is never the recovery path. Delayed or duplicate auth callbacks remain idempotent, and activation failure stays on a retryable completion state. | auth-activation unit/component tests + clean-profile Playwright first balance/first chat acceptance |
 | **UC-V017-WINDOWS-VOXCPM2-SELECT-INSTALL-START** (#450) | On supported Windows NVIDIA hardware, VoxCPM2 remains selectable when its model/engine is absent. Selecting it runs one transaction: verify bundled `windows_trt_6g` runtime → download pinned model → prepare/verify TensorRT LocDiT → start the direct service → require TRT-identifying health → persist provider. Failure rolls back config and slot manifest and permits retry. Local commands/state/PIDs use VoxCPM2 names. The remote Cascade WebSocket route is preserved independently and is never killed, adopted, or reconfigured by this transaction. | selector state-machine tests + Rust direct-service/model-preparation/health tests + remote Cascade health/WebSocket preservation + clean Windows native acceptance; RTX 2070 success remains unclaimed until that hardware gate passes |
 | **UC-V017-ONBOARDING-DEFAULT-NVA-PREVIEW** (#451) | Entering the avatar step publishes the resolved bundled Naia NVA selection as soon as its asset is ready, so the selected card and live preview agree without a click. A later default effect cannot overwrite an explicit user choice. | onboarding component event-order tests + Playwright desktop/narrow/loading/error/keyboard review |
-| **UC-V017-ONBOARDING-NAIA-VRM-ASSETS** (#451) | A user who obtains a fresh `naia-adk` sees the two official Naia VRMs alongside the four existing VRMs in onboarding. Each of the six cards has a recognizable loaded thumbnail and remains selectable, while the preselected Naia NVA stays the only initially selected card. | `naia-adk` tracked-asset/hash inspection + avatar preset unit test + Playwright six-card image-load/selection/desktop/narrow review |
+| **UC-V017-ONBOARDING-NAIA-VRM-ASSETS** (#451) | A user who obtains a fresh `naia-adk` sees the two default VRMs and three default NVAs in onboarding. Each installed VRM has a recognizable loaded thumbnail and remains selectable, while the preselected Naia NVA stays the only initially selected card. Additional user-installed or older VRMs can also be selected. | `naia-adk` asset inventory inspection + avatar preset unit test + Playwright image-load/selection/desktop/narrow review with a mocked extended inventory |
 | **UC-V017-HERDR-FIRST-SURFACE** (#452) | A clean-install first Workspace open distinguishes Herdr process spawn, API readiness, page load, and renderer failure. A bounded failure becomes an actionable error with retry and safe diagnostics instead of a terminal black `loading` surface; retry preserves the workspace and restarts only the failed layer. | Herdr startup state-machine unit/Rust tests + Playwright/e2e-tauri absent/delayed/exit/page/renderer/retry states |
 | **UC-V017-LINUX-VOXCPM2-STANDALONE-RUNTIME** (#537) | A Naia OS (Linux) user with a supported NVIDIA GPU turns on local voice in Settings. The Shell verifies and stages the digest-pinned `linux_trt_6g` artifact, runs the bash installer (voice palette, installer-acquired TensorRT and CUDA library wheels, pinned model, GPU-local engine on the selected card), then starts the compiled loopback service with the stored Naia credential over stdin. The first sentence is spoken from this machine; no Cascade process, checkout, or fallback is involved, and a failure at any phase is shown as that phase, never as a silent switch to a remote voice. | Real-machine journey on RTX 3090 ×2 Bazzite: installer log with every `VOXCPM2_PROGRESS` phase, `VOXCPM2_READY` with `profile: linux_trt_6g`, the shell's "로컬 음성을 N번 카드에 올립니다" line, and a captured WAV (#537) |
 | **UC-V017-WINDOWS-VOXCPM2-STANDALONE-RUNTIME** (#453) | A clean Windows RTX user installs and starts local VoxCPM2 without any `naia-labs`, `naia-omni`, or `naia-omni-cascade` checkout. Shell verifies and stages a digest-pinned artifact released by the standalone `voxcpm2-tensorrt` repository, automatically prepares the pinned NVIDIA dependencies and model in Shell-managed state, builds the device-specific TensorRT engine, and starts the artifact's loopback-only service under Shell lifecycle control. A user-authorized voice is installed separately because the release carries no default voice. Two complete sentence synthesis requests succeed; after a service restart the same dependencies, model, engine, and user voice are reused without another acquisition or rebuild. A missing or hash-drifted runtime fails visibly, and local TRT never falls back to or reconfigures an external Cascade provider. | standalone runtime pytest/source-boundary checks + Shell staging hash/independence contracts + Rust lifecycle tests + Settings Playwright + clean RTX 4060 install/build/health/two-speech/restart acceptance |
 
-P02 release-state matrix: build preparation, missing required runtime, successful NSIS/MSI creation, silent install, installed launch; Herdr server already ready/cold start/process absent/delayed ready/process exit/API ready but page failure/renderer failure/timeout/error/retry; first-login config persistence/reload/credential and balance refresh progress/success/error/retry/duplicate callback/crash-before-complete, first-chat success/error without app restart; VoxCPM2 eligible-uninstalled/select-installing/download failure/engine-build failure/verify failure/start failure/health failure/rollback/retry/success and ineligible-GPU states; digest-pinned standalone runtime clean staging, missing object, size/hash drift, private-repository absence, local-model-only enforcement, two Korean synthesis requests, process restart, model/engine/reference-voice reuse, and external Cascade isolation; NVA default asset loading/ready/error, no-click preview, explicit selection, keyboard selection, six installed VRM cards with loaded thumbnails, and desktop/narrow layout; NSIS/MSI silent uninstall plus same-build reinstall; live/stale diagnostic logs; and bundled Node native ABI are checked separately. The Naia live-action card has a distinct face-alignment assertion; generic media-overflow geometry alone is not completion evidence. Publishing remains outside this scenario until the clean-install gate passes.
+P02 release-state matrix: build preparation, missing required runtime, successful NSIS/MSI creation, silent install, installed launch; Herdr server already ready/cold start/process absent/delayed ready/process exit/API ready but page failure/renderer failure/timeout/error/retry; first-login config persistence/reload/credential and balance refresh progress/success/error/retry/duplicate callback/crash-before-complete, first-chat success/error without app restart; VoxCPM2 eligible-uninstalled/select-installing/download failure/engine-build failure/verify failure/start failure/health failure/rollback/retry/success and ineligible-GPU states; digest-pinned standalone runtime clean staging, missing object, size/hash drift, private-repository absence, local-model-only enforcement, two Korean synthesis requests, process restart, model/engine/reference-voice reuse, and external Cascade isolation; NVA default asset loading/ready/error, no-click preview, explicit selection, keyboard selection, installed VRM cards with loaded thumbnails (including a mocked extended inventory), and desktop/narrow layout; NSIS/MSI silent uninstall plus same-build reinstall; live/stale diagnostic logs; and bundled Node native ABI are checked separately. The Naia live-action card has a distinct face-alignment assertion; generic media-overflow geometry alone is not completion evidence. Publishing remains outside this scenario until the clean-install gate passes.
 
 ### 2026-08-17 private VoxCPM2 activation journey (#453)
 
@@ -1210,7 +1290,7 @@ P02 상태 매트릭스: 업데이트 없음, v0.2.0 발견, 다운로드·설�
 
 | Scenario | User-observable outcome | Coverage |
 |---|---|---|
-| **UC-V021-APP-INSTALL-LIFECYCLE** | 깨끗한 프로필에서 앱 설치 후 즉시 목록과 탭에 나타나고 재시작 뒤에도 유지되며, 제거 성공 뒤 `~/.naia/apps/{id}`와 목록에서 함께 사라진다. 예전 `~/.naia/apps` 설치는 안전한 경우 한 번만 이동한다. | isolated filesystem lifecycle + loader tests |
+| **UC-V021-APP-INSTALL-LIFECYCLE** | 깨끗한 프로필에서 앱 설치 후 서명 검증을 통과해 즉시 목록과 탭에 나타나고 재시작 뒤에도 유지되며, 제거 성공 뒤 `~/.naia/apps/{id}`와 목록에서 함께 사라진다. 잘못된 서명은 거부한다. 예전 `~/.naia/apps` 설치는 안전한 경우 한 번만 이동한다. | isolated filesystem lifecycle + loader tests + `packages/shell/src-tauri/src/app.rs::store_signature_tests` (debug/release: published-key default, blank fallback, override, Ed25519 key parsing, and tampered-signature rejection) |
 | **UC-V021-APP-REMOVE-HONESTY** | 삭제 권한·파일시스템 오류가 나면 앱은 목록에 남고 실패 알림이 표시된다. symlink, 경로 탈출, 잘못된/중복 id는 외부 파일을 변경하지 않는다. | Rust boundary mutations + AppBar alert contract |
 | **UC-SLIDES-PDF-ASSET-RECOVERY** | 기존 설치 Slides를 일반 `pnpm run tauri:prod`로 다시 불러오면 PDF worker가 앱의 assets 디렉터리에서 로드된다. 설치 HTML 원본은 한 번 보관하며, 경로 수정은 반복 호출에 멱등이고 외부 파일·URL은 변경하지 않는다. | `app_assets_test.rs` + installed-worker URL/browser regression; native startup evidence tracked separately |
 | **UC-SLIDES-SIDECAR** | PDF 선택 시 같은 폴더·같은 파일명의 `.md` 대본을 우선 연결한다. 없는 경우 수동 대본 선택을 유지한다. 취소하면 현재 문서를 보존하며, 새 문서에 이전 대본이나 늦게 완료된 읽기 결과가 섞이지 않는다. 경로를 직접 입력받아 임의 파일을 읽지 않는다. | `slides_files_test.rs`, `slides-files.test.ts`, `slides-files-bridge.test.ts`, `slides-center-area.test.tsx`, `slides-sidecar.spec.ts`: native sibling bounds, installed iframe identity, 기본/누락/선택 중/성공/오류/취소/좁은 폭 및 키보드/ARIA |
@@ -1245,7 +1325,7 @@ P02 상태 매트릭스: thinking 없음, 구조화된 thinking 진행, 한 청�
 - inline code는 선택 언어의 레지스트리 규칙을 적용하며 backtick은 발화하지 않는다.
 - 정규화 결과가 비면 브라우저·로컬·원격 어느 provider에도 발화 요청을 만들지 않는다.
 
-Test Coverage Map: `lib/tts/__tests__/text-filter.test.ts`가 공통/언어/fallback 규칙을 검증하고, `lib/tts/__tests__/sentence-pipeline.test.ts`가 실제 provider payload의 단일 정규화 경계를 검증한다.
+Test Coverage Map: `packages/shell/src/lib/tts/__tests__/text-filter.test.ts`가 공통/언어/fallback 규칙을 검증하고, `packages/shell/src/lib/tts/__tests__/sentence-pipeline.test.ts`가 실제 provider payload의 단일 정규화 경계를 검증한다.
 
 ## 2026-09-03 발화 텍스트 정규화 확장 — 카오모지 제거·한국어 숫자 읽기 (#540)
 
@@ -1257,7 +1337,7 @@ Test Coverage Map: `lib/tts/__tests__/text-filter.test.ts`가 공통/언어/fall
 - 규칙은 provider 공유 정규화 계층에 있어 브라우저·로컬·원격 어느 음성이든 동일하게 적용되고, 영어·일어·중국어 발화의 숫자 표기는 바뀌지 않는다.
 - 로컬 음성처럼 voice 이름이 locale 형식이 아니어도 본문이 한글이면 한국어 숫자 읽기가 적용된다.
 
-Test Coverage Map: `lib/tts/__tests__/text-filter-speech.test.ts`(카오모지 제거·locale 분기)와 `lib/tts/__tests__/ko-number-reading.test.ts`(수사 변환·단위 테이블)가 검증한다.
+Test Coverage Map: `packages/shell/src/lib/tts/__tests__/text-filter-speech.test.ts`(카오모지 제거·locale 분기)와 `packages/shell/src/lib/tts/__tests__/ko-number-reading.test.ts`(수사 변환·단위 테이블)가 검증한다.
 ## UC-V022-CHAT-RICH-MARKDOWN — 채팅 Markdown·코드·Mermaid
 
 - assistant 응답의 안전한 GFM을 읽기 좋은 형태로 표시한다.
@@ -1872,7 +1952,7 @@ Chat 지연 로드 UI 상태 매트릭스: **기본**은 variant를 지정하지
 | S-APP-SANDBOX | 앱 샌드박스 경로 강제 | UC9 앱 | app_sandbox.rs 단위·cargo |
 | S-BGM-LIB | BGM 라이브러리 SoT(#528) | UC8 확장 | bgm-library(-store).test.ts·BgmPlayer.test.tsx |
 | S-APP-OPEN-GRANT | 열림=동의 grant(#543) | UC9 앱 | workspace.rs 단위 |
-| S-SLIDES-REC | 슬라이드 MP4 녹화(#546) | UC9 앱 | app_sandbox.rs 상태머신 · 설치 전제는 e2e/467-slide-presenter.spec.ts(설치 매니페스트·`naia://app-install` 창) |
+| S-SLIDES-REC | 슬라이드 MP4 녹화(#546) | UC9 앱 | app_sandbox.rs 상태머신 · slides_recording_test.rs(리눅스 x11grab·소리·정지) · 설치 전제는 e2e/467-slide-presenter.spec.ts(설치 매니페스트·`naia://app-install` 창) |
 | S-I18N-COMPLETE | t() 키 14개 언어 완비 | 전 UC | check-compile-integrity·i18n-user-facing.test.ts(로케일 파일이 정본, #559) |
 
 
@@ -1972,6 +2052,10 @@ Test Coverage Map
 | UC-SLIDES-PPTX | Select PDF/PPTX; lazily convert general PPTX locally with isolated LibreOffice profile. Preserve original files and existing Office sessions. Display original filename and same-basename MD, else embedded notes, with blank/hidden page mapping. | slides_import and slides_files Rust tests; slides-files.test.ts, slides-files-bridge.test.ts, slides-center-area.test.tsx; real isolated conversion fixture |
 | UC-SLIDES-IMPORT-LIFETIME | Progress, cancel, retry, timeout, missing converter, corrupt input, bounded content/version/options cache and late result rejection. | slides_import Rust tests; slides-files.test.ts, slides-files-bridge.test.ts; slides-sidecar.spec.ts |
 | UC-SLIDES-EDIT | Edit page narration; apply/cancel; pause speech before applying; export edited Markdown copy; guard unapplied and unexported changes on document/script replacement. | slide-script.test.ts, slides-center-area.test.tsx, slides-sidecar.spec.ts |
+| UC-SLIDES-DEMO-VIDEO | In an installed Slides deck, a `## N-M. [영상] filename.mp4` or `[video]` script heading schedules a same-folder video after page N narration. The video fills the slide canvas with sound, narration resumes immediately after its `ended` event, and range-end videos finish before completion/repeat. While the current page is being narrated, the next narration page's audio and aligned plan are prepared through the existing Shell speech pipeline; preparation continues during a video after that page. At most one narration page is prefetched, its synthesis requests run sequentially, and automatic page advance reuses its exact audio and plan. The canonical avatar keeps showing the current page's aligned mouth plan; a prepared next sentence's aligned plan remains on its separate canonical stage through an intervening video and becomes active only with its matching sound. Starting prefetch for the following page from this sentence's playback callback must not cancel the consumed page's stage before its play callback runs. Pause/resume, next/previous/goto, stop, question, repeat/range change, page skip and document replacement invalidate the prepared generation so stale audio or plans never play. Pause/resume, next/previous/goto, stop and question pause the current segment. Missing, rejected and playback-failed files are identified and skipped without stalling. Throughout Slides focus, narration, and video, the NVA avatar stays in the Shell’s left avatar panel at its existing size and crop. Focus controls change the Slides viewer only; no presentation-state message repositions the avatar. Per-sequence diagnostics report plan arrival, preparation timing, timeout/play state and swallowed errors without logging text or credentials. A later avatar plan waits for the current canonical player load to finish, and stale generations never play. | slide-script.test.ts, slide-presenter.test.ts, slides-files.test.ts, slides-files-bridge.test.ts, slides-center-area.test.tsx, slides-sidecar.spec.ts, slides_files_test.rs, gateway-aligned-plan.test.ts, sentence-pipeline.test.ts (consumed stage survives next-page prefetch and settles `played:true` after video), audio-queue.test.ts, canonical-speech.test.ts, prebaked-renderer.test.ts, VideoAvatarCanvas.test.tsx, slides-host-bridge.test.ts, slides-host.test.ts; two isolated Linux recording takes with ffprobe/silencedetect/frame/audio evidence |
+| UC-SLIDES-REC-LINUX | 발표자가 리눅스(X11·Xwayland)에서 "MP4 녹화"를 누르고 발표한 뒤 멈추면, 셸 창 화면과 스피커로 나간 소리(나이아 낭독)가 함께 담긴 MP4가 video 폴더에 남는다. ffmpeg가 바로 실패하거나 셸이 순수 Wayland 창이면 "녹화 중"으로 바뀌지 않고 녹화 실패가 뜬다. 녹화 중에 ffmpeg가 죽으면 멈출 때 실패가 뜨고 다시 녹화할 수 있다. | `slides_recording_test.rs`(x11grab·window_id·pulse 인자, Wayland 오류, 조기 종료, q 정지, 8초 뒤 강제 종료, 녹화 중 사망; `--ignored` 실녹화: Xvfb 창 + 격리 PipeWire 널 싱크 → ffprobe 영상·소리 두 트랙), `slides-host(-bridge).test.ts`(recording_lost), 변이 확인 |
+
+UC-SLIDES-DEMO-VIDEO P02 상태 매트릭스: **기본/빈 목록**은 영상 지시가 없는 PDF가 기존처럼 표시·낭독되고 평소 아바타 위치를 쓰는 상태, **진행**은 문서 선택·영상 구간 표시·현재 낭독 중 다음 쪽 준비와 아바타가 왼쪽 기본 칸에서 원래 크기·자르기로 유지됨, **성공**은 영상 화면·소리 재생과 다음 쪽에서 캐시된 오디오·정렬 계획 재사용 및 발표 중에도 아바타가 기존 왼쪽 칸을 유지, **오류**는 파일 누락/거부 또는 play 실패 알림 후 자동 진행, TTS/계획 오류 진단과 이동·정지 후 늦은 준비 폐기, **좁은 폭**은 1,100px 이하에서 영상 비율·검은 여백·제어와 아바타가 기본 왼쪽 칸에 보이고 발표 전용 crop이 적용되지 않는 상태다. 순차 준비 시험은 다음 쪽 한 장만 준비하고 합성 요청을 직렬 처리하며, 영상 뒤 문장이 재생을 시작하면서 그 다음 쪽 prefetch가 시작되어도 소비된 문장의 stage가 취소되지 않고 실제 재생 완료 `played:true`로 남는지, 현재 낭독의 계획 load와 다음 쪽 계획 준비가 서로의 입 재생을 끊지 않는지 확인한다. `sentence-pipeline.test.ts`는 현재 오디오 재생 중 다음 쪽 합성·계획 준비, 영상 뒤 캐시 재사용과 다음 페이지 prefetch 경계에서 stage 보존·취소를, `prebaked-renderer.test.ts`는 별도 정본 stage 승격과 취소를 확인한다. `slides-center-area.test.tsx`, `VideoAvatarCanvas.test.tsx`, `slides-host-bridge.test.ts`, `slides-sidecar.spec.ts`는 상태 표시·키보드(이전/다음/일시정지/정지)·ARIA·좁은 레이아웃·아바타 배치를, Linux 실녹화는 영상/음성 트랙과 쪽 사이 간격을 확인한다.
 
 P04 must cover empty, loaded, progress, success, error, narrow viewport, keyboard/ARIA and error recovery. Browser IPC mocks prove wiring only; native recording and store delivery require separate evidence. Existing range, repeat, notes toggle, fullscreen and voice selection remain covered.
 
@@ -1981,6 +2065,8 @@ The automated quality checks are committed with the feature:
 
 - `packages/shell/e2e/slides-sidecar.spec.ts`: seven browser scenarios for PDF rendering, paired scripts, range/repeat, fullscreen, narrow layout, script editing/export, live host language/theme, recording request wiring, cancelled import and document-navigation isolation.
 - `packages/shell/src/lib/__tests__/slides-{files,files-bridge,host,host-bridge}.test.ts` and `slide-script.test.ts`: message lifetime, capability validation, cleanup, failure recovery and lossless script section editing.
+- `packages/shell/src/lib/__tests__/slide-script.test.ts`, `slide-presenter.test.ts`, `slides-files.test.ts`, `slides-files-bridge.test.ts`, `packages/shell/src/apps/__tests__/slides-center-area.test.tsx` and `packages/shell/src-tauri/src/slides_files_test.rs`: demo-video directive parsing/preservation, ordered state transitions and stale-generation rejection, per-name bounded same-folder reads, iframe transfer, single-src video playback, no narration during video, ended-to-speech handoff and missing/error skip.
+- `packages/shell/src/lib/avatar/nva-speech/__tests__/gateway-aligned-plan.test.ts`, `canonical-speech.test.ts`, `packages/shell/src/lib/tts/__tests__/sentence-pipeline.test.ts`, `packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts`, `packages/shell/src/lib/voice/__tests__/audio-queue.test.ts`, `packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx`, `packages/shell/src/lib/__tests__/slides-host-bridge.test.ts`, `slides-host.test.ts`, and `packages/shell/e2e/slides-sidecar.spec.ts`: safe plan/preparation diagnostics, non-overlapping canonical loads, single-page-ahead audio/plan prefetch and reuse/cancellation, default avatar-panel placement and crop at narrow width, with Slides focus controls remaining local to the viewer.
 - `packages/shell/src/apps/__tests__/slides-script-editor.test.tsx`, `slides-center-area.test.tsx` and `generic-installed-slides.test.tsx`: controls, replacement protection, recording-stop retry and installed iframe integration.
 - `packages/shell/src-tauri/src/{slides_import,slides_files,app_assets}_test.rs`: bounded import, note mapping, cache/temporary-file cleanup, source preservation and installed asset recovery.
 
@@ -2046,6 +2132,16 @@ Exception #687: `skill_workspace_edit_open_file` (open editor file only, per-edi
 #699 (2026-09-23 루크 「다 고쳐」): 회사 질문은 세션의 몇 번째 턴이든 지식 도구로 답할 수 있다. 첫 턴에도 제외 목록이 온전히 적용되어 미허용 작업 도구가 노출되는 첫 턴 갭이 제거된다. 받지 못하면(시간 초과·실패) 그 턴은 도구 없이 보낸다. 이전 목록을 재사용하지 않는다(새로 등록된 도구가 열리는 것을 막기 위해). 음성 경로 실기 확인: `e2e-tauri/specs/94-voice-6g-shell.spec.ts`(`test:e2e:tauri:voice-6g`) win-rtx4060 통과 2026-09-23 18:31 KST (1:55, main=nextain/deepseek-v4-flash via api.nextain.io, 설치 런타임 격리 복사본 + CC0 테스트 음색; 하네스 provider 전환은 #704 의 599d9475 를 커밋 없이 적용).
 
 #724 (2026-09-28): 기억·지식 저장 도구(`skill_memory_save`, `skill_knowledge_store`)를 모델 keep list에 추가. 개인 사실은 `skill_memory_save`, 워크스페이스 지식은 `skill_knowledge_store`, 명시적 메모 요청만 `memo_save`로 라우팅하며 기억 부탁이 `memo_save`로 가지 않는다. `shell_exec`, `write_file` 등 제거된 작업 도구는 계속 거절된다.
+
+### UC-APPSTORE-DYNAMIC-TOOLS-20261029 — 서명된 스토어 앱 도구
+
+사용자가 서명을 검증한 앱스토어 앱을 설치하고 해당 앱을 열면, 그 앱의 `app.json`에 선언된 `skill_*` 도구를 셸 재배포 없이 Naia가 사용할 수 있다. 셸의 Rust 설치 경로가 서명 검증을 통과한 스토어 설치임을 확인한 경우에만 동적 허용한다. 서명되지 않은 앱, 내장 도구와 충돌하는 이름, 다른 서명 설치 앱이 이미 선언한 이름은 허용하지 않고 로그를 남긴다. 미서명 앱 선언은 서명 앱 도구를 가로채거나 레거시 `skill_blackjack_tutor` 소유자 경쟁에 참여할 수 없다. 목록을 다시 읽으면 검증 상태와 도구 목록을 함께 교체한다. 권리 대상 앱은 목록에서 10분 캐시로 권리를 확인하고 명시적 권리 없음이면 강등하며, 네트워크 실패 시 영수증 기반 검증을 유지한다. 실행 전 Rust 영수증 확인은 최대 60초까지만 재사용한다. 앱 전환·삭제·ADK 전환 뒤에는 직전 앱의 도구가 더는 모델 경계에 남지 않는다. 개발자 모드 사이드로드 화면 동작은 유지하고, 그 도구는 모델에 노출하지 않는다. `skill_blackjack_tutor` 예외는 활성 서명 소유자가 있을 때만 적용한다.
+
+Test Coverage Map (P02)
+
+| UC | 단위·계약 | 실 UI / Rust |
+|---|---|---|
+| UC-APPSTORE-DYNAMIC-TOOLS-20261029 | `packages/shell/src/lib/__tests__/model-facing-tools.contract.test.ts`: 서명 활성 도구·unsigned legacy 차단; `packages/shell/src/lib/__tests__/app-loader.test.ts`: signed owner 맵·목록 갱신·권리 없음/오프라인·삭제→boundary 통합 및 64 KB/JSON object·origin 단위 계약; `packages/shell/src-tauri/src/app.rs` 앱 목록 단위 시험: 서명 ZIP·app.json 일치 및 변조/영수증 삭제 판정 | Vitest에서 Rust 목록 invoke 응답→TS loader→model boundary→삭제 뒤 차단 흐름, Rust app tests, Rust 실행 직전 단일 앱 확인 명령. 화면 표현은 변경하지 않음. |
 
 | 상태 | 사용자 기대 |
 |---|---|
@@ -2215,6 +2311,8 @@ Test Coverage Map (P02)
 
 사용자는 설정의 기억(Memory) 탭에서 작은 LLM(small LLM) 설정을 확인하고 선택할 수 있다. 기본값은 Naia 계정의 `gpt-5.4-nano`이며, 음성 엔진을 쓰지 않아 GPU 여유가 있을 때 로컬 Ollama 또는 vLLM을 선택하거나, 떠오름 기능을 끌 수 있다. 상태 안내 줄은 켜짐(Naia 계정 과금 / 로컬 / 자체 호스트), 작은 LLM 없음, 상속된 과금 제공자로 인한 자동 끔, Naia 게이트웨이 미준비(pending gateway) 상태를 명확히 설명한다. 사용자의 명시적 선택이나 Naia 로그인 없이는 어떠한 과금도 발생하지 않는다. 에이전트는 백그라운드에서 다음 답변 턴을 위해 관련 기억과 지식을 떠올리고 사실을 추출한다. 로그인하지 않은 상태의 로컬 폴백 설계는 #693에서 다루며, 음성/GPU 자동 전환은 후속 과제다.
 
+이 절의 nano 기본값은 기존 동작이다. 0.2.5의 목표와 기존 선택 보존은 [기존 기억 설정과의 관계](requirements.md#기존-기억-설정과의-관계)를 따른다.
+
 | 상태 | 사용자 기대 |
 |---|---|
 | 기본 | Naia 로그인 시 작은 LLM 기본값으로 Naia `gpt-5.4-nano`가 설정되며 상태 안내에 켜짐과 과금 계정이 명시된다. |
@@ -2281,15 +2379,1896 @@ Test Coverage Map (P02)
 | 빈 목록 | 해당 없음 — 세 가지 선택지(끔/낮음/높음)가 고정 제공된다. |
 | 진행 | 라디오 버튼을 선택하는 즉시 반영되며, 생각을 켠 상태로 대화 시 답변 생성 중 생각(Reasoning) 아코디언이 접힌 상태로 표시된다. |
 | 성공 | 라디오 선택 즉시 설정이 영속되고 전체 저장 시에도 두 필드가 유지된다. 채팅 전송 시 `thinking.level`과 `enableThinking`이 에이전트로 명시적 전달된다. |
-| 오류 | 선택은 다른 설정과 같은 저장 경로(로컬 설정 + 설정 파일)를 쓰며, 이번 변경은 저장 실패 알림을 따로 두지 않는다(기존 체크박스와 같음). 잘못되었거나 없는 값은 읽을 때 "off"(옛 `enableThinking: true` 는 "low")로 정규화된다. |
-| 좁은 폭 | 360px 등 좁은 화면에서도 3개 라디오 분절 버튼이 줄바꿈되거나 잘리지 않고 온전하게 접근 가능하다. |
+| 오류 | 선택은 다른 설정과 같은 저장 경로(로컬 설정 + 설정 파일)를 쓰며, 이번 변경은 저장 실패 알림을 따로 두지 않는다(기존 체크박스와 같음). 잘못되었거나 없는 값은 읽을 때 "off"(옛 `enableThinking: true` 는 "low")로 정규화된다. Ollama `/api/show` 응답이 없거나 실패하면 기존 off/on 요청을 유지하고 미지원 안내를 띄우지 않는다. `thinking.values: [false]`일 때만 해당 요청을 끄고 안내하되 저장한 라디오 선택은 바꾸지 않는다. |
+| 좁은 폭 | 360px 등 좁은 화면에서도 3개 라디오 분절 버튼과 Ollama 미지원 안내가 잘리지 않고 온전하게 접근 가능하다. |
 
 Test Coverage Map (P02)
 
 | UC | 단위·계약 | 실 UI |
 |---|---|---|
-| UC-THINKING-LEVEL-709 | `packages/shell/src/lib/__tests__/config.test.ts`: 마이그레이션(`resolveThinkingLevel`) 및 기본값; `packages/shell/src/components/__tests__/SettingsTab.test.tsx`: 라디오 선택 및 키보드 화살표 이동, handleSave 영속; `packages/shell/src/components/__tests__/ChatArea.test.tsx`: thinking 명시 전달; `src/test/uc1-shell-compat.contract.test.ts`: 루트 core 어댑터 전달; `packages/shell/src-tauri/src/agent_grpc.rs`: proto 변환 | `packages/shell/e2e/thinking-settings.spec.ts`: 실 UI 설정 탭 라디오 선택, 메시지 전송 시 IPC 목 인자 검증, 좁은 폭(360px) 스크린샷 |
+| UC-THINKING-LEVEL-709 | `packages/shell/src/lib/__tests__/config.test.ts`: 마이그레이션(`resolveThinkingLevel`) 및 기본값; `packages/shell/src/components/__tests__/SettingsTab.test.tsx`: 라디오 선택 및 키보드 화살표 이동, handleSave 영속; `packages/shell/src/components/__tests__/ChatArea.test.tsx`: thinking 명시 전달; `src/test/uc1-shell-compat.contract.test.ts`: 루트 core 어댑터 전달; `packages/shell/src-tauri/src/agent_grpc.rs`: proto 변환; [naia-agent src/test/uc1-ollama-provider.contract.test.ts](https://github.com/nextain/naia-agent/blob/main/src/test/uc1-ollama-provider.contract.test.ts): Ollama `/api/show` 변환·캐시·실패 폴백 | `packages/shell/e2e/thinking-settings.spec.ts`: 설정·요청 모양; `packages/shell/e2e/ollama-settings.spec.ts`: `[false]` 상태 안내, 저장값 유지, ARIA·키보드·360px 좁은 폭 |
+| UC-CREDITS-DISPLAY | `packages/shell/src/lib/__tests__/credits.test.ts`: 달러 × 1,000 크레딧 환산 한 곳; `packages/shell/src/components/__tests__/CostDashboard.steam.test.tsx`, `packages/shell/src/components/__tests__/AboutSection.steam.test.tsx`, `packages/shell/src/components/__tests__/OnboardingWizard.steam.test.tsx`, `packages/shell/src/components/__tests__/AppBar.test.tsx`: Steam판·판정 실패 시 결제·후원·웹 스토어 진입점 숨김; `packages/shell/src/lib/voice/__tests__/live-pricing.test.ts`: 음성 요금은 게이트웨이 시간당 행만 쓰고 없으면 금액 생략 | 실기 Steam 데포 빌드 확인은 릴리스 절차에서 한다 |
 
+## UC-APP-MANIFEST-V2 — 앱 매니페스트 v2 스키마 및 legacy 프로필 호환 (#735)
+
+앱 작성자가 v2 매니페스트(`manifest_version: 2`)를 선언하여 앱을 배포하거나, 기존 구형 매니페스트(`manifest_version` 미선언) 앱을 설치·실행할 때의 동작이다.
+- 앱 작성자는 사용자 누름에 따른 클립보드 쓰기가 필요할 때 `permissions`에 `clipboard.write`를 선언한다. 읽기 권한은 제공하지 않는다.
+- 앱 작성자는 `manifest_version: 2`, `context`, `skills[]`, `permissions`, `host_permissions`, `optional_permissions`, `requires[]`, `help`, `data_use`, `publisher`, `keepAlive`, 도구별 `exported` 등 v2 명세를 선언할 수 있다.
+- v2 매니페스트 앱은 설치 시 엄격한 유효성 검사(`validate_manifest`)를 거치며, 알 수 없는 권한 선언, `context` 길이 상한 초과(800자), 도구 이름 명명 규칙 위반(`skill_` 접두사 누락 또는 중복), `host_permissions` 없는 `browser`/`login-handoff` 권한 선언이 발견되면 설치가 즉시 거부된다.
+- 기존 구형(legacy) 앱(`manifest_version` 없음 또는 1)은 동일한 검사에서 경고(warning)만 남기고 설치와 실행이 기존과 동일하게 유지된다(동작 변화 없음).
+- 알 수 없는 최상위 매니페스트 키는 v2·legacy 모두 경고(Warning)를 기록하며 설치를 차단하지 않는다. 셸 예약 키(`htmlEntry`, `iconSvg`)가 app.json에 있더라도 경고만 기록되고 무시되며, `extra` 필드는 IPC 직렬화에서 제외(`skip_serializing`)되어 셸이 채우는 값을 덮어쓰지 않는다. PR-1 은 `context` 필드 문자열만 제한하며, `context.md` 파일 길이 측정은 경로 가두기(절대 경로·`..`·심볼릭 링크 거부)와 함께 PR-6 에서 다룬다.
+- `keepAlive: false`가 선언된 앱은 Rust/TS 역직렬화 및 AppDescriptor 등록에서 보존되어, 앱 전환 시 언마운트 정책이 정상 적용된다.
+
+| 상태 | 사용자/앱 작성자 기대 |
+|---|---|
+| 기본 | v2 매니페스트(`manifest_version: 2`)로 선언된 유효한 앱은 정상적으로 설치·등록되며, 셸에 profile: "v2"로 인식된다. |
+| legacy 호환 | `manifest_version`이 없는 legacy 앱(예: Naia Slides 0.1.0 `app.json`)은 profile: "legacy"로 인식되어 기존과 완전히 동일하게 로드·실행된다. |
+| 진행 | 앱 설치 시 `validate_manifest` 검사가 수행된다. v2에서 오류가 없으면 설치가 완료된다. |
+| 성공 | v2 선택 필드(`context`, `skills`, `permissions`, `host_permissions`, `optional_permissions`, `requires`, `help`, `data_use`, `publisher`, `keepAlive`, `exported`)가 Rust에서 TS까지 손실 없이 전달된다. `keepAlive: false` 앱은 언마운트 설정이 보존된다. |
+| 오류 | v2 앱에서 알 수 없는 권한, 800자 초과 context, 잘못된/중복 도구 이름, host_permissions 누락 시 설치가 거부되고 명확한 에러 메시지가 반환된다. legacy 앱은 경고 로그만 남기고 설치가 계속된다. 알 수 없는 필드는 양쪽 모두 경고만 남긴다. |
+| 좁은 폭 | 해당 없음 (매니페스트 스키마 및 로더 계약). |
+
+Test Coverage Map (P02)
+
+| UC | 단위·계약 | 실 UI |
+|---|---|---|
+| UC-APP-MANIFEST-V2 | `packages/shell/src-tauri/src/app.rs` tests: `slides_package_public_app_json_reads_as_legacy_profile`, `manifest_v2_full_fields_roundtrip`, `keep_alive_false_preserved_in_manifest`, `validate_manifest_unknown_permissions_rule`, `validate_manifest_context_length_limit_rule`, `validate_manifest_tool_naming_and_duplicates_rule`, `validate_manifest_browser_requires_host_permissions_rule`, `validate_manifest_unknown_keys_warns`, `validate_manifest_warns_on_shell_reserved_keys`, `shell_filled_fields_cannot_be_overridden_by_app_json`, `list_installed_from_root_shell_filled_fields_cannot_be_overridden_by_app_json` (설치 거부는 테스트가 아니라 `app_install`/`app_install_store`가 `IssueLevel::Error`에서 거부하는 코드 경로로 처리); `packages/shell/src/lib/__tests__/app-loader.test.ts`: `app-loader > loadInstalledApps` (`"keeps installed apps alive by default so state survives app switches"`, `"respects an explicit keepAlive:false opt-out in the manifest"`, `"assigns profile 'legacy' when manifest_version is absent"`, `"assigns profile 'v2' and maps v2 fields when manifest_version is 2"`); `packages/shell/src/lib/__tests__/app-permissions.test.ts`: `app-permissions` (`"matches the Rust KNOWN_PERMISSIONS list in app.rs exactly"`, `"identifies known and unknown permissions correctly"`) | `e2e/467-slide-presenter.spec.ts`, `e2e/slides-sidecar.spec.ts` 무회귀 통과 |
+
+> e2e `slides-sidecar.spec.ts:251` 은 이 PR 이전부터 실패하는 항목(스펙의 `convertFileSrc` 목이 `127.0.0.1`→`localhost` 치환을 하지만 Playwright 기본 호스트가 이미 `localhost` 라서 iframe 과 호스트가 같은 출처가 됨; 이 PR 과 무관).
+
+## UC-PROJECT-APP-SELECT-OPEN-756-S1 — 체크아웃의 프로젝트를 찾아 앱에서 연다 (#756 단계 1)
+
+사용자는 naia-pj-adk 체크아웃을 선택하고 셸의 프로젝트 앱에서 그 체크아웃의 `projects/*`를 확인한다. `_template`과 `_template-local`은 목록에서 제외한다. 이름·ID·repository로 검색할 수 있다. 각 프로젝트의 `project.yaml`에서 중첩된 `project.id`, `project.repository`, `project.issue_tracker`를 읽고, 표시 이름이 없으면 ID를 이름으로 사용한다. 다른 최상위 설정은 목록 읽기에 영향을 주지 않으며 별도 profile 설정 파일을 요구하지 않는다. 사용자가 프로젝트를 선택하면 앱 안에서 프로젝트 제목을 확인하고 세 탭(코딩 에이전트·대시보드·내부 이슈)을 오가며 각 화면의 빈 상태를 볼 수 있다. 목록이 비었거나 설정을 읽지 못하면 무엇이 비었거나 잘못됐는지와 다음 조치를 안내한다. 모든 발견·읽기는 선택한 체크아웃 경계 안에서만 이뤄진다. 단계 1은 프로젝트 앱의 화면 뼈대만 제공하며 Workspace/Herdr 런타임, PTY, 코딩 작업자 API를 시작하거나 연결하지 않는다.
+
+| 상태 | 사용자 기대 |
+|---|---|
+| 기본 | 선택된 체크아웃과 프로젝트 선택 안내가 보인다. 프로젝트를 선택하면 프로젝트 제목과 세 탭이 표시된다. |
+| 빈 목록 | 유효한 프로젝트가 없으면 빈 상태와 다른 체크아웃 선택 또는 프로젝트 설정 확인이라는 다음 조치가 표시된다. 템플릿 프로젝트는 목록에 나타나지 않는다. |
+| 진행 | 체크아웃 안의 프로젝트와 필요한 설정 파일을 읽는 중임을 표시하며 중복 선택이나 빈 성공 화면으로 오인시키지 않는다. |
+| 성공 | 선택한 프로젝트 제목이 세 탭 모두에서 유지되고, 각 탭은 단계 1의 접근 가능한 빈 상태를 표시한다. |
+| 오류 | `project.yaml`이 없거나 잘못되었거나 `project.id`가 없거나 읽히지 않으면 영향을 받은 프로젝트를 열지 않고 파일과 복구 조치를 안내한다. |
+| 좁은 폭 | 체크아웃 선택·프로젝트 목록·세 탭과 상태 안내가 좁은 창에서도 잘리지 않으며 키보드로 탐색할 수 있다. |
+
+Test Coverage Map (P02)
+
+| UC 상태·행동 | Vitest 파일·그룹 | 실 UI Playwright 파일·그룹 |
+|---|---|---|
+| 선택된 체크아웃에서 중첩 메타데이터를 읽고 `_template`, `_template-local` 제외 | `packages/shell/src-tauri/src/project_catalog.rs` — `lists_projects_and_excludes_both_templates`; `packages/shell/src/apps/projects/__tests__/project-catalog.test.ts` — `describe("Project catalog — F-01")`의 유효 목록 사례 | `packages/shell/e2e-tauri/specs/project-catalog-native.spec.ts` — `reads nested project metadata, ignores unrelated settings, and excludes templates`; `packages/shell/e2e/project-app.spec.ts` — `test.describe("Project app — stage 1")`의 검색·선택 사례 |
+| 읽는 중 표시, 프로젝트 열기, 세 탭에서 선택 유지 | `packages/shell/src/apps/projects/__tests__/ProjectsApp.test.tsx` — `describe("ProjectsApp — F-01")`의 로딩·선택·열기 사례 | `packages/shell/e2e/project-app.spec.ts` — `test.describe("Project app — stage 1")`의 프로젝트 열기·세 탭 빈 상태 사례 |
+| 빈 목록, 누락·잘못된 설정, 복구를 위한 다음 조치 | `packages/shell/src-tauri/src/project_catalog.rs` — `empty_projects_directory_returns_an_empty_catalog`, `reports_missing_and_malformed_project_configuration`; `packages/shell/src/apps/projects/__tests__/project-catalog.test.ts` — `describe("Project catalog — F-01")`의 빈 목록·각 설정 오류 사례 | `packages/shell/e2e-tauri/specs/project-catalog-native.spec.ts` — `reads nested project metadata, ignores unrelated settings, and excludes templates`; `packages/shell/e2e/project-app.spec.ts` — `test.describe("Project app — stage 1")`의 빈 목록·설정 오류와 다음 조치 사례 |
+| 키보드 조작, 탭 의미·상태, 좁은 화면 | `packages/shell/src/apps/projects/__tests__/ProjectsApp.test.tsx` — `describe("ProjectsApp — F-01")`의 탭 키보드·접근성 사례 | `packages/shell/e2e/project-app.spec.ts` — `test.describe("Project app — stage 1")`의 키보드·좁은 화면 사례 |
+
+## UC-PROJECT-APP-SINGLE-OPEN-756-S2 — naia-adk에서 프로젝트 하나를 열고 전환한다 (#756 단계 2)
+
+사용자는 셸에 저장된 naia-adk의 `projects/`에서 프로젝트를 검색한다. 경로가 저장되지 않았거나 유효하지 않을 때만 naia-adk 폴더를 한 번 선택하고, `projects/` 검증에 성공한 뒤 경로를 저장한다. 카탈로그는 1단계와 직계 2단계 후보 루트를 이름이나 색인 등록 여부로 거르지 않고 탐색하며 밑줄로 시작하는 디렉터리와 심볼릭 링크는 제외한다. `projects/<프로젝트>/project.yaml`의 중첩 `project.id`가 비어 있지 않은 항목을 프로젝트로 표시한다. 색인이 없거나 읽을 수 없고 형식이 잘못된 경우에도 탐색을 계속하며 색인 경로와 사유를 오류 행으로 보인다. 후보가 없으면 필요한 프로젝트 메타데이터와 설정에서 naia-adk 경로를 재설정하는 방법을 안내한다. 프로젝트를 열면 검색과 목록이 사라지고 현재 프로젝트 이름과 ‘다른 프로젝트 열기’가 있는 작은 머리줄, 코딩 에이전트·대시보드·내부 이슈의 세 탭만 표시한다. 탭을 바꾸면 프로젝트별 상태를 저장하고, 다른 프로젝트를 열거나 셸을 다시 시작해도 각 프로젝트의 마지막 탭과 마지막 프로젝트를 복원한다. 단계 2의 세 탭은 빈 화면이며 코딩 에이전트·대시보드·내부 이슈 공급원을 연결하지 않는다.
+
+| 상태 | 사용자 기대 |
+|---|---|
+| 기본 | 저장된 naia-adk 경로가 있으면 폴더 질문 없이 카탈로그를 읽는다. 경로가 없거나 열리지 않을 때는 폴더를 한 번 묻고, 성공적으로 검증한 뒤에만 저장한다. |
+| 목록 | 프로젝트 ID와 naia-adk 기준 상대 출처를 보여 주고 이름·ID·repository·출처로 검색한다. 체크아웃을 선택하거나 바꾸는 단계는 없다. |
+| 진행 | 카탈로그를 읽는 중임을 알리고 중복 선택을 막는다. |
+| 프로젝트 열기 | 목록과 검색이 사라지고 작은 머리줄, 세 탭과 현재 탭의 빈 화면만 표시한다. 프로젝트별 탭 상태를 저장한다. |
+| 전환 | ‘다른 프로젝트 열기’에서 목록을 다시 열고 선택 즉시 전환한다. 목록에서 돌아오기를 선택하거나 목록을 취소하면 현재 프로젝트와 탭으로 복귀한다. |
+| 재시작·복구 | 셸 재시작 때 마지막 프로젝트와 탭을 복원한다. 프로젝트가 없어졌거나 상태를 읽지 못하면 없는 앱 항목을 만들지 않고 목록에서 다시 고르게 한다. 저장 경로 오류는 다시 선택과 설정의 naia-adk 경로 재설정 안내를 제공한다. |
+| 오류·잘림 | 상대 경로와 사유를 표시한다. 전체 순회 항목 및 표시 행 200개, `project.yaml` 64 KiB 상한을 알리고 초과 파일 수와 크기를 표시한다. |
+| 좁은 폭·키보드 | 목록 검색과 세 탭을 읽고 조작할 수 있으며 탭은 방향키·Home·End를 지원한다. 앱 막대의 프로젝트 앱 항목은 하나다. |
+
+Test Coverage Map (P02)
+
+| UC 상태·행동 | Vitest·Rust 코드 그룹 | 실 UI Playwright |
+|---|---|---|
+| 이름·색인 등록 여부와 무관하게 1·2단 후보를 탐색하고 중첩 `project.id`만 프로젝트로 표시, 밑줄 템플릿·더 깊은 경로 제외; 빈 공개 색인, 미등록 체크아웃, 색인 누락·파손과 후보 없음 안내 | `packages/shell/src-tauri/src/project_catalog.rs` — `discovers_first_and_second_level_candidate_roots_and_skips_deeper_roots`, `finds_unregistered_project_format_in_fresh_public_adk_layout`, `reports_a_missing_index_without_blocking_data_driven_discovery`, `reports_a_malformed_index_when_no_project_candidates_exist`, `skips_underscore_candidate_roots_at_both_supported_depths`, `lists_only_projects_with_nested_id_and_reports_relative_metadata_errors` | `packages/shell/e2e/project-app.spec.ts` — saved path / catalog scan, `shows index repair guidance when no project metadata candidates exist`; `packages/shell/e2e-tauri/specs/project-catalog-native.spec.ts` — `Project catalog native IPC — #756 stage 2` |
+| 저장 경로 우선, 경로 없음·무효·취소 복구, 검증 후 경로 저장 | `ProjectsApp.test.tsx` — `loads the saved ADK catalog directly`, `asks once for naia-adk`, `shows path recovery`, `shows a path error`; `project-catalog.test.ts` — `scans the configured naia-adk path` | `project-app.spec.ts` — saved path, first selection, canceled selection |
+| 프로젝트 한 개 열기, 검색 숨김, 다른 프로젝트 열기·취소 복귀, 프로젝트별 탭 저장·복원 | `ProjectsApp.test.tsx` — `opens one project at a time`, `restores the last project and stage`, `returns to the opened project`; `project-session.test.ts` — save/load and malformed state | `project-app.spec.ts` — one-at-a-time switch, cancel return, shell reload |
+| 마지막 프로젝트 부재 복구와 고정 앱 막대 항목 | `ProjectsApp.test.tsx` — `shows a recovery notice`, single built-in app registration | `project-app.spec.ts` — one `data-app-id="projects"` entry after discovery and switching |
+| 상대 오류 경로, 밑줄·심볼릭 제외, 행·순회·YAML 크기 상한과 잘림 | `project_catalog.rs` — symlink, invalid metadata, max entries, oversized metadata tests; `project-catalog.test.ts` — response limits and safe source path | `project-app.spec.ts` — metadata error and truncation notices |
+| 키보드 접근성과 좁은 화면 | `ProjectsApp.test.tsx` — accessible tabs and key navigation | `project-app.spec.ts` — narrow viewport and arrow-key tabs |
+
+## UC-PROJECT-APP-LOCAL-756-S3 — 선택 프로젝트의 세 칸을 로컬에서 사용한다 (#756 단계 3)
+
+사용자는 프로젝트 앱에서 한 번에 프로젝트 하나를 열고, 코딩 에이전트·대시보드·내부 이슈를 사용한다. 코딩 에이전트 작업 폴더는 카탈로그가 확인한 프로젝트 어댑터 루트와 `project.repository`의 마지막 경로 조각으로 계산한 `<project-adapter root>/checkouts/<repository-name>/`로 한정한다. 경로·출처·clone을 정확히 검증할 수 없거나 checkout이 없으면 시작하지 않고, 개인 절대 경로가 아닌 기대 상대 경로·원인·복구 안내를 보여준다. 다른 프로젝트나 현재 셸 작업 디렉터리로 폴백하거나 clone을 자동 생성하지 않는다.
+
+사용자는 `claude`, `codex`, `muse`, `opencode` 네 고정 앱 중 실행할 것을 고른다. 셸은 고정된 실행 파일 이름을 현재 기기의 `PATH`에서 찾고 앱 ID별 고정 인자만 사용한다. 사용자 입력·프로젝트 경로·메타데이터를 실행 파일이나 인자로 전달하지 않는다. 앱을 시작하면 확인된 checkout에서 전용 PTY를 연다. 실행 중에는 중단 버튼으로 해당 프로젝트와 앱의 PTY를 종료할 수 있다. 창을 닫거나 앱이 종료될 때도 모든 프로젝트 PTY와 자식 프로세스를 정리한다. 프로젝트 A에서 B로 전환하면 A의 PTY를 숨겨 계속 실행하고 B의 PTY만 표시·입력 대상으로 삼는다. A로 돌아오면 A 세션에 다시 붙는다. 다른 프로젝트의 PTY ID·입력·출력은 섞이지 않는다. 셸 재시작 뒤 생존과 소유권을 확인하지 못한 PTY는 실행 중으로 표시하거나 입력 대상으로 쓰지 않는다. 재시작 뒤 복구 방식은 D48의 미확정으로 둔다.
+
+OpenCode를 시작할 때 셸은 빌드 인스턴스의 Naia 게이트웨이 주소와 `naia-settings/config.json`의 주 모델 선택을 전달한다. 현재 메모리에 이미 있는 게이트웨이 모델 메타데이터가 선택 모델의 도구 지원과 운영 상태를 확인하면 그 모델을 쓰고, 메타데이터가 없거나 확인되지 않으면 `deepseek-v4-flash`를 쓴다. OpenCode에만 셸의 보안 저장소에서 읽은 Naia 키를 `NAIA_GATEWAY_KEY` 환경 변수로 전달하고, `OPENCODE_CONFIG_CONTENT` 본문은 `{env:NAIA_GATEWAY_KEY}` 참조만 담는다. OpenCode 설정 파일·인증 파일·사용자 전역 설정은 쓰지 않는다. 키가 없으면 OpenCode를 시작하되 Naia 환경 설정은 전달하지 않고 로그인 안내를 표시한다. 게이트웨이 주소가 허용 규칙을 통과하지 못해도 키와 설정을 전달하지 않는다. Naia 로그인·로그아웃으로 자격이 바뀌면 실행 중인 OpenCode PTY만 종료하며, 다음 시작은 새 자격으로 만든다. 다른 코딩 앱의 PTY는 유지한다.
+
+대시보드와 내부 이슈 주소는 선택 프로젝트의 `project.yaml`에 있는 `dashboard_url`과 `issues_url`에서 각각 읽는다. 값이 없거나 비면 해당 칸은 빈 상태와 설정 안내를 보여준다. 절대 `http://` 또는 `https://`가 아닌 주소와 형식이 잘못된 주소는 열지 않고 오류·설정 안내를 표시한다. `repository`, GitHub, 제품 URL이나 고정 주소로 대체하지 않는다. 유효한 주소는 Browser 앱의 WebView와 분리된 프로젝트 전용 WebView에서 연다. 탐색은 처음 검증한 scheme·host·port 출처 안으로 제한하며 다른 출처의 링크와 리다이렉트는 차단한다. Browser의 기존 URL·로그인·표시는 프로젝트 탭을 오가도 유지된다.
+
+| 상태 | 사용자 기대 |
+|---|---|
+| 기본·선택 | 선택 프로젝트와 세 칸이 유지된다. 코딩 에이전트에는 네 고정 선택지만 있고, 사용자가 선택한 앱을 명시적으로 시작한다. 프로젝트 앱은 앱 막대에 하나만 있다. |
+| checkout 오류 | 출처·루트·repository 이름 또는 checkout의 안전한 연결을 검증할 수 없거나 checkout이 없으면 agent spawn이 없다. 기대 상대 경로, 오류 이유, 프로젝트 설정 또는 checkout 복구 방법을 안내한다. 다른 폴더·clone으로 대체하지 않는다. |
+| 앱 실행 오류 | 고정 실행 파일을 `PATH`에서 찾을 수 없거나 실행 경계를 검증할 수 없으면 시작하지 않는다. 설치 안내는 `PATH에서 찾을 수 없음`으로 표시된 앱을 가리키며, 실행 가능하거나 실행 중인 선택 앱이 없다고 읽히지 않는다. UI·프로젝트 메타데이터·임의 앱 ID·임의 인자·셸 문자열은 실행 입력이 되지 않는다. |
+| OpenCode Naia 연결 | 현재 게이트웨이 모델 메타데이터가 주 모델의 도구 지원과 운영 상태를 확인하면 `naia/<모델>`을 기본으로 고른다. 사용자 전역·프로젝트 설정의 에이전트별 모델보다 Naia 모델이 우선하며 내장 `build`, `plan`, `general`, `explore`가 같은 모델을 쓴다. 메타데이터가 없거나 부적합하면 `naia/deepseek-v4-flash`로 연다. 키와 설정 본문은 OpenCode 프로세스 환경 변수에만 전달하고 설정 파일에는 저장하지 않는다. |
+| OpenCode 로그인 필요·주소 오류 | Naia 키가 없으면 OpenCode는 계속 실행하고 화면에 로그인 필요 안내를 보인다. 신뢰 목록 밖의 주소면 Naia 키·설정 변수를 전달하지 않는다. 기존 설정 파일이나 `auth.json`은 바꾸지 않는다. |
+| Naia 로그인·로그아웃 | Naia 인증 정보가 바뀌면 실행 중 OpenCode만 중단하고 다음 시작 때 새 인증을 사용한다. Claude·Codex·Muse 세션은 영향을 받지 않는다. |
+| 진행·실행·중단 | 시작 중에는 진행 상태를 보인다. 실행 후 선택 프로젝트의 전용 PTY에서 출력·키 입력·크기 변경이 동작한다. 중단 버튼은 현재 프로젝트 세션만 정지하고 종료 이벤트 뒤 종료 상태를 보인다. 창 닫기·앱 종료는 남은 프로젝트 PTY와 자식 프로세스를 정리한다. 실행 오류는 다시 시도할 수 있는 상태로 안내한다. |
+| 프로젝트 전환 | A→B에서 A는 숨긴 채 유지되고 B만 현재 연결된다. A→B→A 복귀 시 A 세션에 다시 연결되며 프로젝트 간 출력과 입력이 섞이지 않는다. |
+| 셸 재시작 | 검증되지 않은 세션은 실행 중으로 보이지 않고 입력도 받지 않는다. 세션 재부착 또는 새 세션 결정은 D48 미확정에 남긴다. |
+| 주소 누락·빈 값 | 각 칸에 빈 상태와 해당 `project.yaml` 키 설정 안내를 표시한다. 대체 주소나 자동 보정은 없다. |
+| 주소 오류 | 상대 경로·호스트 없는 URL·`file:`·`javascript:`·`data:`·기타 잘못된 주소는 열리지 않고 오류·복구 안내를 표시한다. |
+| WebView·Browser | 설정한 주소와 같은 scheme·host·port 출처만 프로젝트 전용 WebView에서 탐색한다. 다른 출처는 차단하고 출처만 기록한다. Browser 앱의 URL·로그인·표시와 iframe/CSP 동작은 바뀌지 않는다. |
+| 수업 문서·초기화 | `docs_dirs`의 Markdown 목록과 본문을 표시하고, 로딩이 10초를 넘으면 복구 가능한 오류와 Refresh를 제공한다. 수업 초기화는 확인 대화상자 승인 뒤 mock IPC를 호출하고 성공 알림을 표시한다. Naia 로그인 안내는 초기화 상태와 구분되는 고유 선택자로 식별한다. 로컬 Markdown 링크·이미지 경로는 셸의 별도 워크스페이스 파일 권한으로 다시 제한되므로, 프로젝트 체크아웃 경로 전달은 보류한다. |
+| 키보드·좁은 폭 | 세 칸과 오류·빈 상태를 좁은 창에서 읽고 조작할 수 있고 탭·버튼의 키보드 조작과 선택·진행·오류의 접근성 상태를 확인할 수 있다. |
+
+Test Coverage Map (P02)
+
+| UC 상태·행동 | Vitest·Rust 파일/그룹 | 실 UI Playwright 파일/그룹 |
+|---|---|---|
+| 선택 프로젝트의 adapter root와 `project.repository` 마지막 조각으로 checkout 계산; 누락·모호한 루트·빈 조각·traversal·절대 경로·없음·symlink·경계 이탈 차단; 상대 경로 오류와 복구 안내, backend spawn 0건 | `packages/shell/src/apps/projects/__tests__/project-catalog.test.ts` — 기존 프로젝트 카탈로그 그룹과 stage 3 checkout 사례; `packages/shell/src-tauri/src/project_catalog_runtime.rs` — `resolve_project_checkout` 단위 사례; `packages/shell/src-tauri/src/project_agent_pty.rs` — checkout 검증 실패 뒤 PTY spawn 차단 사례 | `packages/shell/e2e/project-app.spec.ts` — `shows safe checkout recovery guidance when the agent start is rejected` mock IPC 오류 표시 사례; 이 mock은 backend spawn 부재의 증거가 아니다 |
+| 네 고정 앱 ID→실행 파일·고정 argv, `PATH` 탐색, 미설치·알 수 없는 ID·임의 인자·셸 메타문자 거부, `pty_create` 문자열 경로 미사용, 설치 안내와 선택 앱 상태 구분 | `packages/shell/src/apps/projects/__tests__/project-agent-runtime.test.ts` — 고정 앱 목록·선택·시작 계약; `packages/shell/src/apps/projects/__tests__/ProjectsApp.test.tsx` — 앱 일부·전체 미설치, 선택 앱의 PATH 상태 변경, 실행 중 선택 표시와 설치 안내 사례; `packages/shell/src-tauri/src/project_agent_pty.rs` — PATH 탐색·허용 목록·고정 argv 및 무효 입력 차단 사례 (`cargo test --manifest-path src-tauri/Cargo.toml pty`) | `packages/shell/e2e/project-app.spec.ts` — Claude만 사용 가능한 상태에서 실행 중 라디오 선택 및 설치 안내 문구 검증 |
+| 프로젝트별 PTY 소유권, 각 attach/write/resize의 현재 카탈로그 authority 재확인, A→B→A 숨김·재접속·출력/입력 격리, 중단 버튼·창 닫기·앱 종료 시 프로세스 정리, 재시작 뒤 미검증 세션 비표시·입력 차단 | `packages/shell/src/apps/projects/__tests__/project-agent-runtime.test.ts` — 프로젝트별 세션·중단·종료 이벤트; `ProjectsApp.test.tsx` — 프로젝트 전환·중단 버튼; `packages/shell/src-tauri/src/project_agent_pty/lifecycle.rs` — 카탈로그 권한·중단·앱 종료 후 child/process group 소멸; `commands.rs` — authority-gated attach/write/resize/stop; 기존 `project-session.test.ts` — 프로젝트 및 탭 상태 복원 | `e2e/project-app.spec.ts` — stage 3 A→B→A·중단 UI/IPC 모의 시나리오; 실제 PTY 프로세스 소멸은 Cargo 시험으로 구분한다. |
+| OpenCode Naia 환경 구성, 캐시된 주 모델·로컬 제공자 대체, 사용자 전역·프로젝트 에이전트별 모델보다 Naia 모델 우선, 내장 에이전트 네 개의 모델 고정, 설정 JSON에 키 미포함, 신뢰하지 않는 주소·키 없음에서 인증 변수 부재, JSON·argv에 키 미포함, direct와 Windows batch command 환경 유지, 변경 fingerprint에서 재시작 판단 | `packages/shell/src/apps/projects/__tests__/project-agent-runtime.test.ts` — OpenCode 시작의 게이트웨이 주소·주 모델 전달과 인증 변경 시 OpenCode만 중단; `packages/shell/src/lib/llm/__tests__/registry.test.ts` — 캐시된 모델의 도구 지원·운영 상태 선택; `packages/shell/src-tauri/src/project_agent_pty/commands.rs` — `opencode_naia_environment_uses_selected_model_and_key_reference`, `opencode_naia_environment_uses_fallback_for_local_provider`, `opencode_config_json_never_contains_the_credential_value`, 직접/`.cmd` 전달·fingerprint 시험; `packages/shell/src/apps/projects/__tests__/ProjectAgentPanel.test.tsx` — 로그인 안내; `packages/shell/src/components/__tests__/SettingsTab.test.tsx` — 로그인·로그아웃 중단 호출 | `packages/shell/e2e/project-app.spec.ts` — 로그인 키 없이 OpenCode 실행과 `role=status` 복구 문구, 좁은 폭·중단 동작 확인 |
+| 로그인 callback은 보안 저장소 쓰기 뒤 `naia_auth_ready`를 알리고, `naia_auth_complete`만으로 CostDashboard가 잔액 조회·401 자격 무효화 처리를 시작하지 않음 | `packages/shell/src/components/__tests__/CostDashboard.test.tsx` — callback 뒤 준비 이벤트 전 조회 없음, 준비 이벤트 뒤 조회; `packages/shell/src/components/__tests__/AdkSetupScreen.test.tsx` — 저장 순서 뒤 준비 이벤트; `packages/shell/src/components/__tests__/OnboardingWizard.test.tsx`, `OnboardingWizard.newcore.test.tsx`, `SettingsTab.test.tsx` | CostDashboard의 인증 잔액 UI는 vitest로 확인하고 프로젝트 로그인 안내·좁은 폭은 `packages/shell/e2e/project-app.spec.ts`에서 확인 |
+| `dashboard_url`·`issues_url` 각각의 정상 http/https·누락·빈 값·malformed·상대/경로·`file:`·`javascript:`·`data:` 처리; 잘못된 주소의 열기 0건·대체 URL 0건 | `project-catalog.test.ts` — URL 필드 정규화·주소 분류; `packages/shell/src-tauri/src/project_catalog.rs` — `project.yaml` 키 읽기·주소 검사; `ProjectsApp.test.tsx` — 각 칸의 빈 상태·설정 안내·오류 | `e2e/project-app.spec.ts` — stage 3 두 주소의 정상·빈 값·오류 상태와 열기 호출 확인 |
+| 프로젝트 전용 WebView와 Browser WebView 분리, 프로젝트별 수명주기, open URL과 같은 scheme·host·port 출처만 허용, 다른 출처 차단·출처만 로그, iframe/CSP 변경 없음 | `packages/shell/src-tauri/src/project_webview.rs` — 프로젝트 WebView 분리·동일 출처 URL 경계 단위 사례 (`cargo test project_webview`); `packages/shell/src/apps/__tests__/browser-center-area.test.tsx` — Browser 화면 회귀 | `e2e/project-app.spec.ts` — 프로젝트 WebView IPC 경계만 검증하는 mock 기반 사례; `e2e/197-browser-login.spec.ts` — `#197 Chrome Embedding + Login E2E` Browser 회귀. **Playwright의 mock은 실제 WebView 생성·화면 표시 증거가 아니다.** 실제 native WebView 실행이 없으면 표시 검증은 미확인으로 기록한다. |
+| 기본·빈 목록·진행·성공·오류·복구·키보드/ARIA·좁은 폭, 단일 프로젝트 항목과 기존 Workspace/Browser 보존 | `ProjectsApp.test.tsx` — `ProjectsApp — single opened project`; `workspace-app-registry.test.tsx`; `use-herdr-runtime.test.tsx`; `browser-center-area.test.tsx`; `packages/shell/src-tauri/src/herdr/pty.rs` — `herdr::pty` 필터의 기존 Herdr PTY 회귀 | `e2e/project-app.spec.ts` — stage 3 상태·접근성·좁은 폭; `e2e/91-workspace-app.spec.ts` — `Herdr Workspace integration`; `e2e/197-browser-login.spec.ts` — Browser 회귀 |
+| 수업 문서 목록·본문의 10초 타임아웃/오류/재시도, 초기화 확인→IPC 호출→성공 알림, 알 수 없는 agent 종료 상태 안내 | `packages/shell/src/apps/projects/__tests__/ProjectDocsPanel.test.tsx` — 목록·본문 타임아웃과 Refresh 복구; `project-agent-runtime.test.ts` — 알 수 없는 attach 오류; `ProjectsApp.test.tsx` — 초기화 중 agent 상태 확인 오류 문구; `yaml_helpers.rs` — 인용되지 않은 숫자/문자 baseline ref | `packages/shell/e2e/project-app.spec.ts` — `supports class project preselection, docs panel preview, catalog reload, and class reset`; 좁은 폭 문서 패널 사례 |
+
+P02 실행 그룹은 `packages/shell` 에서 vitest 로 `packages/shell/src/apps/projects`·`packages/shell/src/apps/workspace/__tests__/workspace-app-registry.test.tsx`·`packages/shell/src/apps/workspace/__tests__/use-herdr-runtime.test.tsx`·`packages/shell/src/apps/__tests__/browser-center-area.test.tsx` 를, Playwright 로 `packages/shell/e2e/project-app.spec.ts`·`packages/shell/e2e/91-workspace-app.spec.ts`·`packages/shell/e2e/197-browser-login.spec.ts` 를 실행하고, `cargo test --manifest-path src-tauri/Cargo.toml project_agent_pty`, `cargo test --manifest-path src-tauri/Cargo.toml herdr::pty`, `cargo test --manifest-path src-tauri/Cargo.toml project_webview`로 묶는다. 새 stage 3 테스트 case명은 구현 중인 test 파일에 정한 실제 그룹명과 결과 문서에서 일치시킨다. Native WebView가 가능한 환경에서 실제 화면 표시를 별도로 실행하지 않았다면, IPC mock·단위 테스트를 표시 증거로 계산하지 않는다.
+
+## UC-SHELL-STUDIO-NVA-APPLY-105 — Studio 아바타를 쉘에 안전하게 적용한다 (#105, S73)
+
+사용자는 Studio의 아바타 탭에서 `쉘에 적용`을 누른다. 링크에는 아바타 ID와 운영/개발 환경만 들어가며 쉘은 이미 로그인한 자기 계정 자격으로 고정된 HTTPS 게이트웨이에서 미리보기와 NVA를 받는다. 쉘은 아바타 이름·미리보기를 보여 주고 사용자가 확인한 뒤에만 파일을 받는다. 기존 NVA 매니페스트 검사가 실패하면 가져오거나 활성 아바타로 바꾸지 않는다. 검사와 적용이 끝나면 성공 또는 실패 이유를 보여 준다. 로그인이 없으면 로그인 안내를 보인다. Studio는 기존 `.nva` 내려받기를 작은 보조 메뉴에 남기며, 쉘이 열리지 않으면 설치 안내를 제공한다.
+
+| 상태 | 사용자 기대 |
+|---|---|
+| Studio 카드 | 주 동작은 `쉘에 적용`; 보조 메뉴에는 기존 NVA 다운로드가 남는다. 생성된 `naia://studio-nva-apply` 링크에는 `avatar_id`와 `env`만 있다. |
+| 쉘 꺼짐·켜짐 | 쉘이 꺼져 있으면 링크가 쉘을 새로 실행하고, 시작한 쉘이 그 링크를 바로 처리한다. 켜져 있으면 기존 창에 요청을 전달한다. 요청은 화면 이벤트 구독 이전에 도착해도 대기열에서 복구된다. 같은 아바타·환경 링크가 처리 전에 다시 오면 확인 창은 한 번만 뜬다. |
+| 로그인 없음 | 게이트웨이 요청은 시작하지 않고 로그인 안내와 설정 이동 동작을 보여 준다. |
+| 미리보기·확인 | 쉘은 이름과 썸네일을 표시하고 `이 아바타를 적용할까요?` 확인 전에는 다운로드하지 않는다. |
+| 다운로드·검사·적용 | 고정된 HTTPS 게이트웨이만 사용하고 크기·SHA-256·ZIP 매니페스트를 검사한다. 기존 `parseNvaManifest` 및 prebaked 검사 실패 시 가져오기·선택 변경은 없다. |
+| 결과 | 성공한 아바타 이름을 보여 주고 실패하면 사람이 확인할 수 있는 이유를 표시한다. 임시 다운로드 파일은 정리한다. |
+| 링크 미처리 | Studio 페이지가 계속 보이면 “나이아 쉘을 설치하거나 실행해 주세요”와 설치 안내 링크가 나타난다. |
+
+Test Coverage Map (P02)
+
+| UC 상태·행동 | Vitest·Rust 파일/그룹 | 로컬·실 UI 증거 |
+|---|---|---|
+| 링크 형식·허용 호스트·비밀 파라미터·ID·환경 검증, 같은 링크 중복 | `packages/shell/src-tauri/src/studio_nva_apply.rs` — `parses_valid_studio_nva_apply_link`, `rejects_links_outside_the_registered_host`, `rejects_secret_parameters_and_duplicates`, `rejects_malformed_avatar_ids`, `same_link_twice_is_queued_once`, `full_queue_drops_oldest_and_reports_it`; `packages/shell/src/lib/__tests__/studio-nva-apply.test.ts` — confirmed gating, ordered download/inspect/import/apply, duplicate links | Linux `cargo test --lib studio_nva_apply` 로그; Windows 실기기 꺼짐·켜짐 두 경우는 별도 수락 단계 |
+| 쉘 꺼짐 상태에서 링크로 쉘 실행 | `packages/shell/src-tauri/src/main.rs` — 실행 중인 쉘(단일 인스턴스 뮤텍스)이 없으면 대기 파일만 쓰고 끝내지 않고 쉘을 시작한다; `packages/shell/src-tauri/src/lib.rs` — `mutex_name_matches_tauri_identifier` | Windows 실기기 꺼짐 상태 수락 단계 |
+| Studio 주·보조 버튼, 주소 생성, 타임아웃 안내·설치 링크 | `naia.land` 저장소의 studio-v2 persona 시험 studio-nva-apply.test.tsx(다른 저장소라 이 표의 실재 검사 대상 아님) — 문구·production/development 주소·보조 다운로드·안내 문구 | 로컬 개발 서버 headless Chromium 화면 확인(내부 기록) |
+| 다운로드 크기·해시·매니페스트 검사 후 적용, 실패 시 적용 차단 | `packages/shell/src/lib/__tests__/studio-nva-apply.test.ts` — `waits for confirmation before downloading`, `does not download or apply until the user confirms`, `does not import or apply when manifest inspection fails`; `packages/shell/src-tauri/src/studio_nva_apply.rs` — `archive_path_escape_is_rejected`, `archive_case_insensitive_duplicate_is_rejected`, `archive_over_uncompressed_limit_is_rejected`, `archive_with_too_many_entries_is_rejected`, `archive_manifest_missing_oversized_or_not_utf8_is_rejected`, `streamed_download_over_size_limit_is_rejected`, `streamed_download_hashes_without_buffering`, `integrity_headers_are_required_and_validated`, `integrity_hash_or_size_mismatch_is_rejected` | Windows 쉘 0.2.4 설치판 확인이 실제 IPC·OS 전달 증거다. |
+
+
+
+## UC-NVA-CAMERA-GESTURE-1022 — NVA 화면·동작과 로컬 음성 선택
+
+사용자는 NVA 아바타를 확대·축소하고 이동한 뒤 화면 배치를 저장하거나 초기화한다. 0.2.5에서는 아바타 조작 톱니를 눌러 조작 묶음을 펼친 뒤 사용하며, 다시 누르면 접힌다. 펼침 상태는 저장된다. NVA 묶음이 제공하는 gesture는 버튼으로 실행하거나 AI 응답의 `[[gesture:key]]` 표기로 실행할 수 있다. gesture 클립은 한 번 무음 재생한 뒤 대기로 돌아가며, Shell 음성이 재생 중이면 gesture 요청은 무시한다. 대기 영상은 발화나 동작이 끝난 뒤 마지막 재생 위치에서 이어진다. gesture가 없는 묶음에는 버튼과 AI 동작 안내를 제공하지 않는다. 사용자가 로컬 음성 엔진 실행 중 TTS 제공자를 Edge로 바꿨다가 다시 local을 선택하면 선택과 저장 설정 모두 local로 돌아간다.
+
+| 상태 | 사용자 기대 |
+|---|---|
+| 기본 | NVA는 1배·이동 0에서 시작한다. 휠과 확대/축소 단추는 0.5~3배에서 작동하고 이동과 함께 적용된다. VRM 카메라 조작은 기존처럼 동작한다. |
+| 빈 목록 | gesture가 없는 묶음에는 동작 단추와 시스템 프롬프트 동작 안내가 없다. NVA가 활성화되지 않았을 때도 gesture 안내는 없다. |
+| 진행 | wheel 확대, 이동·확대 저장, 초기화가 즉시 반영된다. gesture 버튼 또는 AI 표기는 묶음의 gesture key만 한 번 재생한다. 말하는 중 요청은 무시하고 말하기 화면을 유지한다. |
+| 성공 | 저장한 확대·이동은 다시 열어도 복원된다. 발화/gesture 종료 뒤 대기는 직전 재생 위치에서 이어지고, 화면 문장과 TTS 문장에는 gesture 표기가 없다. 로컬 엔진이 이미 실행 중이어도 Edge→local 전환 결과와 저장 설정이 `naia-local-voice`다. |
+| 오류 | 잘못된 확대 저장값은 1배로 정규화한다. 없는 gesture key는 무시한다. 분할되어 도착한 미완성 gesture 표기는 화면이나 TTS에 노출되지 않는다. 설정 저장 실패는 성공으로 표시하지 않는다. |
+| 좁은 폭 | 확대·축소·이동·초기화와 gesture 단추가 겹치거나 잘리지 않고 키보드·스크린리더로 식별된다. |
+
+Test Coverage Map (P02)
+
+| UC 상태·행동 | Vitest 파일·그룹 | 실 UI Playwright |
+|---|---|---|
+| 기본·휠·0.5~3배 제한·이동 결합·저장·초기화·잘못된 값·좁은 폭 | `packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx` — NVA zoom/pan actions; `packages/shell/src/lib/__tests__/ui-preferences.test.ts` — nvaZoom hydrate/patch; `packages/shell/src/lib/avatar/__tests__/camera-actions.test.ts` — zoom/action bridge; `AiControlBar.test.tsx` — accessible zoom controls | `packages/shell/e2e/nva-prebaked.spec.ts` — zoom buttons, reset, keyboard and 360px layout |
+| 대기 위치 이어 재생·gesture 목록·무음 1회 재생·ended 복귀·말하기 중 무시·없는 key | `packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts` — idle resume and gesture action cases | `packages/shell/e2e/nva-prebaked.spec.ts` — action button and clip playback call |
+| AI prompt 조건부 안내·완성/분할 gesture 파싱·표시/TTS 제거·gesture 실행 | `packages/shell/src/lib/__tests__/persona.test.ts`, `persona-disabled.test.ts` — conditional gesture instructions; `packages/shell/src/lib/avatar/__tests__/nva-gesture-trigger.test.ts` — split marker stream; `packages/shell/src/components/__tests__/ChatArea.test.tsx` — response, display and TTS routing | `packages/shell/e2e/nva-prebaked.spec.ts` — visible action list, empty gesture list and narrow layout |
+| 실행 중 로컬 엔진에서 Edge→local 복귀 및 영속 | `packages/shell/src/components/__tests__/SettingsTab.test.tsx` — `SettingsTab` running local voice Edge→local case | `packages/shell/e2e/settings-slots.spec.ts` — running local provider change |
+
+### 2026-10-25 캐릭터 카드 설정놀이 설치 앱 (`land.naia.charcard`, D81)
+
+| Scenario | User-observable outcome | Coverage |
+|---|---|---|
+| **UC-CHARCARD-ROLEPLAY** | 사용자가 PNG(`ccv3`·`chara`, CRC32 검증)·JSON(V3·V2·V1)·CHARX(`.charx` ZIP `card.json` 및 내장 아이콘) 캐릭터 카드를 불러와(예시 카드 4종 기본 제공, 보관함 준비 전에는 불러오기 대기·준비 뒤 합침) 목록에서 고르고, 첫 인사와 내 이름을 정해 대화를 시작하면 카드 내용이 선택된 나이아 대화 모델에 함께 전달되어 해당 캐릭터로 연기한다. 연기 끝내기 또는 다른 앱으로의 전환(`naia-app:context-cleared`)은 문맥과 연기 중 배너를 함께 비우고, 가져온 카드는 앱 안 `role="alertdialog"` 확인 뒤에만 지우며 삭제 뒤 초점을 다음(또는 이전) 카드로 옮긴다. 잘못된 파일·손상된 PNG/CHARX·저장소 실패는 복구·재시도 단추로 안내하며 좁은 폭(390px)에서도 가로 넘침 없이 키보드로 조작한다. | `packages/shell/src/apps/charcard/__tests__/card-parser.test.ts`, `packages/shell/src/apps/charcard/__tests__/prompt-builder.test.ts`, `packages/shell/src/apps/charcard/__tests__/CharCardApp.test.tsx`, `packages/shell/src/apps/generic-installed/__tests__/GenericInstalledApp.context.test.tsx`, `packages/shell/e2e/charcard-app.spec.ts` |
+
+Test Coverage Map (P02) — `UC-CHARCARD-ROLEPLAY`
+
+| UC | 단위·계약 | 실 UI Playwright | 비고 |
+|---|---|---|---|
+| UC-CHARCARD-ROLEPLAY | `packages/shell/src/apps/charcard/__tests__/card-parser.test.ts`, `packages/shell/src/apps/charcard/__tests__/prompt-builder.test.ts`, `packages/shell/src/apps/charcard/__tests__/CharCardApp.test.tsx`, `packages/shell/src/apps/generic-installed/__tests__/GenericInstalledApp.context.test.tsx` | `packages/shell/e2e/charcard-app.spec.ts` | 기본(예시 4종 PNG/JSON 카드 목록)·진행/성공(보관함 준비 전 대기·합침, 대화 시작·연기 끝내기·앱 전환 시 연기 해제·PNG/JSON/CHARX 카드 불러오기·확인 후 지우기 및 다음 카드 초점 이동)·오류(잘못된 파일·CRC/폭탄 거부·그림 크기 초과 또는 크기 미확인 시 카드 저장과 경고·저장 실패 재시도)·키보드/ARIA(`role="alertdialog"`, Esc)·좁은 폭(390px 가로 넘침 없음) |
+
+## UC-NVA-ACTION-HOTKEYS-20261025 — 채팅 입력 근처에서 NVA 동작 실행
+
+사용자는 활성 NVA 동작을 채팅 입력창 근처의 단추나 Alt+1~Alt+9로 실행한다. 단축키는 목록의 순서와 현재 아바타 동작 수에 맞춰 동작하며, 입력창에 포커스가 있어도 입력 문자를 소비한다. AI는 동작의 뜻과 대화 분위기가 맞을 때만 `[[gesture:key]]`를 응답 앞에 한 번 내보낸다. Shell은 반복을 제한하고, 음성이 켜진 응답의 AI 동작은 응답 말하기가 모두 끝난 뒤 재생한다. 이 시나리오는 UC-NVA-CAMERA-GESTURE-1022의 확대·이동·저장 및 NVA 재생 계약을 보존하면서 입력 위치·단축키·AI 사용 시점을 구체화한다.
+
+| 상태 | 사용자 기대 |
+|---|---|
+| 기본 | 활성 NVA의 gesture 목록 순서대로 1~9번 단추를 채팅 입력 막대 바로 위에 표시한다. 각 단추의 툴팁과 접근성 이름에 플랫폼에 맞는 `Alt+n` 또는 `⌥n`을 표시한다. 확대·이동·초기화 단추는 아바타 오버레이에 남는다. |
+| 빈 목록 | 동작 없는 NVA와 NVA가 아닌 아바타에는 동작 묶음과 AI 동작 안내가 없다. Alt+1~Alt+9는 입력을 막지 않고 아무 동작도 재생하지 않는다. |
+| 진행 | 입력 textarea에 글을 입력 중이어도 Alt+1~Alt+9는 `event.code`의 `Digit1`~`Digit9`와 동작 개수로 판정하고 입력을 바꾸지 않는다. 키패드 숫자는 제외한다. 터미널 `.xterm` 포커스에서는 단축키를 넘기고, 기본 Alt+숫자 동작이 없는 CodeMirror에서는 허용한다. 반복 키·조합 키·IME 입력·Ctrl/Meta/Shift/AltGr 조합은 무시한다. |
+| 성공 | 음성이 꺼진 응답의 AI 동작은 바로 한 번 재생한다. 음성이 켜진 응답은 TTS와 음성 출력이 모두 끝나고 대화가 idle인 뒤 한 번 재생한다. 직전 동작과의 제한 시간 안에는 AI가 동작을 재생하지 않으며, 수동 단추·단축키는 제한하지 않는다. |
+| 오류 | 범위를 벗어난 번호, 미등록 gesture key, 없는 NVA 동작은 조용히 무시한다. 새 메시지를 실제 전송할 때(`handleSend`), 취소, 활성 아바타 교체, TTS 또는 슬라이드 낭독 인터럽트 때 대기하던 AI 동작을 버린다. 입력 초안 편집만으로는 대기 동작을 버리지 않는다. 실시간 음성 transcript는 전송된 사용자 입력으로 취급한다. gesture 표기는 스트림이 나뉘어도 화면·TTS에 노출하지 않는다. |
+| 좁은 폭 | 360px 폭에서 동작 단추는 입력 막대와 겹치거나 화면 밖으로 잘리지 않고 줄바꿈한다. 동작 이름·단축키를 키보드와 스크린리더로 식별할 수 있다. |
+
+Test Coverage Map (P02)
+
+| UC 상태·행동 | Vitest 파일·그룹 | 실 UI Playwright |
+|---|---|---|
+| `Digit1`~`Digit9` 판정, Option 문자 `¡`와 code 사용, modifier/repeat/IME/AltGr/범위/키패드/xterm 경계 | `packages/shell/src/lib/avatar/__tests__/nva-action-hotkeys.test.ts` — keyboard action index and platform labels | `packages/shell/e2e/nva-prebaked.spec.ts` — focused textarea Alt+1/Alt+2 and unchanged input |
+| 활성 NVA 목록 갱신, 채팅 탭 위치, 툴팁·ARIA 이름, 빈 목록, 오버레이에서 gesture 제거 | `packages/shell/src/components/__tests__/NvaGestureActions.test.tsx`, `AiControlBar.test.tsx` | `packages/shell/e2e/nva-prebaked.spec.ts` — input-adjacent buttons, no duplicate overlay group, empty actions and 360px non-overlap |
+| 조건부 AI 권장 문구·label/key/단축키, 응답당 하나, 반복 제한과 수동 실행 기록 | `packages/shell/src/lib/__tests__/persona.test.ts`, `persona-disabled.test.ts`; `packages/shell/src/lib/avatar/__tests__/nva-gesture-rate-limiter.test.ts` | `packages/shell/e2e/nva-prebaked.spec.ts` — active/empty NVA action availability |
+| 응답 표기 파싱, 화면/TTS 제거, TTS 꺼짐 즉시 재생, 음성 idle까지 지연, 전송된 입력·취소·아바타 교체·TTS/슬라이드 낭독 인터럽트 시 폐기, 초안 편집 시 유지, 말하는 중 수동 실행 미재생·쿨다운 미기록 | `packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts`, `nva-gesture-trigger.test.ts`, `nva-action-hotkeys.test.ts`; `packages/shell/src/components/__tests__/NvaGestureActions.test.tsx`, `ChatArea.test.tsx`; `packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx` | `packages/shell/e2e/nva-prebaked.spec.ts` — live UI key dispatch and clip call |
+
+**S-MAC-STAPLE-RETRY (#505, #809):** 출시 운영자는 Apple 네트워크 장애 시 공증된 앱·DMG의 stapler를 최대 6회 재시도한다. 인텔 앱·DMG는 승인 후 staple 또는 validate의 네트워크 오류가 6회 소진되면 경고와 작업 요약을 남기고 계속하며, arm64와 Universal 및 비네트워크 오류는 실패한다. staple 생략 시 해당 산출물의 후속 validate도 생략한다. 회귀: `packages/shell/scripts/__tests__/stapler-retry.test.sh` (성공·비네트워크·인텔 예외·arm 실패), `platform-matrix.test.ts` 워크플로 연결.
+
+## UC-SM-01 — 메인 모델과 작은 모델을 고르고 다시 쓰기
+
+사용자는 설정에서 대화에 쓸 메인 모델과 보조 작업에 쓸 작은 모델을 각각 확인하고 고른다. 아래는 이번 판 목표를 제품 책임자가 후보판에서 직접 확인할 순서다. 구현 2회차 수정 전 첫 나이아 계정 기본값은 메인 `deepseek-v4-flash`·작은 `gemini-3.1-flash-lite`였다. 목표 후보판에서는 제공 목록에 Terra 6.1이 있으면 가장 높은 생각 수준(`xhigh`)으로 고르고 없으면 다음으로 이용 가능한 추천 서버 모델을 고른다. 조사된 목록에서는 다음이 `solar-pro4`다([현재 동작과 목표](requirements.md#현재-동작과-이번-판-목표)). 각 시험의 기기·후보판·실제 결과를 기록하고 준비되지 않은 조건은 미실시로 남긴다. 품질 확인(QC)은 사람이 아래 행동과 기대 결과를 직접 대조하는 시험이다. 요구와 자동 시험의 연결은 [요구사항](requirements.md#기능-요구사항-fr--메인-모델과-작은-모델-025)에 둔다.
+
+| 번호 | 시작 조건과 행동 | 기대 결과와 실패 판정 |
+|---|---|---|
+| **QC-SM-01** | `gpt-5.6-luna`가 모델 목록에 있는 나이아 계정과 기존 설정이 없는 새 작업 공간을 준비하고 첫 설정을 마친다. 데스크톱 설정을 열어 모델 목록이 나타날 때 메인 모델과 작은 모델을 확인한다. | 메인 칸은 제공 목록에 Terra가 있으면 Terra 6.1, 없으면 다음 추천 서버 모델을 보이고 작은 칸은 목표 후보판에서 `gpt-5.6-luna`를 보인다. 낮은 생각 수준(`low`) 적용은 자동 시험으로 확인한다. Terra의 `xhigh` 적용은 자동 시험으로 확인한다. 목록 부재·조회 실패 시 옛 기억 모델 우선과 그 설정도 없을 때의 메인 상속은 자동 시험으로 확인한다. 임의의 로컬 모델이 기본 선택되거나 두 칸이 사라지면 실패다. |
+| **QC-SM-02** | 데스크톱에서 작은 모델의 추천·가격·성능 순서를 살펴보고 다른 모델을 고른다. 저장한 뒤 설정과 앱을 닫았다 다시 연다. | 고른 모델이 복원되고 메인 모델은 그대로다. 선택이 사라지거나 다른 값으로 바뀌면 실패다. |
+| **QC-SM-03** | `gpt-5.6-luna`가 모델 목록에 있는 나이아 계정과 기존 설정이 없는 새 웹 작업 공간을 준비해 첫 설정을 마치고 설정을 열어 목록이 나타나면 두 칸을 확인하고 작은 모델을 고르고 저장한다. 웹을 닫았다 같은 브라우저에서 다시 열어 설정을 확인한다. | 처음 메인은 제공 목록에 Terra가 있으면 Terra 6.1, 없으면 다음 추천 서버 모델이고 작은 모델은 목표 후보판에서 `gpt-5.6-luna`를 보인다. 낮은 생각 수준(`low`) 적용은 자동 시험으로 확인한다. Terra의 `xhigh` 적용은 자동 시험으로 확인한다. 다시 열면 저장한 작은 모델이 보인다. 선택이 사라지면 실패다. |
+| **QC-SM-04** | 작은 모델을 데스크톱에서 로컬 Qwen 4B로 직접 고르고 저장한 뒤 다시 연다. 웹의 작은 모델 목록도 확인한다. | 데스크톱에서 선택이 복원되고 8GB 이상 PC 안내가 보인다. 웹의 새 선택 목록에는 로컬 Qwen이 없다. 로컬이 자동 선택되거나 웹에서 새로 고를 수 있으면 실패다. |
+| **QC-SM-05** | 옛 설정에 메인·보조 모델과 별도로 고른 기억 모델이 있는 사용자로 갱신 후 설정을 연다. 기억 떠오름의 꺼짐 또는 점수 문턱 선택도 다시 확인한다. | 이전 메인·보조·기억 모델과 떠오름 선택이 유지된다. 서로 바뀌거나 지워지면 실패다. |
+| **QC-SM-08** | 옛 작업 공간에 메인과 기억 모델은 있고 보조 모델 설정은 없는 사용자를 준비한다. 갱신 후 `gpt-5.6-luna`가 있는 모델 목록이 나타날 때까지 설정을 열어 작은 모델과 기억 모델을 확인하고 저장 후 다시 연다. 작은 모델을 다른 값으로 고르고 저장한 뒤 앱을 다시 열어 두 값을 확인한다. | 목록이 나타난 뒤에도 작은 모델은 옛 기억 모델을 이어받고 기억 모델도 그대로 복원된다. 따로 고른 뒤에는 작은 모델만 새 값으로 바뀌며 기억 모델은 기존 값으로 남는다. Luna나 메인으로 조용히 바뀌거나 기억 선택이 사라지면 실패다. |
+| **QC-SM-07** | 폰 폭 약 390픽셀에서 키보드를 연결하고 일반 진입 경로로 웹을 열어 설정에 들어간다. 탭 키로 메인 모델 선택기에 초점을 옮겨 목록을 열고 다른 값을 고른다. 다시 탭으로 작은 모델 선택기에 가서 목록을 열고 다른 값을 고른다. 저장한 뒤 설정과 웹을 닫았다 같은 브라우저에서 다시 열어 두 값을 확인한다. | 두 칸이 위아래로 놓이고 글자·선택지와 초점 표시가 잘 보인다. 키보드로 두 선택기에 들어가 각각 값을 바꾸고 저장할 수 있으며 다시 열어도 두 선택이 유지된다. 초점이 갇히거나 조작이 가려지거나 값이 사라지면 실패다. |
+
+작은 모델 실패 뒤 메인 재시도와 로컬 실패 복구는 직접 재현할 수 있는 준비·관찰 수단이 확정되지 않아 사실 추출과 압축 각각 자동 시험 `IT-SM-06`·`IT-SM-07`로 확인한다. 두 시험에서 호출 횟수·승인·기록과 복구 결과를 검증한다.
+
+### Test Coverage Map (P02) — UC-SM-01
+
+단위 시험·통합 시험·종단 시험과 직접 확인 번호, 준비·경로·통과 기준·상태는 [요구별 시험 계획](requirements.md#요구별-시험-계획--메인-모델과-작은-모델)을 따른다. `UT-SM-SHELL-THINK-01`은 데스크톱 Rust의 네 생각 수준과 미지정·알 수 없는 값 및 legacy boolean 전달을 검증한다. `IT-SM-SHELL-PAIR-01`은 에이전트·기억 커밋과 정규화 proto SHA 일치 및 불일치 거절을 검증한다. 실제 브라우저 OPFS와 폰 정상 진입 시험은 작성 전이다. 에이전트·기억의 추출·압축 격리 시험과 셸 페어 시험은 각각 별도다. 위 QC는 자동 시험 결과로 대신하지 않는다.
+
+| 시나리오 | 확인하는 것 | 시험 파일 | 상태 |
+|---|---|---|---|
+| UC-SM-01 | 메인·작은 모델 기본값(Terra `xhigh`, Luna `low`), 옛 기억 모델 상속, 저장 뒤 복원, 웹 로컬 모델 제외 | `small-model.test.ts`, `smallmodel-persistence.test.ts`, `smallmodel-import.integration.test.tsx`, `SettingsTab.test.tsx` | 부분 검증 |
+
+## UC-TRANSFER-01 — 이관 묶음 왕복과 검증
+
+사용자는 웹에서 사용하던 사용자 파일과 기억을 동일한 이관 묶음으로 앱에 옮기고 다시 읽는다. 묶음의 파일별 해시와 기억·대화 수를 확인하며, 잘못된 묶음은 대상 파일을 쓰기 전에 거절한다.
+
+웹에서 설정 → 기억 내보내기를 누르면 이관 기능을 불러오고 ZIP을 내려받는다. 앱 저장 연결과 가져오기 화면은 후속 회차에 제공한다.
+
+| 시험 | 조건과 기대 결과 | 시험 파일 | 상태 |
+|---|---|---|---|
+| UC-TRANSFER-01 | 이관 묶음 왕복의 해시·목록·기억·대화 수 일치와 잘못된 묶음 거절 | `archive.test.ts`, `policy.test.ts`, `manifest.test.ts`, `entry.test.ts` | 부분 검증 |
+| UC-WEB-025-I18N-824 | 웹 화면 문구가 로케일 키·`t()`로 14개 언어에 나오고, 로케일 밖 ko/en 분기가 없음 | `packages/shell/src/lib/__tests__/i18n-web-strings.test.ts`, `packages/shell/src/lib/__tests__/i18n-user-facing.test.ts` | 검증 |
+| UT-TRANSFER-01 | 정상 자료를 묶고 풀어 모든 파일의 해시와 목록·기억·대화 수가 같다. 웹과 앱 대역이 같은 자료를 읽는다. | `archive.test.ts` | 부분 검증 |
+| UT-TRANSFER-02 | 경로 거슬러 오르기·절대 경로·중복·심볼릭 링크를 각각 거절한다. | `policy.test.ts`, `archive.test.ts` | 부분 검증 |
+| UT-TRANSFER-03 | 과도한 압축률, 파일 수·파일별·전체 크기 상한 초과를 각각 거절한다. | `manifest.test.ts`, `archive.test.ts` | 부분 검증 |
+| UT-TRANSFER-04 | 변조된 해시와 목록에 없는 파일 또는 빠진 파일을 거절한다. | `manifest.test.ts`, `archive.test.ts` | 부분 검증 |
+| UT-TRANSFER-05 | 비밀 경로와 설정 안 비밀 필드가 든 가져오기를 거절하고 내보내기 설정에서는 필드를 재귀 제거해 개수만 요약한다. | `policy.test.ts`, `archive.test.ts` | 부분 검증 |
+| UT-TRANSFER-06 | 기억 store의 facts 배열과 필수 필드를 검사하고 store가 없으면 웹 장기 기억 없음으로 표시한다. | `policy.test.ts`, `archive.test.ts` | 부분 검증 |
+| UT-TRANSFER-07 | 이름 규칙과 명시 허용 목록으로 중첩 설정의 비밀을 제거하며 같은 필드가 든 ZIP은 쓰기 없이 거절한다. | `policy.test.ts`, `archive.test.ts` | 검증 |
+| UT-TRANSFER-08 | 일반 파일은 조각 처리로 생성·2회 검증을 실행하고 중간 오류에서는 임시 자리를 버린다. 해석 파일은 별도 한도 안에서 전체 해석한다. | `archive.test.ts` | 검증 |
+| UT-TRANSFER-09 | AgentFact 필수 필드 누락과 타입 오류는 쓰기 없이 거절한다. | `policy.test.ts`, `archive.test.ts` | 검증 |
+| UT-TRANSFER-10 | 브라우저 내보내기 어댑터가 작업 공간 파일로 ZIP을 만들고 설정 비밀을 지우며, ZIP 생성이 실패하면 임시 ZIP을 버린다. | `entry.test.ts` | 검증 |
+| UT-TRANSFER-11 | 해석 파일의 64 MiB 경계와 중앙 목록 한도를 생성·가져오기에서 검사하고 거절 시 쓰지 않는다. | `archive.test.ts` | 검증 |
+| UT-TRANSFER-12 | 설정 화면은 클릭 전 이관 진입점을 불러오지 않는다. | `SettingsTab.test.tsx` | 검증 |
+| UT-TRANSFER-13 | 다운로드 후 예약 정리, 다음 내보내기 전 잔여 파일 정리와 실패 즉시 정리를 확인한다. | `entry.test.ts` | 검증 |
+| UT-TRANSFER-14 | 대용량 일반 파일 생성·가져오기와 한도 가까운 기억 파일 왕복의 메모리를 측정한다. | `archive.test.ts` (`UT-TRANSFER-14 large archive memory measurements`) | 검증 |
+
+## UC-WEB-025-I18N-824 — 웹 화면의 언어 일관성
+
+사용자는 선택한 언어로 웹 파일 탐색기, 알림 설정, 로그인·계정 상태, 음성 지원 안내, 저장소 상태와 배경 이름을 읽는다. PR #824에서 추가한 문구는 공통 `t()`와 14개 로케일을 거치며, 한국어 외 새 문구는 영어를 사용한다. PR 이전 문구와 미번역 baseline은 유지한다.
+
+| 상태 | 검증 매핑 |
+|---|---|
+| 기본 | `i18n-web-strings.test.ts`, `AppBar.test.tsx`: 모든 로케일의 키와 설정 닫기 이름 |
+| 빈 목록 | `web-file-tree-path.test.tsx`, Playwright 실 `WebWorkspace`: 빈 OPFS 탐색기 |
+| 진행 | `WebPushSettings.test.tsx`, Playwright: 권한 요청 중 버튼 비활성 |
+| 성공 | `WebPushSettings.test.tsx`, `web-storage-persist.test.ts`: 구독·저장소 상태와 수치 보간 |
+| 오류 | `WebPushSettings.test.tsx`, Playwright: 미지원·권한 거부 후 재시도 가능 |
+| 좁은 폭 | Playwright 실 컴포넌트와 CSS, 360px: 주요 버튼·상태·구독 정보의 가로 넘침 검사 |
+
+P04 증거는 `codex-runs/824-i18n/result.md`와 같은 디렉터리의 `tmp/`에 기록한다. Rust·IPC 계약 변경은 없다.
+
+## UC-KIOSK-KNOWLEDGE-S1 (2026-11-05)
+
+IR 방문자는 시연 깃발을 켠 웹판에서 넥스테인·나이아·성장·철학·가능성을 묻는다.
+공개용 원고를 로컬 컴파일한 KB를 OPFS에 미리 넣고 데스크톱과 같은 knowledge search/ask 도구로 답변 근거를 제공한다.
+숫자는 기준일과 함께 설명하고 계획은 계획으로 구분한다. 비공개 재무·고객·개인 정보는 번들에 포함하지 않는다.
+
+P02 Test Coverage Map: `kiosk-demo/knowledge.test.ts` — 20문항 관련 카드 검색, 원고/KB 민감 패턴 검사,
+컴파일 재현, 정상·빈 검색·오류·영속 config·다른 scope·깃발 OFF 무쓰기/명령 차단.
+`e2e/kiosk-knowledge.spec.ts` — 실제 브라우저 OPFS 시드·명령·재읽기.
+UI 컴포넌트/CSS/Rust 변경 없음; 화면 상태·좁은 폭 검토는 기존 UI 계약을 보존한다.
+
+S1 기존 Worker 앵커 보충: 브라우저 Worker의 읽기 전용 도구·OPFS 스냅샷·대화 relay·로컬/계정 provider 경로는 시연 OFF에서 보존한다.
+검증: 기존 web-runtime/web-worker 단위 시험과 S1 실제 Worker skill-list probe. 새 지식 실행기만 깃발 ON에서 추가한다.
+
+S1 P04 결과: 관련 Vitest 52/52, Kiosk+Worker 72/72, Chromium ON/OFF OPFS 격리 시험 각각 통과.
+기존 화면의 입력·문구·레이아웃·ARIA를 바꾸지 않는 내부 지식 backend 변경으로 검토했다.
+빈 결과/근거 없음·저장 실패/재시도·동시 시드·컴파일 성공은 단위 시험으로 확인했다.
+전체 Shell suite는 별도 실패가 남아 있으며 음성·실 공급자 대화·운영 배포는 S5/S7 통합 검증 범위다.
+
+## UC-KIOSK-MEMORY-S2 (2026-11-05)
+
+키오스크 투자자는 기본 기억 저장으로 앞 대화와 호칭 게스트님을 새로고침 후에도 회상한다. 일반 웹판은 기존 동작을 유지한다. S3 첫 화면은 `packages/shell/src/lib/kiosk-demo/memory.ts`의 `resetKioskMemory()`를 기다린 뒤 새 대화를 시작한다. 진행 중인 응답은 먼저 취소하고 대화 UI/session도 새로 시작해야 하며, 초기화 뒤 페이지 재로딩으로 이전 Worker와 프롬프트를 폐기하는 방식을 권장한다. 이 함수는 기억만 지우고 로그인·지식·설정은 보존한다. 초기화는 기존 기억·회상을 지우고 게스트 호칭만 남긴다.
+
+Test Coverage Map (P02): `packages/shell/src/lib/kiosk-demo/memory.test.ts` — OPFS 재접속 후 게스트·앞 사용자 발화 회상, 실제 agent handler 턴 전 recall/턴 후 save, 깃발 off의 네 명령 차단·저장 없음, 백업 암호화/복원/잘못된 암호·손상 실패 원자성, 삭제·초기화·진행 중 저장 fencing, 동시 저장. UI/Rust/컴포넌트/CSS 변경 없음: 시각·좁은 폭/키보드 상태는 기존 UI 계약 유지이며 이 작업의 검증 대상은 저장 포트다.
+
+S2 public function contract (conform gate):
+```ts
+export function createKioskMemory
+export function handleKioskMemoryCommand
+export function resetKioskMemory
+```
+
+## UC-WEB-KIOSK-S3 — 지나 시연 입장 (2026-11-05)
+
+투자자·손님은 시연 웹 주소에서 로그인/온보딩 없이 지나와 대화를 시작한다.
+`isKioskDemo()`일 때만 빌드 환경의 시연 전용 계정을 브라우저에 넣는다.
+열쇠가 없거나 유효하지 않으면 기존 로그인 여부와 무관하게 ‘시연 열쇠 없음’으로 멈춘다.
+입장 전에는 대화/발화하지 않는다. ‘들어가기’를 누르면 게스트님 인사와 대화 화면을 연다.
+첫 화면·대화 화면의 ‘처음으로’는 응답을 취소하고 S2 기억 초기화를 기다린 다음 새 대화와 페이지 재로딩으로 입장 화면에 복귀한다. 실패하면 오류를 표시하고 재시도를 허용한다.
+P02 통합: kiosk-demo.spec.ts에서 입장·인사·지식 도구 호출·새로고침 후 기억·처음으로 초기화와 360px 주요 행동을 검증한다. 준비/빈 목록/오류 상태는 S3 기존 시험을 유지한다.
+
+### Test Coverage Map — S3
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 지나/게스트/님/존댓말/친절한 안내, 로그인·온보딩 생략, 입장 전 무발화 | kiosk-demo.test.ts, KioskDemoGate.test.tsx, kiosk-demo.spec.ts |
+| 빈 목록 | 새 브라우저 ADK 설치·기본값 영속 후 입장 가능 | kiosk-demo.test.ts, kiosk-demo.spec.ts |
+| 진행 | 준비 중 상태 안내, 중복 입장 방지 | KioskDemoGate.test.tsx |
+| 성공 | 클릭 한 번 뒤 인사 1회·기존 TTS 파이프라인·대화 진입 | KioskDemoGate.test.tsx, kiosk-demo.spec.ts |
+| 오류 | 누락/잘못된 열쇠는 차단, 저장 실패는 안전한 안내·재시도 | kiosk-demo.test.ts, KioskDemoGate.test.tsx, kiosk-demo.spec.ts |
+| 좁은 폭 | 360px에서 버튼·제목·안내 순서, 키보드 포커스·ARIA | kiosk-demo.spec.ts |
+| 깃발 꺼짐 | 일반 웹판 페르소나·로그인·온보딩·부팅 경로 보존 | kiosk-demo.test.ts, KioskDemoGate.test.tsx |
+
+웹 전용 변경이며 Rust/Tauri 배선 변경은 없다. 실 계정/BC250 발화는 S5/S7 운영 수용에서 검증한다.
+
+
+P04 통합(#824): `e2e/kiosk-demo.spec.ts`의 결정론 공급자 fixture는 입장·인사 → 회사 질문 → 실제 지식 도구 호출과 카드 결과 → 재로딩 후 시스템 프롬프트의 게스트/앞 질문 회상 → 처음으로 → 새 방문자의 앞 질문 미회상을 검증한다. `entry.test.ts`는 취소/저장 완료 대기와 실패 시 세션·페이지 보존, KioskDemoGate/ChatArea 시험은 중복 초기화 차단과 안전한 오류/재시도를 검증한다. 로컬 preview와 캡처 3장의 시각 검토를 수행했다. ‘처음으로’ 초기화 시 OPFS 기억(`kiosk-store.json`)뿐 아니라 OPFS 대화 기록 파일(`conversations-guest/chat-*.jsonl`)까지 함께 삭제해 이전 방문자 대화가 남지 않게 한다. 단, 시연 전용 계정 열쇠(`naia-remote-key`)는 다음 방문자도 같은 키오스크 시연 계정을 써야 하므로 보존한다. 앞 방문자가 ‘처음으로’를 누르지 않고 자리를 떠난 경우에는 무응답 자동 초기화 기준 시간(`KIOSK_VISIT_IDLE_TIMEOUT_MS`, 기본 3분)이 지나면 대화 화면에서 자동 초기화하거나 다음 ‘들어가기’ 때 방문 기록(OPFS 기억·대화 JSONL)을 먼저 비우고 새 방문으로 시작하며, 유효 방문 시간 안의 새로고침(F5) 뒤 재입장에서는 OPFS 대화 기록과 기억(사용자 발화 및 지나 답변 에피소드)을 복원한다.
+
+## UC-WEB-KIOSK-S4 — 지나 실사 아바타 구멍 제거·키오스크 아바타 전환·대화 창 확장 (2026-11-05)
+
+투자자·손님이 키오스크 시연판(`isKioskDemo() === true`)의 대화 화면에 들어가면 기본 나이아 대신 **실사 지나 아바타**(`avatarProvider: "naia-video-avatar"`, `nvaModel: "jina"`)가 표시된다.
+지나 번들 클립(`packages/shell/public/nva/jina/clips/idle.webm`, `talking-ko.webm` 및 대응 `.stacked.mp4`)은 원본(`jina-idle.webm` 8초, `jina-talking-ko.mp4` 21초)을 `nextain/naia-anyllm` `7ff576ce`(`9842d242` 구멍 막기·배경색 거름 포함) `studio_nva_matting.py`로 CPU 후처리해 팔과 몸 사이·다리 사이 배경 구멍 0(`nva_matting_hole_measure.py` 측정 `bad_clips: 0`, `hole_frames: 0`)을 만족한다.
+또한 시연판 대화 화면에서는 대화 창(`.naia-overlay` / `.naia-chat-area` / `.naia-chat-wrapper` / `.chat-messages`)을 넓히고 높여 긴 답변이 위로 잘리지 않고 스크롤로 끝까지 읽히며, 아바타도 대화 창에 가려지지 않고 함께 보인다.
+시연 깃발이 꺼지면(`isKioskDemo() === false`) 일반 웹판의 기본 아바타와 레이아웃은 그대로 유지된다.
+
+### Test Coverage Map — S4
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | `isKioskDemo()` ON 시 `avatarProvider: "naia-video-avatar"`, `nvaModel: "jina"` 기본값 및 넓어진 대화 창 배치 | `kiosk-demo.test.ts`, `kiosk-demo.spec.ts` |
+| 빈 목록 | 초기 워크스페이스/빈 설정에서도 키오스크 준비 후 지나 아바타(`jina`)와 인사 표시 | `kiosk-demo.test.ts`, `kiosk-demo.spec.ts` |
+| 진행 | 아바타 매니페스트·클립 로딩 및 대화 스트리밍 중 레이아웃 안정 유지 | `kiosk-demo.spec.ts` |
+| 성공 | 구멍 측정 `nva_matting_hole_measure.py` 구멍 0, 대화 화면에서 실사 지나 표시 + 긴 답변이 위로 잘리지 않고 스크롤 가능 (`s4-entry.png`, `s4-chat.png`) | `nva_matting_hole_measure.py`, `kiosk-demo.test.ts`, `kiosk-demo.spec.ts` |
+| 오류 | 열쇠 누락/준비 실패 시 기존 S3 안전 차단·재시도 유지 | `kiosk-demo.test.ts`, `kiosk-demo.spec.ts` |
+| 좁은 폭 | 360px 모바일 폭에서 기존 모바일 시트 레이아웃·버튼 가로 넘침 없음 유지 | `kiosk-demo.spec.ts` |
+| 깃발 꺼짐 | `isKioskDemo()` OFF 시 일반 웹판 기본 아바타(`naia` / VRM) 및 기본 레이아웃 무변경 | `kiosk-demo.test.ts` |
+
+## UC-WEB-KIOSK-S5 — 지나 목소리를 나이아 게이트웨이로 연결 및 8초 브라우저 폴백 (2026-11-05, 2026-11-08 갱신)
+
+시연판(`isKioskDemo()`)에서 지나의 인사와 대화 응답은 브라우저 기본 음성 대신 나이아 게이트웨이 음성 합성(`/v1/audio/speech`, `ttsProvider: "nextain"`, `ttsVoice: KIOSK_DEMO_TTS_VOICE`)으로 합성해 재생하고(`KIOSK_DEMO_TTS_HOST` BC250 직결 시드는 쓰지 않음), 재생 시작·종료에 맞춰 아바타 입 움직임(`setSpeaking`·`setSpeakingVisual`)을 동기화한다. 일반 웹판(`!isKioskDemo()`)은 기존처럼 `browser` TTS로 유지된다.
+- ‘들어가기’ 클릭 처리 안에서 동적 불러오기 뒤로 미루지 않고 즉시 `AudioContext.resume()`와 `speechSynthesis` 잠금 해제를 수행한다.
+- 게이트웨이 음성 합성이 응답하지 않거나 실패하면(시간 초과 8초) 화면이 멈추지 않고 즉시 브라우저 기본 음성(`speechSynthesis`)으로 폴백해 발화와 입 움직임을 이어간다.
+
+### Test Coverage Map — S5
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | `isKioskDemo()`일 때 `buildKioskDemoConfigSeed()`가 BC250 직결 `vllmTtsHost` 없이 `ttsProvider="nextain"`, `ttsVoice=KIOSK_DEMO_TTS_VOICE`를 시드하고 `loadConfig()`·`ChatArea`가 이를 보존 | `kiosk-demo.test.ts`, `config-seed.test.ts`, `ChatArea.test.tsx` |
+| 빈 목록 | 기존 음성 설정이 없을 때 게이트웨이 TTS 기본값이 채워지고, 사용자가 고른 `browser` 전환은 보존 | `kiosk-demo.test.ts` |
+| 진행 | ‘들어가기’ 클릭 사용자 제스처 스택 안에서 즉시 `AudioContext.resume()`·`speechSynthesis` 잠금 해제 후 게이트웨이 `/v1/audio/speech` 합성 요청 진행 | `KioskDemoGate.test.tsx`, `kiosk-demo.spec.ts` |
+| 성공 | 음성 응답 수신 시 오디오 재생과 함께 `setSpeaking(true)`/`setSpeakingVisual(true)` 입 움직임 동기화 및 종료 시 해제 | `synthesize.test.ts`, `sentence-pipeline.test.ts`, `kiosk-demo.spec.ts` |
+| 오류 | 무응답(8초 시간 초과) 또는 HTTP 오류 시 경고 말풍선 주입 없이 브라우저 음성(`speechSynthesis`)으로 폴백하고 화면이 멈추지 않음 | `synthesize.test.ts`, `sentence-pipeline.test.ts`, `kiosk-demo.spec.ts` |
+| 좁은 폭 | 1280x800 키오스크 화면 및 360px 폭에서 대화·발화 중 UI 레이아웃과 조작성 유지 | `kiosk-demo.spec.ts` |
+| 깃발 꺼짐 | `isKioskDemo()`가 거짓인 일반 웹판은 `ttsProvider="browser"` 고정 및 기존 90초 로컬 음성 타임아웃·오류 처리 유지 | `kiosk-demo.test.ts`, `synthesize.test.ts`, `sentence-pipeline.test.ts` |
+
+## UC-WEB-KIOSK-FIX — 키오스크 시연판 적대 검수 수정 (2026-11-05)
+
+시연판(`isKioskDemo() === true`)의 적대 검수 지적 사항(1·3·4·5·6·7·8·10·11·12·13번, S5 소관 2·9번 제외)을 해결한다:
+1. **WebLLM 비노출(1번)**: 시연판 깃발 ON일 때 WebLLM 공급자를 등록하지 않고 설정 목록·자동 설치·웹 워커 로컬 공급자 연결에서도 숨긴다. 일반 웹판(OFF)은 기존처럼 WebLLM이 등록·표시된다.
+2. **게이트웨이 열쇠·크레딧 사전 확인(3번)**: 첫 화면에서 시연 전용 열쇠로 게이트웨이 잔액(`GET /v1/profile/balance`)을 한 번 확인해 열쇠가 틀리거나 크레딧이 0 이하면 소개 본문과 흐린 `"들어가기"` 단추를 숨기고 큰 제목 `"지금은 시연을 잠시 쉬고 있어요"`·이유 `"오늘 준비한 시연 사용량을 다 썼어요."`·다음 행동 `"부스 직원에게 말씀해 주세요."` 안내를 띄워 입장을 막는다.
+3. **지식 원고 출처 분리·`safety:"block"`·기대 답 검증·민감 수치 정규식 확장(4·5·6번)**: 번들에 포함되는 `knowledge/*.md` 20개에서 사내 경로·이름이 적힌 `### 근거 파일` 절을 번들 밖 문서(`docs/progress/web-ir-kiosk-824/knowledge-sources.md`)로 옮기고, `compile()`에 `safety: "block"`을 넘겨 안전 경고를 버리지 않으며, `kb.json`과 빌드 산출물(`dist`)에 `/home/`·`minho`·`nextain-adk`가 없음을 검증한다. `eval-questions.json` 20문항의 `expectedPoints`를 `service.ask()` 및 `verify()`로 대조하고 한글 금액·지분 %·밸류에이션·투자금·순이익을 민감 수치 검사 정규식으로 차단한다.
+4. **‘처음으로’ OPFS 대화 기록 삭제·무응답 방문자 격리·지나 답변 기억 저장(7·8번)**: ‘처음으로’ 초기화 시 OPFS 기억과 함께 `conversations-guest/chat-*.jsonl` 대화 파일까지 삭제하되 다음 방문자도 써야 하는 시연 열쇠(`naia-remote-key`)는 유지한다. 앞 방문자가 ‘처음으로’를 누르지 않고 떠나 무응답 기준 시간(`KIOSK_VISIT_IDLE_TIMEOUT_MS`, 기본 3분)이 지나면 자동 초기화하거나 다음 ‘들어가기’ 때 방문을 초기화해 새 방문으로 시작하고, 활성 방문 중 새로고침(F5) 시에는 인사 메시지가 기존 OPFS 대화 복원을 가리지 않도록 복원한다. `memory.ts`의 `save(userText, assistantText)`는 지나 답변도 assistant 에피소드로 저장한다(사용자 사실 승격은 하지 않음).
+5. **지나 실사 클립 닫힌 배경 영역 투명화 및 대화 화면 크레딧/토큰 줄 숨김(12·13번)**: `studio_nva_matting.py` 후처리에서 닫힌 투명 영역 픽셀이 원본 단색 배경색과 가까우면 구멍으로 메우지 않고 투명으로 유지해 다리 사이·왼팔과 몸 사이의 남색 잔상을 제거한다(`nva_matting_hole_measure.py` 몸 안 구멍 0건 + 닫힌 영역 불투명 배경 픽셀 프레임 0건). 또한 시연판 깃발 ON일 때 대화 답변 아래 `"약 0 크레딧 · 0 토큰"` 사용량 줄을 숨긴다(일반 웹판 OFF에서는 그대로 표시).
+6. **게이트웨이 생각 세기 값(FR-WEB-KIOSK-FIX.8)**: 방문자가 질문하면 `gpt-5.6-luna` 요청이 `reasoning_effort:"high"` 로 가서 운영 게이트웨이가 200 으로 답한다. `xhigh` 는 422 로 답이 오지 않던 결함(2026-11-06 실제 빌드 ET).
+
+### Test Coverage Map — UC-WEB-KIOSK-FIX
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 시연판 ON에서 WebLLM 미등록·미표시, 대화 사용량 줄 숨김, 지나 클립 닫힌 배경 투명·몸 구멍 0 | `kiosk-demo.test.ts`, `SettingsTab.test.tsx`, `ChatArea.test.tsx`, `kiosk-demo.spec.ts`, `nva_matting_hole_measure.py` |
+| 빈 목록 | 초기 OPFS에서 입장·지식 시드·대화 시작 정상 동작 | `kiosk-demo.test.ts`, `kiosk-demo.spec.ts` |
+| 진행 | 게이트웨이 열쇠·크레딧 확인 중 준비 상태 표시 및 중복 입장 방지 | `KioskDemoGate.test.tsx` |
+| 성공 | 게이트웨이 크레딧 유효 시 입장 허용, 20문항 `expectedPoints` `ask()`/`verify()` 통과, 활성 방문 중 새로고침 후 대화·지나 답변 기억 복원, ‘처음으로’ 및 무응답 만료 시 OPFS 대화 JSONL·기억 완전 삭제(`naia-remote-key` 유지) | `knowledge.test.ts`, `memory.test.ts`, `entry.test.ts`, `KioskDemoGate.test.tsx`, `kiosk-demo.spec.ts` |
+| 게이트웨이 값 | luna·terra 요청이 `reasoning_effort: high` 로 나감(운영 게이트웨이 허용 값) | `openai-compat-provider.test.ts` |
+| 기본 모델 빠짐 | 키오스크 시연 주 모델은 저장값이 없거나 게이트웨이 기본이 바뀌어도 `gpt-5.6-luna` 로 고정하고, 게이트웨이 목록에 `gpt-5.6-luna` 가 없을 때만 살아 있는 대체 모델(`deepseek-v4-pro`→`deepseek-v4-flash` 등)로 내림, 목록을 못 받으면 `gpt-5.6-luna` 유지 | `kiosk-demo.test.ts`, `SettingsTab.test.tsx` |
+| 나이아 서비스 소개 질의 | `"나이아는 어떤 서비스인가요?"`·`"나이아란?"` 질의가 `abstained: false`로 `naia.md` 문단을 반환하고 페르소나에 재검색 지침 포함 | `knowledge.test.ts`, `kiosk-demo.test.ts` |
+| 오류 | 열쇠 무효·크레딧 소진 시 `"지금은 시연을 잠시 쉬고 있어요"`·`"오늘 준비한 시연 사용량을 다 썼어요."`·`"부스 직원에게 말씀해 주세요."` 표시 및 `"들어가기"` 단추 숨김, 한글 금액·지분 %·밸류에이션·투자금·순이익 및 사내 경로 포함 시 차단 | `KioskDemoGate.test.tsx`, `knowledge.test.ts`, `kiosk-demo.spec.ts` |
+| 좁은 폭 | 360px 폭에서 첫 화면·오류 안내·대화 화면 레이아웃 및 키보드/ARIA 정상 동작 | `kiosk-demo.spec.ts` |
+| 깃발 꺼짐 | 일반 웹판(OFF)에서 WebLLM 등록·표시 유지, 대화 답변 아래 사용량 줄 표시 유지 | `kiosk-demo.test.ts`, `SettingsTab.test.tsx`, `ChatArea.test.tsx` |
+
+P04 검수 수정(#824, 2026-11-05): Vitest 6파일 140/140(`knowledge.test.ts`, `memory.test.ts`, `entry.test.ts`, `kiosk-demo.test.ts`, `KioskDemoGate.test.tsx`, `ChatArea.test.tsx`) + `SettingsTab.test.tsx` WebLLM 옵션 숨김 시험 통과, Playwright `e2e/kiosk-demo.spec.ts` 5/5 통과, `nva_matting_hole_measure.py` 몸 구멍 0건 및 닫힌 영역 불투명 배경 픽셀 프레임 0건 통과, `codex-runs/kiosk-agy/fix-chat.png`(`1280x800`) 시각 검토 완료.
+
+## UC-WEB-KIOSK-R3 — 웹 IR 키오스크 3판 1회차 대표님 시연 지적 수정 (2026-11-06)
+
+시연판(`isKioskDemo() === true`)에서 대표님 시연 지적 10건을 해결해 투자자·방문자가 내부 JSON·내부 규칙 파일·데스크톱 전용 오류·화면 흔들림 없이 일관된 화면을 경험하게 한다:
+1. **대화창 도구 JSON 비노출**: 지식 검색 도구 호출 시 입력(`{"query":…}`)·결과(`{"abstained":…,"hits":[…]}`) 원문 JSON을 보이지 않고 접힌 한 줄 요약(`"자료 찾는 중"` / `"자료 찾음"`)만 표시한다(답 끝 `"근거: …"` 줄은 유지).
+2. **로그아웃 및 기억 내보내기 단추 제거**: 설정 화면(일반 탭·프로필 탭)에서 로그아웃·연결 해제 단추와 기억 내보내기 단추(`memory-transfer-export`)를 숨기고, 일반 웹 판에서는 기억 내보내기 단추를 다른 설정 단추(`.voice-preview-btn`)와 같은 모양으로 맞춘다.
+3. **설정 저장 `desktop_only:secure_store_set` 오류 제거**: 웹/키오스크 판에서 설정을 저장할 때 네이티브 `secure_store_set`을 호출하지 않고 브라우저 저장소로 대체해 오류 없이 저장된다.
+4. **음성 표시·선택 일관성 (`Naia Cloud TTS` 기본 + 브라우저 대체)**: 키오스크 판 기본 말하기를 `Naia Cloud TTS`(`"nextain"`, 목소리 `KIOSK_DEMO_TTS_VOICE = "ko-KR-Neural2-A"`, 시연 열쇠로 게이트웨이 TTS 호출)로 하고(`normalizeRetiredVoiceConfig`가 키오스크 판에서는 `"ko-KR-Neural2-A"`를 DragonHD로 바꾸지 않음), 프로필 탭과 음성 탭 모두에서 `Naia Cloud TTS`를 고를 수 있고 음성 탭 목소리 고르기에는 `"기본 여성(Neural2)"`(`"ko-KR-Neural2-A"`)가 잠긴 상태로 선택되어 같은 값을 보인다(게이트웨이 TTS 실패 시 브라우저 음성으로 대체, `"naia-local-voice : 시동중 .."` 배지는 비노출).
+5. **파일 탐색기 탭·문구 정리**: `"온라인 (준비 중)"` 단추를 없애고 `"오프라인"`을 `"브라우저 안 오프라인 공간"`으로 풀어 쓴다.
+6. **파일 탐색기 내부 규칙 파일 숨김·제거**: `.agents`, `.users`, `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`, `agents-rules*` 등 ADK 내부 규칙 파일은 시연 번들·탐색기에서 숨기거나 빼고 시연용 파일(`kiosk-demo`, `conversations` 등)만 보인다.
+7. **키오스크 `"지식"` 탭 추가 및 마크다운 렌더링·제목 한 줄 정돈**: 상단 앱 막대와 설정의 `"지식"` 탭에서 시연 지식 묶음(`knowledge/*.md` 21개 원고 목록·본문)을 열람하며, 설정 > 지식 탭 오른쪽 원고 본문도 탐색기 뷰어처럼 마크다운(`MarkdownPreview`)으로 그려서 보이고 목록 폭과 미리보기 제목 글자 크기를 조정해 제목(`"나이아 서비스 소개"` 등)과 머리줄이 한 줄에 들어오게 한다.
+8. **오른쪽 파일 뷰어 폭 확장(60% 안팎)·대화창 비겹침·한 줄 경로·도구줄 잘림 방지**: 파일을 열면 탐색기 칸 전체가 화면 폭의 60% 안팎(`left: max(38vw, var(--naia-width, 520px))`)으로 넓어져 뷰어 본문이 넓게 보이면서도 `1280×720`에서 왼쪽 대화창을 덮지 않고(`1920×1080` 모양은 그대로 유지), 경로 줄은 파일 이름 한 줄로 줄여 쓰며 도구줄이 잘리지 않는다.
+9. **아바타·대화창 위치 고정, 대화창 상단 잘림 제거 및 배경 불투명도 강화**: 파일 탐색기나 다른 탭을 열고 닫아도 아바타와 대화창 위치가 왼쪽 한 곳에 일관되게 머물며, 대화창 위쪽 헤더(탭·단추)나 하단 입력창이 잘리지 않고 반투명 배경 뒤로 지나 치마(진한 빨강)가 번져 보라색 얼룩처럼 보이지 않도록 대화창 배경을 더 불투명하게 한다.
+10. **지나 캐릭터 머리 구멍·팔/다리 사이 검은 영역·클립 전환 시 크기/발 위치 일치**: 머리 오른쪽 위 빈 곳을 메우고, `"부드러운 움직임"` 실행 시 팔-허리·다리 사이 검은 배경을 투명화하며, 대기(`idle`)에서 `"부드러운 움직임"`(`motion`)으로 바뀔 때 지나의 크기와 발 위치가 튀지 않으면서 움직임 세기는 유지된다.
+
+### Test Coverage Map — UC-WEB-KIOSK-R3
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 도구 한 줄 요약 표시(JSON 비노출), 로그아웃·기억 내보내기 숨김, 키오스크 주 모델 `gpt-5.6-luna`·생각 세기 `"low"`·도구 사용 `true`·작업 표면 인지 `"off"`·터미널 입력 허용 `false` 단일 강제(`resolveKioskDemoMainModel`/`applyKioskDemoMainModel`)·두뇌 탭 공급자/모델/생각 세기/도구 사용/작업 표면 인지 읽기 전용 잠금 및 터미널 직접 입력 칸 숨김, 기본 `Naia Cloud TTS`(`"nextain"`, 목소리 `"ko-KR-Neural2-A"` / `"기본 여성(Neural2)"` 잠금, 구글→DragonHD 옮기기 예외) 시드·프로필/음성 탭 일치, 아바타·대화창 위치 고정 및 상단 잘림 없음 | `ToolActivity.test.tsx`, `SettingsTab.test.tsx`, `kiosk-demo.test.ts`, `config-seed.test.ts`, `synthesize.test.ts`, `ChatArea.test.tsx` |
+| 빈 목록 | 초기 OPFS에서도 탐색기에 `kiosk-demo/knowledge/*.md` 시연 파일만 표시되고 내부 규칙 파일 비노출 | `web-workspace-path.test.tsx`, `knowledge.test.ts` |
+| 진행 | 도구 실행 중 `"자료 찾는 중"` 표시, `"부드러운 움직임"` 재생 중 크기·발 위치 고정 및 부드러운 스웨이 유지 | `ToolActivity.test.tsx`, `prebaked-renderer.test.ts` |
+| 성공 | 설정 저장 시 `secure_store_set` 미호출·무오류, ‘처음으로’·3분 무응답 리셋 시 `localStorage naia-config` 및 OPFS 설정이 키오스크 시드(페르소나·아바타·음성·두뇌)로 복원, 지식 탭에서 21개 원고 마크다운 렌더링 열람, 파일 열기 시 탐색기 폭 확장·한 줄 파일 이름·도구줄 보존, 지나 클립 머리 구멍·팔/다리 검은 영역 0 및 크기/발 위치 일치 | `SettingsTab.test.tsx`, `KnowledgeSettingsTab.test.tsx`, `web-workspace-path.test.tsx`, `kiosk-demo.test.ts`, `KioskDemoGate.test.tsx` |
+| 오류 | 내부 규칙 경로(`.agents/*`, `AGENTS.md` 등) 직접 읽기 요청 시 차단, 게이트웨이 TTS 실패 시 브라우저 음성 폴백, 시연 대화 중 크레딧 소진 시 일반 실패 버블+재시도 대신 `"지금은 시연을 잠시 쉬고 있어요"`·`"오늘 준비한 시연 사용량을 다 썼어요."`·`"부스 직원에게 말씀해 주세요."` 게이트 화면으로 전환(`"들어가기"` 숨김) | `web-workspace-path.test.tsx`, `sentence-pipeline.test.ts`, `ChatArea.test.tsx`, `KioskDemoGate.test.tsx` |
+| 좁은 폭 | `1920×1080`, `1280×720`, `360px` 폭에서 탐색기·지식 탭·대화창·잠긴 두뇌 탭 레이아웃 및 키보드/ARIA 동작 유지 | `kiosk-demo.spec.ts`, 로컬 빌드판 시각 검증(`codex-runs/kiosk-r3/cap-r7/`) |
+| 깃발 꺼짐 | `isKioskDemo() === false`에서 저장된 공급자·모델·생각 세기·도구·작업 표면 인지·터미널 직접 입력 설정 그대로 전송·유지, 기존 도구 펼침·로그아웃 단추·일반 웹판 기억 내보내기 단추(`.voice-preview-btn`)·일반 웹판 브라우저 음성 고정·일반 파일 탐색기 동작 보존 | `ToolActivity.test.tsx`, `SettingsTab.test.tsx`, `web-workspace-path.test.tsx`, `ChatArea.test.tsx`, `kiosk-demo.test.ts`, `config-seed.test.ts` |
+
+
+## UC-NVA-WEB-STUDIO-NAIA — 웹판 기본 나이아 스튜디오 정본 교체 및 `naia-anime` 통합 (2026-11-06)
+
+웹판 기본 나이아 NVA 묶음(`packages/shell/public/nva/naia/`)을 나이아 스튜디오 정본(옷 입은 2D 셀 애니 나이아 6종 클립: `idle`, `talking-ko`, `greeting`, `happy`, `keyboard-idle` `"건반 치며 대기"`, `singing-keyboard` `"건반 치며 노래"`, VP9 2Mbps `yuva420p` `.webm` 및 Safari/WebKit용 `.stacked.mp4`)으로 교체한다. 같은 그림의 사본이 되는 `naia-anime` 묶음은 `WEB_NVA_ASSETS`와 `public/nva/naia-anime/`에서 제거해 5종(`naia`, `jina`, `jina-anime`, `minho`, `minho-anime`)으로 정리하고, 저장된 사용자 설정에 `"naia-anime"`이 남아 있으면 설정 읽기 정규화(`normalizeLocalRuntimeConfig`) 한 곳에서 `"naia"`로 매핑한다.
+
+| 시나리오 | 확인하는 것 | 시험 파일 |
+|---|---|---|
+| UC-NVA-WEB-STUDIO-NAIA | 웹판 NVA 카탈로그 5종(`naia-anime` 제거), 저장된 `nvaModel: "naia-anime"`의 `"naia"` 자동 매핑, 새 스튜디오 `naia` 매니페스트·클립(건반 동작 2종 및 `stacked_alpha` 포함) 검증 | `packages/shell/src/lib/web-runtime/__tests__/web-assets.test.ts`, `packages/shell/src/lib/__tests__/adk-store.test.ts`, `packages/shell/src/components/__tests__/SettingsTab.test.tsx`, `packages/shell/src/lib/__tests__/nva.test.ts` |
+
+## UC-WEB-KIOSK-ADK-LOCAL — 키오스크 시연판 ADK 투명성(`AGENTS.md` 맨 위·실제 파일 읽기·근거 표시) 및 `내 PC 에서 대답하기` 선택 (2026-11-07)
+
+시연판(`isKioskDemo() === true`)에서 투자자·손님이 나이아의 첫째 특징(투명성·로컬 모델)을 직접 확인하고 체험할 수 있게 한다:
+1. **지나 ADK 실제 파일 배치 및 "보이는 것 = 쓰는 것" 연결**:
+   - 작업 공간(`opfs://naia-adk/`) 루트 맨 위에 `AGENTS.md`(지나가 누구이고 무엇을 읽고 어떤 규칙으로 답하는지, 실제 대답 생성 시 시스템 프롬프트에 들어가는 지시 본문), 그 아래 `persona`(`persona/jina.md`), `memory`(`memory/guest-memory.md`), `knowledge`(`knowledge/*.md` 21편), `rules`(`rules/response-rules.md`) 폴더를 실제 파일로 시드한다(비밀·열쇠·내부 주소 미포함).
+   - 대화 턴마다 웹 워커(`adk-snapshot-fs.ts`·`agent-worker.ts`)와 기억(`memory.ts`)·지식(`knowledge.ts`·`kiosk-knowledge.ts`)이 OPFS의 `AGENTS.md`, `persona/jina.md`, `rules/response-rules.md`, `memory/guest-memory.md`, `knowledge/*.md`를 실제로 읽어 시스템 프롬프트·회상·지식 검색에 사용한다.
+2. **탐색기 `AGENTS.md` 맨 위 정렬 및 입장 후 1회 자동 열림**:
+   - 탐색기(`WebWorkspace.tsx`) 루트 목록 맨 위에 `AGENTS.md`가 오고 그 아래 `persona`·`memory`·`knowledge`·`rules`·`conversations`가 정렬된다.
+   - `"들어가기"` 뒤 탐색기가 열려 오른쪽 편집기 칸에 `AGENTS.md` 본문이 한 번 자동으로 열려 보이며, 왼쪽 아바타·대화창을 가리지 않는 배치(`left: max(38vw, var(--naia-width, 520px))`)를 유지한다.
+3. **대답마다 근거 파일 줄 표시 및 클릭 시 탐색기 열기**:
+   - 대답이 만들어질 때(`finishStreaming`) 그 턴의 근거 파일을 정해 메시지(`msg.evidenceFiles`)에 저장하고, 말풍선 아래 작은 근거 줄(`.chat-kiosk-evidence`)과 도구 활동 줄(`ToolActivity.tsx`)은 전역 슬라이드 상태를 참조하지 않고 메시지에 저장된 값과 `toolCalls`만 읽어 표시한다(이후 슬라이드를 열거나 장을 넘겨도 지난 말풍선 근거 칩이 바뀌지 않음).
+   - 근거 줄의 파일 단추를 누르면 탐색기(`WebWorkspace`)에서 해당 파일이 즉시 열린다.
+4. **`"내 PC 에서 대답하기"` 로컬 모델 전환**:
+   - 기본값은 클라우드(`nextain` / `gpt-5.6-luna`) 그대로 유지한다.
+   - 대화창 머리(및 설정 두뇌 탭)에 `"내 PC 에서 대답하기"` 전환 단추를 두고 옆에 `"그래픽 메모리 8GB 이상 기기에서만 됩니다"` 안내를 적는다.
+   - 누르면 WebGPU 지원 여부를 확인해 WebGPU가 없으면 안내 문구만 표시하고, WebGPU가 있으면 내려받기를 시작하기 전에 쉬운 한국어로 모델 크기(`약 2.5GB`)와 `"처음 한 번 내려받아요"`를 알리고 확인(`확인`/`취소`, 취소하면 아무것도 하지 않음)을 받은 뒤 WebLLM 경로로 모델을 내려받으며(진행률 표시) 이후 대답을 브라우저 안에서 생성하고 말풍선에 `"내 PC 에서 나온 답"` 배지를 표시한다. 로컬 모델 응답 시에도 `AGENTS.md`·페르소나·규칙·기억·지식 도구가 함께 연결되며, `"처음으로"` 초기화는 `WEB_LLM_MODEL_PREF_KEY`(`"naia-web-llm-model"`)를 함께 지운다.
+
+### Test Coverage Map — UC-WEB-KIOSK-ADK-LOCAL
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | OPFS에 `AGENTS.md`, `persona/jina.md`, `memory/guest-memory.md`, `knowledge/*.md`, `rules/response-rules.md` 시드, 탐색기 루트 맨 위 `AGENTS.md` 정렬 및 입장 후 1회 열림, `"내 PC 에서 대답하기"` 기본 꺼짐(클라우드 기본 유지) 및 `"그래픽 메모리 8GB 이상 기기에서만 됩니다"` 표시 | `kiosk-demo.test.ts`, `web-workspace-path.test.tsx`, `ChatArea.test.tsx`, `kiosk-demo.spec.ts` |
+| 빈 목록 | 초기 OPFS에서 입장 시 ADK 파일 자동 시드 후 `AGENTS.md` 열림 및 인사 정상 동작 | `kiosk-demo.test.ts`, `web-workspace-path.test.tsx`, `kiosk-demo.spec.ts` |
+| 진행 | 지식 검색 중 도구 활동 표시, `"내 PC 에서 대답하기"` 켰을 때 WebLLM 모델 다운로드 진행률(`WebModelStatusBar`) 표시 | `ToolActivity.test.tsx`, `ChatArea.test.tsx` |
+| 성공 | 워커가 OPFS의 `AGENTS.md`·`persona/jina.md`·`rules/response-rules.md`·`memory/guest-memory.md`·`knowledge/*.md`를 실제로 읽어 답변 생성, 답변 아래 근거 줄(`AGENTS.md`, `knowledge/*.md`, `memory/guest-memory.md`) 클릭 시 탐색기에서 해당 파일 열림, 로컬 전환 시 말풍선에 `"내 PC 에서 나온 답"` 표시 | `kiosk-demo.test.ts`, `memory.test.ts`, `web-workspace-path.test.tsx`, `ChatArea.test.tsx`, `kiosk-demo.spec.ts` |
+| 오류 | WebGPU 미지원 기기에서 `"내 PC 에서 대답하기"` 클릭 시 크래시 없이 WebGPU 필요 안내만 표시, `.agents`·`CLAUDE.md` 등 내부 파일은 계속 차단 | `ChatArea.test.tsx`, `web-workspace-path.test.tsx`, `kiosk-demo.spec.ts` |
+| 좁은 폭 | `1280×800` 키오스크 화면(대화창·아바타 비가림) 및 `360px` 모바일 폭에서 레이아웃·키보드/ARIA 정상 동작 | `kiosk-demo.spec.ts` |
+| 깃발 꺼짐 | `isKioskDemo() === false` 일반 웹판·데스크톱 동작 무변경 보존 | `kiosk-demo.test.ts`, `web-workspace-path.test.tsx`, `ChatArea.test.tsx` |
+
+## UC-WEB-KIOSK-S6 — "IR 발표해 줘" → 슬라이드 앱에서 지나가 장마다 설명 (2026-11-07)
+
+투자자·방문자가 웹 키오스크 시연판(`isKioskDemo() === true`)에서 `"IR 발표해 줘"`(또는 `"발표 시작해 줘"`, `"슬라이드 발표해 줘"`, `"IR 자료 발표해 줘"` 등)라고 말하면 오른쪽 작업 칸 전체에 슬라이드 앱(`land.naia.slides`)이 열리고, 회사 소개 자료에서 고른 그림 10장 덱(`packages/shell/src/lib/kiosk-demo/slides/ir-deck.json`, 2026-11-13 개정)이 첫 장부터 표시된다. 방문자는 첫 화면 비밀번호(`UC-WEB-KIOSK-PW`)를 거친 뒤에만 이 화면에 온다.
+
+1. **그림 9장 발표 자료와 공개 범위(2026-11-13 개정)**: 장마다 회사 소개 자료의 그림 1장을 비율을 지켜 꽉 차게 띄우고, 지나는 그 장의 짧은 대본만 읽는다. 첫 화면 비밀번호를 거친 방문자만 보므로 매출·가입 수·투자 금액이 그림과 대본에 들어간다. 숫자가 든 장의 그림과 원고는 공개 저장소에 두지 않고, 시연판 웹 빌드 때만 `NAIA_WEB_KIOSK_PRIVATE_SLIDES_SOURCE`에서 가져와 sha256을 확인한 뒤 덱에 합친다(그림은 `public/kiosk-slides/private/`). 원천이 없으면 빌드가 실패한다. 그림 파일은 무작위 이름(`public/kiosk-slides/<16진 16자리>.jpg`)으로 두고, 재료의 원래 파일 이름과 원본 쪽 번호는 덱과 공개 경로에 남기지 않는다. 덱 원고에 없는 밸류·계약 금액·지분·기업가치·개인 정보 낱말과 내부 경로는 계속 막는다.
+2. **장별 자동 발표 및 이동·제어 단추**: 지나가 현재 시연판 TTS 경로(`SLIDE_PRESENTER_SPEAK_EVENT` → `ChatArea.tsx` TTS 파이프라인)로 각 장의 대본을 읽고, 발화가 끝나면 자동으로 다음 장으로 넘어간다. 사용자는 `멈춤`·`이어 가기`·`다음`·`이전`·`끝내기` 단추(또는 대화 명령)로 발표를 제어할 수 있으며, `끝내기`를 누르면 발화를 멈추고 슬라이드 앱을 닫는다.
+3. **중간 질문 응답 후 이어 가기**: 발표 도중 사용자가 질문을 입력하면 발표가 즉시 멈추고(`answering` 상태) 지나가 그 장 제목과 대본(근거 칩 `slides/nextain-ir-public.md`)을 바탕으로 질문에 답한 뒤, 답변이 끝나고 1.2초 뒤(또는 사용자가 `이어 가기`를 누르면) 멈췄던 장부터 발표를 이어 간다. 답변 직후 1.2초 자동 재개 대기 중에 새 질문이 들어오면 대기 타이머를 취소하고 새 질문에 먼저 답한다.
+4. **웹 명령표 격리 및 1280x800 화면 배치**: 웹 명령표(`command-table.ts`, `router.ts`)에서 시연판에 필요한 슬라이드 열기 명령(`slides_open_document`, `slides_open_pdf`, `slides_cancel_open`)만 `isKioskDemo()`일 때 웹 구현으로 열고 일반 웹판(`isKioskDemo() === false`)과 데스크톱 동작은 바꾸지 않는다. `1280x800` 해상도에서 지나는 평소 자리(왼쪽 대화 칸 위)에 그대로 두고, 오른쪽 작업 공간 전체를 슬라이드 앱이 채우며 슬라이드 카드(16:9 비율 유지)와 글자가 잘리지 않게 표시된다.
+
+### Test Coverage Map — S6
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 그림 9장 덱 구조(장마다 그림·제목·대본), 그림 파일 실재와 무작위 이름, 막는 낱말(밸류, 계약금, 지분 등) 0건, 키오스크 깃발 ON일 때만 `slides_open_document`·`slides_open_pdf`·`slides_cancel_open` 웹 경로 개방 | `slides.test.ts`, `command-table.test.ts`, `router.test.ts` |
+| 빈 목록 | 파일 선택 없이도 `"IR 발표해 줘"` 발화 시 내장 회사 소개 덱이 즉시 열리고 1장부터 시작 | `slides.test.ts`, `kiosk-demo.spec.ts` |
+| 진행 | 장별 대본 TTS 발화 중 `presenting` 표시, 문장 단위 합성 완료 후 다음 장 자동 이동, 중간 질문 시 `answering` 전환 | `slides.test.ts`, `kiosk-demo.spec.ts` |
+| 성공 | 첫 장 열림 → 대본 발화 완료 후 다음 장 이동 → 멈춤/이전/다음 조작 → 중간 질문 답변 및 이어 가기 → 끝내기로 슬라이드 닫힘 | `slides.test.ts`, `kiosk-demo.spec.ts` |
+| 오류 | 잘못된 페이지/빈 입력 방어, 발화 취소·중단 시 늦은 음성 완료 이벤트가 장을 넘기지 않음 | `slides.test.ts`, `ChatArea.test.tsx` |
+| 좁은 폭 / 1280x800 | `1280x800`에서 왼쪽 대화 칸(및 위 지나 아바타)·오른쪽 작업 공간 전체 슬라이드 칸 비겹침 및 글자 잘림 없음, 모바일 폭에서도 컨트롤 접근 가능 | `kiosk-demo.spec.ts` |
+| 깃발 꺼짐 | `isKioskDemo() === false`일 때 `slides_*` 명령은 기존 `desktop-only` 유지 및 일반 웹/데스크톱 동작 무변경 | `slides.test.ts`, `command-table.test.ts`, `router.test.ts` |
+
+## UC-WEB-KIOSK-PW — 시연 첫 화면에서 숫자 4자리 비밀번호를 넣고 들어간다 (2026-11-13)
+
+방문자가 웹 키오스크 시연판(`isKioskDemo() === true`)을 열면 '들어가기'보다 먼저 비밀번호 입력 화면이 나온다.
+
+1. **입력**: 숫자 4자리 입력 칸 하나와 '확인' 단추가 보인다. 휴대폰에서는 숫자 자판이 뜬다(`inputmode="numeric"`). 4자리를 다 치면 바로 대조한다.
+2. **대조**: 입력값의 sha256을 코드에 있는 해시와 대조한다. 비밀번호 숫자는 코드·시험·문서 어디에도 없다.
+3. **맞음**: `localStorage`에 통과 표시(`naia-kiosk-passcode-passed`)만 남기고 기존 첫 화면('들어가기')으로 넘어간다. 같은 브라우저에서 다시 열면 묻지 않는다.
+4. **틀림**: 입력 칸을 비우고 `"비밀번호가 맞지 않아요. 다시 입력해 주세요."`를 보인다. 다시 입력할 수 있다.
+5. **범위**: 일반 웹판과 데스크톱 셸에는 이 화면이 없다. 정적 사이트라 화면에서만 막는다.
+
+### Test Coverage Map — PW
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 통과 전에는 비밀번호 입력만 보이고 '들어가기'·대화 화면이 없음, 숫자 자판·4자리 제한 | `KioskDemoGate.test.tsx` |
+| 빈 목록 | 빈 값·4자리가 아닌 값·숫자가 아닌 값은 대조 없이 거절 | `passcode.test.ts` |
+| 진행 | 4자리를 다 치면 sha256 대조 | `KioskDemoGate.test.tsx`, `passcode.test.ts` |
+| 성공 | 흉내 해시와 맞는 값이면 열리고 통과 표시만 저장, 다시 열 때 묻지 않음 | `KioskDemoGate.test.tsx`, `passcode.test.ts` |
+| 오류 | 틀린 값이면 막히고 안내 뒤 다시 입력 가능 | `KioskDemoGate.test.tsx` |
+| 좁은 폭 | `390x844`에서 입력 칸과 단추가 화면 안에 보임 | 캡처 `pw-390.png` |
+| 깃발 꺼짐 | `isKioskDemo() === false`면 비밀번호 화면 없이 앱이 바로 보임 | `KioskDemoGate.test.tsx` |
+
+## UC-WEB-KIOSK-STUDIO-NVA — 키오스크 시연판 스튜디오 정본 지나·나이아 NVA 교체, 다중 움직임·발음 입 모양·기본 목소리(`ko-KR-Neural2-A`, 게이트웨이 등록 뒤 `naia-voice:tpl-jina`) 연결 (2026-11-07)
+
+키오스크 시연판(`isKioskDemo() === true`)과 웹판의 `jina`, `jina-anime`, `naia` NVA 묶음을 스튜디오 정본 묶음(`jina-original-bb6c1d46c3fd8119.nva` → `public/nva/jina/`, `jina-anime-f9ffb5477a7c1e8b.nva` → `public/nva/jina-anime/`, `naia-anime-4ab74a4793c10e91.nva` → `public/nva/naia/`) 원본 그대로(재인코딩·축소 없이 `speech/atlas.bin`, `speech/atlas-index.json`, `speech/neutral-head.png` 포함) 교체하고, 구 파일(`.stacked.mp4`, `motion.webm` 등)을 제거한다:
+1. **여러 움직임(스튜디오 동일 규칙)**: 첫 입장 인사 시 `manifest.animations.greeting`(`greeting`이 없으면 첫 제스처 클립)을 인사 음성과 겹쳐도 취소되지 않도록 1회 재생(`playGreetingAction()`)하고, 대기(`idle`) 중에는 18초 주기 타이머(`startIdleGestureLoop()`)로 `greeting`을 제외한 제스처 클립(`idea`, `happy` 등 — `jina`에서 `greeting`과 같은 동작이던 `guidance`는 빼고 `greeting`으로 연결)을 순환 재생한다. 재생 전환 중 끊김은 실패 아님(`play()` 대기 중 `pause()`로 끊긴 `AbortError`·세대 전환·활성 비디오 전환은 정상 전환으로 처리하고, 진짜 디코드·재생 오류일 때만 폴백으로 전환하며 캔버스를 지우고 숨김). 알파 합성 시 가장자리를 안쪽으로 1~2px 침식하고 premultiplied 검은 테두리 섞임을 제거한다.
+2. **발음 입 모양(`speech/atlas.bin` + `browser-speech-plan.ts`)**: `naia.land` 스튜디오의 `browser-speech-plan.ts`(커밋 `8d5f3725a2facfc9db39212a893f90d389f4ec26`)와 정본 `SpeechPlayer`(`CanonicalSpeechStage`)를 셸에 연결해 게이트웨이 `/v1/studio/speech-plan/units`(요청 본문 `{ text, language: speechUnitsLanguage(locale) }`, 오프라인/폴백 시 한글 자모·영문 음소 분해 G2P)로 음절·발음 단위(`SpeechUnit`) 계획을 만들고 `speech/atlas.bin` 전이 클립으로 오디오 시계에 맞춰 입 모양을 합성한다. 한국어 단위 요청은 라틴 글자를 한글 읽기로 바꿔 보냄(게이트웨이가 언어 전환을 거절하므로). 아바타 렌더러가 준비되는 즉시(화면 열 때) `warmSpeechAssets()`로 `speech/atlas.bin`을 받기 시작하며, 아직 자료가 도착하지 않은 동안 말하면 `talking` 영상으로 입을 움직여 대신하고, 렌더러 단위 자산 캐시(`assetBlobCache`)로 새 스테이지마다 `speech/atlas.bin` 등을 다시 받지 않는다.
+3. **키오스크 기본 목소리(`ko-KR-Neural2-A`, 게이트웨이 등록 뒤 `naia-voice:tpl-jina`)**: 키오스크 시연판 기본 목소리(`KIOSK_DEMO_TTS_VOICE`)는 지금 운영 게이트웨이가 받는 `"ko-KR-Neural2-A"`(`ttsProvider: "nextain"`, 설정 표시 `"기본 여성(Neural2)"`)로 두고, 저장값이 `"naia-voice:tpl-jina"`여도 키오스크 판에서는 `"ko-KR-Neural2-A"`로 정규화한다. 지나 고유 목소리(`"naia-voice:tpl-jina"`)는 운영 게이트웨이에 등록된 뒤 `config-seed.ts`의 `KIOSK_DEMO_TTS_VOICE` 상수 한 곳만 바꿔 켜며, `synthNextain`이 게이트웨이 `/v1/audio/speech`의 `audio/wav` 바이너리 응답과 JSON 응답을 모두 처리하도록 유지한다(일반 웹판 `#824`는 `"browser"` TTS 유지).
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 스튜디오 정본 3종(`jina`, `jina-anime`, `naia`) 매니페스트·클립·`speech/atlas.bin` 무손실 배치, 키오스크 기본 목소리 `"ko-KR-Neural2-A"` 시드 및 저장된 `"naia-voice:tpl-jina"` → `"ko-KR-Neural2-A"` 정규화 | `nva.test.ts`, `config.test.ts`, `kiosk-demo.test.ts`, `SettingsTab.test.tsx` |
+| 빈 목록 | 초기 브라우저 진입 시 `speech/atlas.bin`을 선로드하지 않고 첫 인사 시작 뒤 `warmSpeechAssets()`로 백그라운드 프리페치 | `browser-speech-plan.test.ts`, `kiosk-demo.spec.ts` |
+| 진행 | 첫 인사 시 `greeting` 클립이 인사 TTS 발화 중에도 끊기지 않고 재생되며, 발화 중 발음 단위(`SpeechPlan`)에 맞춰 `CanonicalSpeechStage`가 입 모양을 렌더링 | `prebaked-renderer.test.ts`, `canonical-speech.test.ts`, `browser-speech-plan.test.ts`, `kiosk-demo.spec.ts` |
+| 성공 | 대기 중 `idea`·`guidance`·`happy` 제스처 순환 재생, 게이트웨이 `/v1/audio/speech`(`ko-KR-Neural2-A`) 요청·재생 및 `/v1/studio/speech-plan/units`(`{ text, language: "ko" }`) 입 모양 동기화, `1280x800` 캡처(`n-greet.png`, `n-idle.png`, `n-talk.png`, `n-naia.png`)에서 지나 둘레 알파 빵꾸 0 확인 | `prebaked-renderer.test.ts`, `synthesize.test.ts`, `browser-speech-plan.test.ts`, `kiosk-demo.spec.ts` |
+| 오류 | 게이트웨이 `/v1/audio/speech` 또는 `/v1/studio/speech-plan/units` 실패 시 브라우저 TTS 및 로컬 한글/영문 G2P 발음 계획으로 즉시 폴백, 재생 전환 중 `AbortError`·세대 전환은 실패로 처리하지 않으며 진짜 미디어 재생 실패 시에만 `failMedia` 호출 및 캔버스 비움·숨김 | `prebaked-renderer.test.ts`, `VideoAvatarCanvas.test.tsx`, `browser-speech-plan.test.ts`, `sentence-pipeline.test.ts`, `kiosk-demo.spec.ts` |
+| 좁은 폭 | `1280x800` 키오스크 표준 화면 및 `360x780` 모바일 화면에서 아바타·대화창·입장 게이트 레이아웃 유지 | `kiosk-demo.spec.ts` |
+| 깃발 꺼짐 | `isKioskDemo() === false`인 일반 웹판은 기본 `browser` TTS와 기존 설정 동작을 그대로 유지 | `kiosk-demo.test.ts`, `config.test.ts` |
+
+## UC-WEB-KIOSK-MOBILE-FIX — 휴대폰 세로 화면·멈춤 문구·잔액 검증 가드·발표 중간 질문 근거 정돈 (2026-11-07)
+
+대표님 휴대폰 세로(`390x844`, `412x915`) 시연 검수 지적 4건과 조정자 화면 검수 지적(`5`, `5-1`)을 해결한다:
+1. **혼자 보는 사람 기준 멈춤 문구**: 시연 사용량 소진 멈춤 화면(`KioskDemoGate.tsx`)에서 `"부스 직원에게 말씀해 주세요."`를 빼고 `"오늘 준비한 시연 사용량을 다 썼어요."`·`"잠시 뒤 다시 들어와 주세요."`로 안내한다.
+2. **휴대폰 세로 대화 머리·동작 토글 축소**: 휴대폰 세로(`390x844`, `412x915`)에서 대화 머리(`.chat-header`, `.kiosk-local-answer-toggle`, `.kiosk-chat-reset`)와 동작 단추 줄(`.nva-gesture-actions`)의 글자·여백을 줄이고 한 줄로 배치해 대화 글을 덜 가리게 한다.
+3. **휴대폰 세로 지나 목·머리 잘림 제거**: 휴대폰 세로에서 지나의 얼굴과 어깨가 화면 위쪽 안에 온전히 들어오도록 아바타 위치·크기를 맞추고, 데스크톱 `1280x800` 배치는 그대로 유지한다.
+4. **대화 시트 끌기 시 아바타 제자리 유지**: 휴대폰 세로에서 대화 시트 손잡이(`.web-mobile-sheet-handle`)를 끌어 올리거나 내려도(`collapsed` / `half` / `expanded` 또는 드래그 중) 아바타 레이어와 캔버스는 움직이거나 크기가 바뀌지 않고 시트가 아바타 위를 덮는 방식으로 동작한다.
+5. **잘못된 멈춤 화면 방지(잔액 0 이하 확인 시에만 멈춤 + 일반 오류 1회 재시도)**: 멈춤 화면(`unavailable`)은 `/v1/profile/balance` 잔액 조회로 크레딧이 `0` 이하임이 확인될 때만 띄운다. 잔액 조회 일시 실패(1회 재시도 포함)나 잔액이 남아 있을 때 발생한 대화·음성 오류(402 낱말 포함 오류 등)로는 멈춤 화면을 띄우지 않고, 대화를 자동으로 한 번 다시 시도한 뒤에도 실패하면 대화 칸에 `"잠시 문제가 있어요, 다시 말해 주세요."`만 표시한다.
+6. **조정자 시각·동작 검수 5건(`5-1`) 및 2회차 장 질문 모델 입력·단일 원고 근거 정돈**:
+   - (2026-11-13 갱신: 그림 9장 덱으로 바뀌어 장 요점(`bullets`)과 장별 지식 원고(`knowledge/${slide.source}`)는 없어지고, 장 제목·발표문과 낭독 대본 `slides/nextain-ir-public.md` 하나를 근거로 쓴다. 아래는 당시 기록.) 슬라이드 발표 중간 질문은 정해진 낱말 맞추기(`answerKioskSlideQuestion`) 대신 현재 장의 본문 요점(`bullets`)·발표문(`script`)·단일 원고 경로(`knowledge/${slide.source}`)·규칙을 `buildKioskSlideQuestionPrompt`로 모델 입력(`environmentSegments` 및 워커 시스템 프롬프트 `buildKioskSystemPromptFromSnapshot`)에 넣어 답하게 한다. 현재 장에 없는 내용(예: 2장 `"브랜드 체계"`에서 `"핵심 지표"`·`"가격"`)을 물으면 `"이 장에는 핵심 지표가 없어요"`·`"이 장에는 가격 내용이 없어요"`처럼 없다고 답한 뒤 현재 장 내용(`루나(달)·테라(지구)·솔(태양)·스텔라(별)·노바(신성)` 등)만 안내하고, 현재 장에 있는 내용(예: `"이 장에서 노바는 뭐예요?"`, `"방금 장 요약해 줘"`)은 현재 장 본문·발표문만으로 답한다.
+   - 발표 진행 중(`presenting`) 또는 질문 답변 중(`answering`)인 장 질문 동안에만 다른 지식 카드(`marketing.md`, `growth.md` 등)를 찾는 일반 지식 검색 도구를 비활성화·차단하고 그 메시지의 `evidenceFiles`에 해당 장 원고 파일 하나(`knowledge/${slide.source}`, 예: 2장이면 `knowledge/brand.md`)를 저장한다. 슬라이드 창만 열려 있고 발표가 끝났거나(`completed`) 멈춤(`paused`)·대기(`ready`) 상태이면 지금 장 원고를 참고(`buildKioskSlideReferencePrompt`)로 넣되 지식 검색(`skill_knowledge_search`·`skill_knowledge_ask`)은 켜 두어 다른 장·일반 지식 질문에도 정상 답한다.
+   - `"이 기기·브라우저에서는 WebGPU 를 사용할 수 없어 클라우드로 대답합니다"` 안내 상자가 대화 첫 글 윗줄을 덮지 않도록 글 목록 위 고정 줄(`flex-shrink: 0`)로 자리를 차지하고 닫기 단추를 제공한다.
+   - 시연판 도구 줄 `"자료 찾음"` 완료 표시를 빨간 `✗` 대신 성공 `✓`로 표시한다.
+   - 탐색기 `AGENTS.md` 첫 문단의 `**지나 (Jina)**` 마크다운 굵게 표시가 별표 원문 노출 없이 `<strong>`으로 렌더링되게 한다.
+   - 대화 답변 아래 근거 칩 줄(`.chat-kiosk-evidence`)과 아래 동작 단추 줄(`.nva-gesture-actions`) 사이의 간격을 띄워 겹치지 않게 하며, 대답 본문에는 파일 이름·근거 줄을 쓰지 않고 TTS에서도 `근거:`·`출처:` 줄과 `*.md` 파일 이름·괄호 속 출처를 읽지 않는다.
+   - 휴대폰 작업공간(`WebWorkspace.tsx`)은 파일 탐색기를 열고 닫을 수 있고 휴대폰 기본값은 닫힘이라 본문이 화면 폭을 꽉 채우며, 휴대폰 설정 창은 위 탭 줄(`.settings-tab-bar`)을 상단에 고정해 페르소나 탭에서도 사라지거나 글자 위가 잘리지 않고 닫기(`✕`) 단추와 겹치지 않게 하며 아래 적용 단추(`.settings-actions`)는 내용 위에 떠서 덮지 않고 본문 아래 자기 자리에 놓인다.
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 멈춤 문구 `"잠시 뒤 다시 들어와 주세요."`, 도구 완료 `✓ 자료 찾음`, `AGENTS.md` `**지나 (Jina)**` 굵게 렌더링, WebGPU 안내 상자 고정 줄 및 근거 칩·동작 단추 간격 | `KioskDemoGate.test.tsx`, `ToolActivity.test.tsx`, `kiosk-demo.test.ts`, `kiosk-demo.spec.ts` |
+| 빈 목록 | 초기 진입 시 잔액 조회 일시 실패여도 멈춤 화면으로 잘못 빠지지 않고 재시도·진입 허용 | `kiosk-demo.test.ts`, `KioskDemoGate.test.tsx` |
+| 진행 | 발표 중 중간 질문 시 현재 장 본문·대본·규칙을 모델 입력(`buildKioskSlideQuestionPrompt` → `buildKioskSystemPromptFromSnapshot`)에 주입하고 타 지식 카드 검색 차단, 일시적 대화 오류 발생 시 1회 자동 재시도 | `slides.test.ts`, `adk-snapshot-fs.test.ts`, `ToolActivity.test.tsx`, `ChatArea.test.tsx` |
+| 성공 | 슬라이드 2장에서 다양한 중간 질문(`"방금 장에서 핵심 지표가 뭐예요?"`, `"이 장에서 노바는 뭐예요?"`, `"방금 장 요약해 줘"`, `"가격은 얼마예요?"`)에 2장 본문·발표문만으로 응답하고 근거 칩에 `knowledge/brand.md` 하나만 표시, 휴대폰 세로(`390x844`)에서 지나 머리·어깨 온전 노출 및 시트 드래그 전후 아바타 위치 불변 | `slides.test.ts`, `adk-snapshot-fs.test.ts`, `ChatArea.test.tsx`, `kiosk-demo.spec.ts` |
+| 오류 | 잔액 조회에서 크레딧 `<= 0` 확인 시에만 멈춤 화면 전환, 그 외 오류는 1회 재시도 후 `"잠시 문제가 있어요, 다시 말해 주세요."` 대화 안내 | `kiosk-demo.test.ts`, `KioskDemoGate.test.tsx`, `ChatArea.test.tsx`, `kiosk-demo.spec.ts` |
+| 좁은 폭 | 휴대폰 세로(`390x844`, `412x915`)에서 상단 토글 한 줄 축소·지나 머리 비잘림·시트 오버레이 및 `1280x800` 데스크톱 배치 보존 | `kiosk-demo.spec.ts` |
+| 깃발 꺼짐 | `isKioskDemo() === false` 일반 웹판·데스크톱 동작 무변경 보존 | `kiosk-demo.test.ts`, `ChatArea.test.tsx` |
+
+## UC-B2C-026 — NVA 테마와 호환 캐릭터 카드
+
+P01: 사용자는 설정 → 페르소나에서 SillyTavern/TavernAI 카드(v2/v3 PNG·JSON)를 불러와 내용을 확인하고 적용한다. 카드의 성격·상황·첫 인사·예시 대화를 기존 페르소나 경로로 전달하고, 아바타·음성·배경을 묶은 테마를 선택한다. 로컬 모델은 기존 모델 설정을 유지한다. 웹·로컬 동기화는 0.2.7 범위다.
+
+P02 Test Coverage Map:
+
+| 상태/계약 | 시험 |
+|---|---|
+| UC-B2C-026 | `packages/shell/src/lib/__tests__/character-theme.test.ts`, `packages/shell/e2e/character-theme.spec.ts` 카드→프롬프트 및 설정 저장·테마 흐름 |
+| v2/v3 JSON·PNG, ccv3 우선, 손상·상한·유니코드 | `src/apps/charcard/__tests__/card-parser.test.ts` |
+| 페르소나·첫 인사·예시·치환·예산 | `src/apps/charcard/__tests__/prompt-builder.test.ts` |
+| 셸 설정 patch·테마 묶음·모델 보존 | `src/lib/__tests__/character-theme.test.ts` |
+| 기본/빈 카드·미리보기·진행/중복 방지·적용 성공·오류 후 재시도·360px·키보드/ARIA | `e2e/character-theme.spec.ts` |
+| 계약 누락 live 차단·manifest 실패 차단 | `.agents/hooks/conform-gate.js`에 합성 Write 입력, checker 실행 |
+
+UI는 Playwright로 실제 설정 컴포넌트와 저장 경로를 검사한다. Rust 변경 없음. 실제 NVA 디코딩·로컬 Agent 대화·설치판 저장 복원은 후속 native 수용으로 남기고 mock 검증과 구별한다.
+
+### UC-B2C-026-R2 — 카드 라이브러리와 새 로컬 대화
+
+사용자는 카드를 여러 장 저장하고 재시작 뒤 다시 고른다. 카드마다 저장된 테마를 연결하고 테마를 수정/삭제한다. 카드 적용은 새 대화에서 첫 인사를 assistant turn으로 표시하며 이전 대화 메시지를 변경하지 않는다. 모델/음성 설정은 공용 경로를 사용하고 클라우드를 자동 선택하지 않는다.
+
+Test Coverage Map: `character-theme.test.ts` 원문 확장·손상·상한·themeId, `chat.test.ts` 새 session/첫 인사/이전 대화 분리, `e2e/character-theme.spec.ts` 기본/빈 목록/import 진행/성공/저장 실패 재시도/1100·360px/테마 편집·삭제/카드 전환·복원. 실 Agent→로컬 모델 증거는 실행 폴더 tmp의 별도 하네스에 기록하며 mock UI 증거와 구분한다.
+
+| UC | Test Coverage Map — 2회차 수용 |
+|---|---|
+| UC-B2C-026-R2 | `packages/shell/src/lib/__tests__/character-theme.test.ts`, `packages/shell/src/stores/__tests__/chat.test.ts`, `packages/shell/e2e/character-theme.spec.ts`: 원본 PNG·JSON 보존/내보내기, 확장·상한·손상, 카드별 themeId·테마 수정/삭제, 재시작 복원·첫 인사·이전 대화 분리, 기본·빈 목록·진행·성공·오류 재시도·1100/360px. 앱 host/context·공용 모델/음성은 `packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx`와 `packages/shell/src/apps/__tests__/installed-app-context-ownership.test.ts`에서 검증. |
+
+### UC-B2C-026-R3 — 첫 인사 낭독과 재생 실패 복구
+
+새 카드 대화를 시작하면 테마 목소리로 첫 인사를 한 번 읽는다. 카드 자동낭독 또는 전역 TTS를 끄면 텍스트만 남는다. 새 대화·사용자 입력은 이전 발화를 중단한다. 테마 적용 전 설치 자산의 decode를 확인하며 실패 시 이전 테마와 대화를 유지한다. 360px 최초 화면에서 설정에 진입한다.
+
+| UC | P02 Test Coverage Map |
+|---|---|
+| UC-B2C-026-R3 | `packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx`: 공용 음성 경로/끄기/대화 교체; character-theme.test.ts: decode 성공/실패/timeout; character-theme.spec.ts: 기본·빈 목록·진행·성공·오류/재시도·360px 최초 설정 진입. nva-sync-driver/core 정본 회귀. Native Windows는 별도 2070 인수 절차. |
+
+
+## UC-B2C-026-R4 — 설치 앱 패키지 통합 회귀
+
+P01: 사용자는 실제 #792 독립 패키지를 설치 앱 iframe으로 열고 역할극을 시작해 현재 로컬 Agent의 답을 채팅 DOM과 공용 음성 경로에서 확인한다. native 카드와 앱 카드가 함께 있으면 native 카드만 주입한다. 비활성 iframe의 지연 context는 거절한다. 앱 요청 실패는 현재 로케일로 복구 행동을 안내한다. 재시작 뒤 앱 태그가 남아 일반 대화 history에서 제외돼야 한다.
+
+P02 Test Coverage Map: 실제 #792 source snapshot의 production 빌드/설치 디렉터리 manifest·hash, app-loader→GenericInstalledApp→context→ChatArea→실 Agent/Ollama→DOM 브라우저 증거. #811 모델·낭독·locale 공용 연결은 설치 앱 메시지/권한/source/origin/취소 회귀로 확인한다. 기본·빈 목록·진행·성공·오류 재시도·360px·키보드/ARIA는 브라우저 및 verify-visual-ux로 확인한다. conversation-store 시험은 정상/과대/비문자 appName 복원과 toSendHistory 제외를 확인하고, 실제 Agent conversationLog 디스크 쓰기/프로세스 재생성으로 태그 유무를 별도 판정한다. native 및 서명된 상점 설치가 불가능하면 통과로 간주하지 않고 원인과2070 추가 절차를 기록한다.
+
+| UC | P02 Test Coverage Map |
+|---|---|
+| UC-B2C-026-R4 | `packages/shell/src/lib/__tests__/conversation-store.test.ts`: appName 복원·모델 history 제외·손상 태그; `packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx`: locale 오류·모델/음성; `packages/shell/src/apps/__tests__/installed-app-context-ownership.test.ts`: 활성 소유권·이중 주입 제외. 실제 패키지/Agent/오디오 증거와 미충족 native 수용은 4회차 ledger에 기록. |
+
+
+## UC-B2C-026-R5 — 오프라인 상품 인수 자료 고정
+
+P01: 인수 담당자는 네트워크·Store 자격 없이 전달받은 ZIP과 서명 영수증을 검사하고 앱 ID·버전·권한·파일별 SHA-256과 라이선스 증빙을 고정한다. unsigned 시험 묶음이나 누락된 상품은 차단 사유와 함께 기록하며 설치·권리 확인·기기 재생 성공으로 표시하지 않는다.
+
+| UC | P02 Test Coverage Map |
+|---|---|
+| UC-B2C-026-R5 | `scripts/b2c-package-audit.test.mjs`: 실제 ZIP/Ed25519 서명, unsigned·변조·다른 키/ID·권한 불일치·라이선스 누락/변조·경로 탈출/중복/링크·압축 상한·CLI 종료 코드. `scripts/b2c-package-audit.mjs`를 r4 실제 unsigned ZIP에 실행해 차단 및 파일별 hash 재현. `packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx`: 실제 wire 오류 코드로 원시 provider 예외 비노출 재검증. 제품 UI/Rust 변경 없음; 기존 Shell 전체 회귀와 core/Shell/BGM 타입 검사. |
+
+## UC-B2C-026-R6 — 서버 미디어 판정과 앱 태그 전달 준비
+사용자는 실제 NVA 파일의 코덱·투명도와 실패 뒤 설정 보존 증거를 구분한다. Test Coverage Map: scripts/b2c-media-audit.test.mjs — 실제 ffmpeg 생성/디코드, alpha/opaque/stacked/손상/누락/설정 동일·변조·누락/CLI; appName 계약 초안은 설계 ledger. native·Windows·GPU 판정은 별도 Pending.
+
+| UC | P02 Test Coverage Map |
+|---|---|
+| UC-B2C-026-R6 | `scripts/b2c-media-audit.test.mjs`: 실제 VP9 alpha/H.264/stacked, 손상·누락·codec/mask 불일치, 실패 전후 설정 동일/변조/누락, CLI 거절. appName 전달 초안·pin 준비는 `docs/progress/026-b2c-charcard-nva.md` 6회차. |
+
+R6 계약 확정 추가 매핑: `src/test/uc1-shell-compat.contract.test.ts` 최종 IPC appName/일반 턴 누락, pin drift·paired proto 계약; `packages/shell/src/lib/__tests__/chat-service.test.ts` legacy wire; `ChatArea.installed-app.test.tsx` 실제 앱 이름·후속 일반 요청 유출0; `e2e/character-theme.spec.ts`1100/360px 기본·빈 목록·진행·성공·오류·재시도·키보드·폭과 실제 browser sendChatMessage→IPC 이름 전달. Rust `agent_grpc.rs::app_name_metadata_is_optional_and_preserved`는 native 도구 부재로 미실행. Agent archive 계약14개 및 별도 writer/read 프로세스로 실제 JSONL 보존 확인.
+
+## UC-B2C-026-R7 — 0.2.6 판 정렬·서버 회귀·AX host 초안
+사용자는 설치판 번호 0.2.6을 확인하고 카드/테마를 저장한 뒤 재시작·ADK 전환·취소·쓰기 장애·언어 전환에도 기존 설정을 보존한다. AX 사용자는 검토 내용을 본 뒤 직접 입력을 시작하고 단회 응답한다. AX 인증 host port가 없으면 기능을 활성화하지 않는다. 일반 chat/approval_response로 인증을 대체하지 않는다.
+
+| UC | Test Coverage Map | 상태/검증 |
+|---|---|---|
+| UC-B2C-026-R7 | src/test/release-version.contract.test.ts | package/Tauri/Cargo/lock 0.2.6, 의존성 버전 유지 |
+| UC-B2C-026-R7 | packages/shell/src/lib/__tests__/ax-approval-adapter.test.ts | 표시 전 입력 거절, 단회·경쟁·취소·변경·종료, false도 chat 전달0 |
+| UC-B2C-026-R7 | packages/shell/e2e/ax-approval-draft.spec.ts | 기본/빈 화면/입력/성공/거절/360px, keyboard·ARIA·DOM bounds; host fixture이며 native 인증 아님 |
+| UC-B2C-026-R7 | packages/shell/e2e/character-theme.spec.ts; packages/shell/src/lib/__tests__/character-theme.test.ts; packages/shell/src/lib/__tests__/config.test.ts | 저장/reload·실패 보존·locale; 추가 ADK/취소/경쟁 회귀는 별도 집중 시험 |
+
+Rust 동작 변경은 없고 metadata 판만 정렬한다. native 설치판/실파일 복원·Windows/macOS/GPU·AX authenticated RPC는 기기/후속 계약 수용으로 Pending이다.
+
+R7 P02 보강: chat-deeplink.test.tsx 첫 markdown lazy-load는 원문 fallback이 먼저 보이므로 변환된 버튼을 최대5초 기다린다. 느린 최초 import와 실제 미변환 실패를 구별하고 경로 버튼 계약은 유지한다.
+
+## UC-B2C-026-R8 — 4060 실기 결함 회귀 (P01/P02)
+사용자는 설정 단추 뒤 Tab/Shift+Tab으로 설정 안에서 페르소나에 도달하고 Esc로 닫아 설정 단추로 돌아온다. 비활성 browser/workspace/terminal은 초점을 받지 않는다. 물리 360 CSS px에서 입력과 보내기가 보인다. 카드 적용/인사 준비 중 300ms에 입력해도 글은 대화에 남거나 입력칸에 유지된다. 같은 원본을 다른 파일명으로 다시 적용해도 보관함은 한 장이며 기존 ID를 유지한다. 이름을 비우거나 공백만 입력한 첫 설정은 정상 문장으로 말한다.
+
+Test Coverage Map: R8 → e2e/character-theme.spec.ts (기본/빈 보관함/적용 진행/성공/쓰기·파싱 오류와 재시도/360·1100px, Tab·역Tab·Esc·ARIA·경계); components/__tests__/ChatArea.installed-app.test.tsx (인사 준비 중 입력 보존); components/__tests__/OnboardingWizard.test.tsx (이름 없음); lib/__tests__/character-theme.test.ts (중복 원본). 실 Windows WebView2/키보드·GPU 수용은 기기 확인 목록, Rust 변경 없음.
+
+| UC | 시험 경로 | 상태/판정 |
+|---|---|---|
+| UC-B2C-026-R8 | packages/shell/e2e/character-theme.spec.ts; packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx; packages/shell/src/components/__tests__/OnboardingWizard.test.tsx; packages/shell/src/lib/__tests__/character-theme.test.ts | 기본·빈 목록·진행·성공·오류 복구·360/1100px·초점/Tab/역Tab/Esc·원본 중복·300ms 입력 보존. Windows/native 수용은 별도 |
+
+## UC-B2C-026-R9 — 메모 데이터 홈 수정 Agent 짝 갱신 (P01/P02)
+설치·개발·검증은 메모가 데이터 홈을 따르는 Agent ecb879b080aa7e9bff7402687478dc16bdc6c49f를 같은 exact pin으로 선택한다. 다른 기능은 변경하지 않는다. Test Coverage Map: agent-pairing-drift.contract, agent-pairing, platform-matrix, uc-wire-v1-paired-proto 및 셸 전체 vitest. 실제 새 Agent archive의 memo 계약 시험으로 데이터 홈·legacy 보존을 확인한다. UI/Rust 로직 변경 없음; installer/native 실기는 별도 수용이다.
+
+### UC-B2C-026-R10 — 늦은 ADK 복원과 AX host 장애
+
+P01: ADK A의 설정 읽기 도중 B로 전환하거나 A→B→A로 돌아와도 이전 읽기 결과가 현재 카드·테마·언어를 덮지 않는다. 같은 ADK의 뒤늦은 이전 복원도 최신 복원을 덮지 않는다. 재시작을 흉내 낸 캐시 초기화 뒤 각 workspace의 카드 원본과 확장을 복원한다.
+P02 Test Coverage Map: `adk-store.test.ts`의 두 workspace 재읽기·지연 응답·읽기 실패 회귀, `ax-approval-adapter.test.ts`의 ACK/capture/submit 예외·단회 소비 회귀. AX 실제 paired Agent broker 연결은 실행 폴더의 격리 clone으로 검증한다. UI 변경 없이 기존 AX 한/영·1100/360px와 카드 저장/reload browser 시나리오를 재실행한다. Native 저장 및 인증 backend 연결은 별도 수용이다.
+
+| UC | Test Coverage Map | 확인 |
+|---|---|---|
+| UC-B2C-026-R9 | src/test/agent-pairing-drift.contract.test.ts; src/test/uc-wire-v1-paired-proto.contract.test.ts | 메모 데이터 홈 수정 exact 짝·proto 일치, 다른 짝 거절 |
+| UC-B2C-026-R10 | packages/shell/src/lib/__tests__/adk-store.test.ts; packages/shell/src/lib/__tests__/ax-approval-adapter.test.ts | ADK 지연·왕복·최신 요청·캐시 재생성·읽기 실패 보존, 승인 host 예외 단회 소비 |
+| UC-B2C-026-R10 | packages/shell/e2e/ax-approval-draft.spec.ts; packages/shell/e2e/character-theme.spec.ts | 승인 한/영·좁은 폭, 카드 저장/reload·오류 복구·입력 보존; 인증/native는 별도 |
+
+## UC-B2C-026-R11 — 2070 인수 후 CSS 274px와 준비 안내 (P01/P02)
+2070 실기(준, 11/4 06:12, build 41697964598)에서 판 번호·키보드·카드·300ms 입력 보존·중복 카드·빈 이름·메모 위치·재시작은 통과했다. 실제 창 360px의 CSS viewport 274px에서는 보내기가 잘렸다. 사용자는 CSS 274px에서도 입력과 보내기를 모두 볼 수 있어야 한다. 인사/카드 준비 중에는 role=status로 준비 중이며 글이 보존되고 준비 후 Enter/보내기를 다시 누르도록 안내한다. 자동 전송하지 않는다.
+
+| UC | Test Coverage Map | 상태 |
+|---|---|---|
+| UC-B2C-026-R11 | packages/shell/e2e/character-theme.spec.ts; packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx | 274/360/1100px 기본·빈 입력·진행 안내·입력 보존·성공·오류/재시도·키보드/ARIA·DOM bounds. Native 274px 재확인은 기기 목록 |
+
+## UC-B2C-026-R12 — 분리 실행 데이터 경계
+분리 실행은 다른 ADK 를 절대 열지 않는다. NAIA_HOME이 있으면 사용자 홈 .naia의 포인터/설정을 읽지 않으며, 렌더 전에 네이티브 adk-path를 정본으로 복원한다. 포인터가 없으면 설정 화면으로 간다. 오래된 웹뷰 경로는 정본을 덮어쓸 수 없다.
+
+P02: 두 시험 홈 A/B, 빈 B, 오래된 localStorage A, 읽기 오류, 재시작을 adk-store 단위/브라우저 시험으로 확인한다. Rust는 데이터홈 포인터 우선순위와 동일 JSON의 config/ui-config/slots-manifest mtime 보존·실제 변경 저장을 확인한다. 실제 Windows/macOS는 기기 확인 목록으로 분리한다. UI 레이아웃 변경 없음.
+
+| UC | 테스트 파일 | 확인 내용 |
+|---|---|---|
+| UC-B2C-026-R12 | packages/shell/src/lib/__tests__/adk-store.test.ts; packages/shell/src/lib/__tests__/cli-detection.test.ts; packages/shell/e2e/adk-home-isolation.spec.ts; packages/shell/e2e/character-theme.spec.ts; packages/shell/src-tauri/src/data_home.rs; packages/shell/src-tauri/src/lib.rs | 두 홈/빈 포인터/오류/재시작·오래된 웹뷰 경로 차단·동일 JSON 세 설정 mtime 보존. 기본/빈 목록/진행/성공/오류/274·360·1100px은 카드 회귀. |
+
+## UC-B2C-026-R13 — 설치 후 일반 첫 실행과 분리 홈
+
+일반 신규 설치(NAIA_HOME 미지정/공백, adk-path 없음)는 Agent가 기동하여 기본 ADK 선택 첫 설정으로 진입한다. 비어 있지 않은 NAIA_HOME 분리 실행은 포인터가 없으면 Agent를 보류하고 다른 홈 ADK를 열지 않는다. 선택된 포인터는 양쪽 모두 기존 경로로 기동한다.
+
+P02: lib.rs r13_spawn_policy 시험에 일반/공백/분리/선택 매핑. 실제 Linux binary에 CI verify-installed-smoke.mjs를 실행하여 수정 전 handshake timeout RED, 수정 후 handshake+BGM+번들 Node GREEN 및 Node 제거 RED를 확인한다. 기존 r12 native 포인터/동일 설정 보존과 Shell 전체 시험을 재검증한다. UI 코드는 변경하지 않으며 기존 첫 설정 흐름을 유지한다. Windows/macOS 실제 설치는 기기 목록에 남긴다.
+
+| UC | Test Coverage Map | 검증 |
+|---|---|---|
+| UC-B2C-026-R13 | packages/shell/src-tauri/src/lib.rs; packages/shell/scripts/verify-installed-smoke.mjs; packages/shell/scripts/__tests__/verify-installed-smoke.test.ts; packages/shell/e2e/adk-home-isolation.spec.ts; packages/shell/e2e/character-theme.spec.ts | r13_spawn_policy 일반/공백/분리/선택; Linux 설치 배치에서 CI smoke RED→GREEN·Node 제거 RED, 실제 Tauri 설정 파일 보존; 기존 기본/빈 목록/진행/성공/오류/좁은 폭과 키보드/ARIA 회귀 |
+
+## UC-B2C-026-R14 — dev 앱스토어 설치판 (#792)
+P01: workflow_dispatch instance=dev로 빌드하면 dev 웹/API를 사용하며 산출물·설치 이름·창 제목에 dev가 보인다. 입력 생략 및 push는 prod다. 잘못된 instance는 빌드를 거절한다.
+P02 Test Coverage Map: scripts/__tests__/installer-instance.test.ts가 기본/prod/dev/잘못된 입력, 세 Vite 환경변수, 생성 conf 이름/창 설정 보존과 workflow 연결을 검증한다. Shell 전체 Vitest와 actionlint(설치되어 있으면)를 실행한다. UI 컴포넌트/Rust는 변경하지 않는다. 설치판 실기·GPU·서명은 별도 인수다. 이번 slice는 이름 표시이며 identifier/공용 NAIA_HOME/ADK 격리를 보장하지 않는다.
+
+| UC | Test Coverage Map | 검증 |
+|---|---|---|
+| UC-B2C-026-R14 | packages/shell/scripts/__tests__/installer-instance.test.ts; packages/shell/scripts/stage-runtime.mjs; .github/workflows/build-installers.yml | prod 기본·dev 주소와 이름·오입력 거절·창 옵션 보존·CI 연결 |
+
+## UC-B2C-026-R15 — Linux 설치 미디어 및 개발판 묶음 (#792)
+Linux 사용자는 온보딩 NVA 영상이 실패해도 정지 그림을 보고 입력을 계속한다. AppImage는 호스트와 섞이지 않는 GStreamer 플러그인·scanner·환경 hook을 포함한다.
+
+| UC | Test Coverage Map | 검증 |
+|---|---|---|
+| UC-B2C-026-R15 | packages/shell/scripts/__tests__/linux-media.test.ts; packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx; packages/shell/src/components/__tests__/ResilientVideo.test.tsx; packages/shell/e2e/onboarding-fresh.spec.ts | 옵션·CI 플러그인 검사, 정상/오류/무응답/모델 전환, 360·1100px 정지 그림·키보드 입력. 빈 모델은 기존 오류 상태, 목록·저장 변경 없음. Rust 변경 없음. |
+
+### UC-B2C-026-R15 — 개발판 Vosk 묶음 보강
+개발판 설치 빌드는 productName=Naia-dev여도 검증된 Vosk를 탐색해 Linux 산출물을 만든다.
+
+| UC | Test Coverage Map | 검증 |
+|---|---|---|
+| UC-B2C-026-R15 | packages/shell/scripts/__tests__/linux-vosk.test.ts; packages/shell/scripts/__tests__/platform-matrix.test.ts | 실제 ELF DT_NEEDED 탐색 실패→성공, prod/dev·공백 경로·기존 환경 보존·다른 OS 무변경, core build→Tauri 환경 전달 순서. 실 linuxdeploy prod 성공/dev 실패→둘 다 성공은 실행 결과 참조. |
+
+## UC-B2C-026-R16 (#792)
+설정의 직접 설정 모델 목록이 하나면 이름 표시와 적용 시 main 역할의 모델이 일치한다. 목록 도착 후 설정 이벤트가 빈 모델을 재주입해도 적용 가능하다. 빈 목록/ASR 전용은 대화 모델을 만들지 않고, 두 모델은 선택을 유지한다. 영상 오류는 정지 그림 복구를 유지하며 진단 상태를 기록한다.
+
+Test Coverage Map: SettingsTab.test.tsx 단일 모델+config event→Apply; prebaked-renderer.test.ts 디코더 오류 진단; nva-prebaked.spec.ts 기존 좁은 폭/오류 복구/키보드 브라우저 회귀.
+
+| UC | 시험 파일 | 확인 |
+|---|---|---|
+| UC-B2C-026-R16 | packages/shell/src/components/__tests__/SettingsTab.test.tsx; packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts; packages/shell/e2e/ollama-settings.spec.ts; packages/shell/e2e/nva-prebaked.spec.ts; packages/shell/e2e/onboarding-fresh.spec.ts | 단일 모델 표시/저장/설정 이벤트, ASR 혼합/복수 모델, 디코더 진단, 360/1100px 키보드 적용과 정지 그림 |
+
+
+### UC-B2C-026-R17 — 대화 사이 기억 (#792)
+대화 A에서 “내 할 일은 제안서 작성”, “다음 주 보라 님 답사 간다”라고 말한다. 기억 목록에 사실이 표시되고 셸을 다시 켠 뒤 새 대화 B의 “내 할 일 뭐였지?”에 저장한 사실로 답한다. 작은 LLM 미설정/접속 실패는 메인 두뇌로 대체하며 설정에서 알린다. 임베딩 없음은 경고와 로컬 주소 설정 길을 제공하고 제한된 키워드 회상으로 동작한다. 기억 목록은 정리 대기 건수를 표시한다. Linux 비밀 저장 도구 누락은 쉬운 말로 복구를 안내한다.
+
+| Test Coverage Map — R17 | 검증 |
+|---|---|
+| 저장→사실 추출→재시작→새 대화 | 실제 memory adapter + 가짜 LLM/임베딩, 최근 사실·오류 재시도 |
+| 설정 기본/빈 값/진행/성공/접속 실패 | SmallLlmSection 컴포넌트와 실 브라우저, 값 저장·메인 대체 표시 |
+| 기억 빈 목록/정리 대기/완료/오류 | SettingsTab, Rust 읽기, 키보드·ARIA·360/1100px UX |
+| Linux 저장 실패 | .deb libsecret-tools, AppImage 기동 검사, 쉬운 말 오류 |
+
+R17 검증 연결: `memory-role-summarizer.contract.test.ts`(재개방 및 대화 처리기), `uc1-memory-process.integration.test.ts`(실 프로세스 재시작, 임베딩 없음/가짜 임베딩), `memory-settings.spec.ts`(360/1100px 빈 목록·대기·성공·오류 복구·로컬 임베딩 설정), `SmallLlmSection.test.tsx`, `linux-media.test.ts`, Rust `r17_pending_tests`. 설치된 준 3090 모델 자체의 정확도와 실 장치 인수는 별도이며 자동 시험의 가짜 답변을 실 모델 품질로 해석하지 않는다.
+
+R17 exact Agent pin: `c34410479779a8d290eaf819ac18674764103849` (R9의 ecb879b 이력보다 우선). proto SHA는 유지하고 memory는 아래의 R17 exact pin으로 올린다. 로컬 메인 사실 추출의 저장 제한은 30초다.
+
+R17 memory exact pin은 `ab1f8002d31bffacf4779760eda727cc57a658a8` / 0.1.4로 올린다. e8cbd6f에서 fetch 주입·유한 재시도·요약 실패 전달만 추가한다. 실제 고정 소스에서 Agent의 생성자 훅과 요청별 ALS 문맥이 연결됨을 확인했고 memory 인증/삭제69개·Agent 관련290개가 통과했다.
+
+| UC | 시험 파일 | 확인 |
+|---|---|---|
+| UC-B2C-026-R17 | packages/shell/src/components/__tests__/SmallLlmSection.test.tsx; packages/shell/src/components/__tests__/SettingsTab.test.tsx; packages/shell/e2e/memory-settings.spec.ts | 작은 모델 설정·기억 목록 빈/대기/완료/오류·360/1100px. 저장→재시작→새 대화 회상은 Agent 쪽 memory-role-summarizer.contract·uc1-memory-process.integration |
+
+### UC-B2C-026-R18 — 기억 수정 통합과 슬라이드 기본 배치 (#792 P01/P02)
+R17 기억 A→사실>0·대기0→SIGTERM→새 B 회상을 Agent bfa2aa9 / Memory ab1f800의 정확한 API로 검증한다. off·승인 누락·실패 재시도와 0.2.6 설정·캐릭터 제스처를 유지한다. Slides 집중·영상·낭독 중 기본 아바타 칸과 사용자가 선택한 pan/zoom을 유지한다. P02: uc1-memory-process, memory-consolidation, VideoAvatarCanvas, prebaked-renderer, ChatArea, sentence-pipeline 및 slides-sidecar 브라우저/기억 UI 360·1100px 시험에 매핑한다. CSS 배치 fixture는 실 캐릭터 화질/설치판 인수와 구분한다.
+
+| UC | 시험 파일 | 확인 |
+|---|---|---|
+| UC-B2C-026-R18 | packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx; packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts; packages/shell/src/components/__tests__/ChatArea.test.tsx; packages/shell/src/lib/tts/__tests__/sentence-pipeline.test.ts; packages/shell/e2e/slides-sidecar.spec.ts; packages/shell/e2e/memory-settings.spec.ts | 슬라이드 집중·영상·낭독 중 아바타 칸·pan/zoom 유지, 기억 UI 360·1100px. 기억 통합 회상은 Agent 쪽 uc1-memory-process·memory-consolidation |
+### UC-REGRESSION-HOST-BINDING (#853)
+회귀 실행자는 옛 host 필드의 이관 오류, 활성 기계의 누락·빈 값·잘못된 hash, 가상 호스트 불일치를 기록 작성 전에 거부한다. 일치하는 바인딩만 실행할 수 있다.
+
+P02: `src/test/regression-host-privacy.contract.test.ts` — 가상 hostname/platform으로 legacy(정상 hash 동반 포함), 누락, 빈 값, malformed, 불일치, 일치 및 OS 불일치 동작 검증. 공개 기록의 `ranOn.host === machine` 확인. UI/Rust 변경 없음.
+
+Test Coverage Map (P02)
+
+| UC | 시험 파일 | 확인하는 것 |
+|---|---|---|
+| UC-REGRESSION-HOST-BINDING | `src/test/regression-host-privacy.contract.test.ts` | 옛 host 이관 오류, 누락·빈 값·잘못된 hash·불일치 거부, 일치 바인딩만 실행 |
+
+## UC-USAGE-EVENTS — 동의한 셸의 누름·화면 이동 통계
+
+사용자는 첫 실행(기존 설치 포함) ADK 설정 전에 사용 통계 허용/거절을 고르고 설정 일반에서 변경한다. 선택 전에는 통계 번호·사건·대기열·요청이 없다. 거절해도 앱을 계속 사용한다. 끄기는 즉시 모든 창에 반영하고 미전송 사건을 버린다. 도입·설정·대화·기본 앱 제어의 고정 이름표는 [대조표](progress/usage-events/event-inventory.md)를 따른다.
+
+### Usage events Test Coverage Map (P02)
+
+| 시나리오 | 검증 파일 / 그룹 |
+|---|---|
+| UC-USAGE-EVENTS | `packages/shell/src/lib/__tests__/usage-events.test.ts`: 미선택/거절 0건, 허용 후 최초 관측, 끄기·재켜기·창 경합 |
+| 허용 목록·값 검사·본문 2KB·개인 정보 칸 없음, 묶음·실패·포화·만료 | packages/shell/src/lib/__tests__/usage-events.test.ts |
+| 동의 기본/거절/허용/저장 오류·좁은 폭·키보드, 빈 목록/진행은 해당 없음(두 선택 단추), 실제 UI | packages/shell/e2e/usage-events.spec.ts |
+| BroadcastChannel 또는 Web Locks 부재 시 동의·설정 선택 생략 및 저장 없음 | packages/shell/e2e/usage-events.spec.ts |
+| 설정 로그인 성공·잔액 조회 뒤 성공 사건, 브라우저 실패 사건 없음 | packages/shell/src/components/__tests__/SettingsTab.test.tsx |
+| 독립 Slides 실제 빌드의 시작 및 셸 패키지 버전 주입 | packages/shell/e2e/slides-standalone-build.spec.ts |
+| 14개 언어 동일 키·한국어/영어 실제 문구 | packages/shell/src/lib/__tests__/i18n-user-facing.test.ts |
+| 네이티브 분류 | 기존 distribution.rs/배포 시험 재사용, Rust 변경 없음 |
+| DOM 누름 선언과 허용 목록/문서 전수 정합 | packages/shell/src/lib/__tests__/usage-inventory.test.ts |
+
+수신처 미승인 상태에서 Azure 실수신·비용/권한/보고 시험은 완료로 주장하지 않는다.
+
+## UC-BROADCAST-STREAM-026 — OBS 없이 나이아 쉘에서 바로 방송을 송출한다 (0.2.6)
+
+사용자는 설정의 방송 절에서 플랫폼(유튜브·트위치·치지직·숲), 서버 주소, 해상도(1080p30/720p30), 방송 키를 설정하고 AI 막대(AiControlBar)의 방송 단추로 RTMP(S) 송출을 시작·중지한다. 방송 키는 비밀 저장소에 보관하고 화면과 로그에서는 가린다(`***`). 리눅스(웨이랜드)에서는 포털 ScreenCast 창 하나(`persist_mode=2`, 복원 토큰을 앱 설정에 저장해 허용은 처음 한 번만)로 잡은 PipeWire 화면 노드와, PipeWire 가상 싱크 `naia-broadcast-mix`에 나이아 프로세스 트리(셸·WebKitWebProcess)의 `Stream/Output/Audio` 출력 포트를 스피커 연결을 유지한 채 2초마다 이어 만든 `naia-broadcast-mix.monitor` 소리를 GStreamer 파이프라인(`pipewiresrc` + `pulsesrc` → `nvh264enc`/`x264enc` + `avenc_aac`/`voaacenc` → `flvmux` → `rtmp2sink`)으로 내보내고, 방송이 끝나면 가상 싱크와 연결을 정리한다. 윈도우에서는 `ffmpeg`(`gdigrab` + stdin PCM) 길을 유지하며, 공유 AudioContext `AudioWorklet` 웹 오디오 브리지는 운영체제 오디오 루프백 대체 길로 남긴다. 방송 중 유튜브 반주를 고르면 막지 않고 `"저작권 곡이면 방송이 멈출 수 있어요"` 한 줄 알림만 표시한다.
+
+| 상태 | 사용자 기대 |
+|---|---|
+| 기본·빈 키 | 방송 키가 없으면 AI 막대의 방송 단추는 비활성화된다. 설정 방송 절에서 플랫폼을 고르면 기본 RTMP(S) 서버 주소가 채워진다. |
+| 진행(방송 중) | 방송 단추에 빨간 점과 경과 시간(`MM:SS` / `HH:MM:SS`)이 표시된다. 유튜브 반주를 고르면 재생을 막지 않고 `저작권 곡이면 방송이 멈출 수 있어요` 한 줄 알림만 보인다. |
+| 오류·복구 | 송출 프로세스(GStreamer 또는 ffmpeg)가 예기치 않게 종료되면 상태를 `끊김`으로 바꿔 알리고 10초 간격으로 최대 3회 자동 재시작한다. |
+| 종료·기록 | 방송을 끄면 리눅스 가상 싱크(`naia-broadcast-mix`)와 포트 연결을 지우고 `<ADK>/data-private/broadcast/log.jsonl` 에 `{start, end, minutes, answers, credits_used, brain, platform, encoder, drops}` 한 줄을 기록한다. |
+
+Test Coverage Map (P02)
+
+| UC 상태·행동 | Vitest·Rust 파일/그룹 | 로컬·실기 증거 |
+|---|---|---|
+| 플랫폼별 키프레임·비트레이트 프리셋, 방송 키 `***` 마스킹, 사이드카 경로 해석, 48kHz 스테레오 PCM 묶음, 방송 종료 `log.jsonl` 기록, 방송 중 유튜브 반주 허용 + 저작권 한 줄 알림 | `packages/shell/src-tauri/src/broadcast.rs` — `platform_presets_match_keyframe_and_bitrate_table`, `stream_key_is_always_redacted_with_asterisks`, `resolve_ffmpeg_path_prefers_sidecar_then_env_then_path`, `append_broadcast_log_writes_single_jsonl_record`, `pack_f32_stereo_to_s16le_interleaves_and_clamps_samples`; `packages/shell/src/lib/__tests__/broadcast.test.ts` | Vitest 및 3090 `cargo test --lib broadcast` |
+| 리눅스 PipeWire 가상 싱크(`naia-broadcast-mix`)·프로세스 트리 오디오 노드 탐색·링크·해제, 포털 ScreenCast(`persist_mode=2`, `restore_token`) 및 GStreamer 파이프라인(`pipewiresrc` + `pulsesrc` → `nvh264enc`/`x264enc` + `avenc_aac`/`voaacenc` → `flvmux` → `rtmp2sink`) 구성 | `packages/shell/src-tauri/src/broadcast.rs` — `linux_gstreamer_pipeline_args_and_redaction`, `pipewire_process_tree_audio_port_matching`, `portal_screencast_restore_token_roundtrip` | 3090 `pw-play` 시험음 + `naia-broadcast-mix.monitor` 5초 녹음 실측; 포털 창 선택은 사람 허용 1회 필요 |
+
+## UC-NVA-BROADCAST-HOTFIX — 방송 화면 시험 자산 제거 (#451 후속)
+
+P01: 방송 중 클립 전환·interrupt 이후 이전 재생 시작 타이머가 오류를 만들지 않는다. 실제 로딩 실패에도 시험 VRM 캡처를 표시하지 않고 투명하게 유지하며 기존 상태 안내를 제공한다. 시험용 VRM 프리셋 두 개를 제거한다.
+
+P02 Test Coverage Map:
+
+| 상태/시나리오 | P04 검증 |
+|---|---|
+| interrupt/루프 전환, 이전 play의 늦은 reject, 현재 클립의 실제 timeout | `packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts` |
+| 기본·진행·성공, 디코더 거절·무응답 오류 및 이미지 없는 투명 상태 | `packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx`, `packages/shell/src/components/__tests__/ResilientVideo.test.tsx` |
+| 정상 네 VRM 프리셋과 카드 | `packages/shell/src/lib/__tests__/avatar-presets.test.ts`, `packages/shell/e2e/205-onboarding-avatar-grid.spec.ts` |
+| 빈 미디어·로딩·성공·오류·재마운트 복구, 360/1100px, 상태 안내·키보드 입력·투명 DOM | `packages/shell/e2e/broadcast-transparent-fallback.spec.ts` |
+
+Rust 변경 없음. 실제 3090 방송 운영 수용과 브라우저 IPC fixture 검증은 구분한다.
+
+P04/P05: 관련 Vitest 35/35, 최종 renderer 22/22, Shell typecheck 통과. Playwright 정상 카드·레이아웃 3/3 및 투명 오류 360/1100px 2/2 통과. 오류 상태는 기존 polite status로 안내하며 이미지와 canvas는 보이지 않고 키보드 입력은 유지된다. 재마운트 시 로딩 상태로 복구한다. 스크린샷·DOM·폭 검토에서 정보 위계와 가로 넘침 이상 없음. 신규 입력/제어 및 Rust 변경 없음. 전체 Shell 실행의 비관련 실패는 결과 보고서에 별도 기록한다.
+
+### UC-NVA-BROADCAST-HOTFIX browser regression verification (#451, #855)
+
+P01–P03: preserve authored greeting playback in Linux Chromium while retaining the WebKitGTK MediaSource workaround; a media failure remains transparent with keyboard input usable. Use deterministic avatar crop assets and native workspace boot fixtures. Korean layout is measured after Markdown paints; Slides video labels follow the fixture locale.
+
+| Scenario | P02/P04 verification |
+|---|---|
+| Desktop/narrow avatar crop; native workspace startup | `packages/shell/e2e/205-onboarding-avatar-grid.spec.ts`, `packages/shell/e2e/900-startup-latency.spec.ts` |
+| Authored greeting playback 360/1100px and decoder routing | `packages/shell/e2e/character-theme.spec.ts`, `packages/shell/src/lib/__tests__/local-media-url.test.ts` |
+| Korean text/long URL; failed media with keyboard input 360/1100px | `packages/shell/e2e/chat-korean-keepall.spec.ts`, `packages/shell/e2e/onboarding-fresh.spec.ts` |
+| Installed video narration, pause/resume, narrow layout and locale | `packages/shell/e2e/slides-sidecar.spec.ts` |
+## UC-WEB-KIOSK-FIX7B — 대표님 6판 실주소 지적 나머지 8건 (2026-11-08)
+
+6판 실주소 시연 검수에서 지적된 나머지 8건을 해결한다:
+1. **가로·세로 손 전환 단추(`FR-WEB-KIOSK-FIX7B.1`)**: 화면 방향 자동 판단과 별도로 사용자가 가로 배치(`landscape`)·세로 배치(`portrait`)를 직접 바꾸는 아이콘 단추(`data-testid="layout-orientation-toggle"`)를 두고 선택 상태를 기억한다. 휴대폰 세로(`412x915`)에서 가로 배치를 고르면 가로 배치로 그리고, 가로 화면(`915x412`, `1440x900`)에서 세로 배치를 고르면 세로 배치로 그린다.
+2. **아래 줄 AI·TTS·방송 글자를 아이콘으로(`FR-WEB-KIOSK-FIX7B.2`)**: 대화창 위 줄(`.chat-header` 안 `AiControlBar`)의 `"AI"`, `"TTS"`, `"방송"` 글자 단추를 아이콘 단추로 바꾸고 켜짐·꺼짐이 아이콘 색·모양으로 보이게 하며 `title`·`aria-label`로 이름을 유지한다. 휴대폰 폭(`412px`)에서 한 줄에 들어간다.
+3. **아바타 아이콘과 확대·축소·이동 정리(`FR-WEB-KIOSK-FIX7B.3`)**: 아바타 영역 오른쪽 아래 구석의 작은 단추들을 아바타 아이콘 단추(`data-testid="avatar-controls-toggle"`) 하나로 묶고, 누르면 확대(`+`)·축소(`−`)·이동(`✥`, 회전 `⊕` 포함)·위치 초기화(`⌂`) 및 배치 전환 단추가 펼쳐지게 정리한다.
+4. **가로 배치 처음 아바타 영역 비율(`FR-WEB-KIOSK-FIX7B.4`)**: 가로 배치일 때 처음 아바타 영역 비율을 줄여 대화창이 주가 되도록 초기 대화창 높이 비율을 높이고(`KIOSK_SHELL_CHAT_HEIGHT_RATIO = 0.76`), 사용자가 바꾼 대화창 높이·가로 폭 비율을 기억한다.
+5. **가로 배치 오른쪽 `"naia-adk 프로젝트를 읽지 못했습니다"` 패널 제거와 대화창 잘림 방지(`FR-WEB-KIOSK-FIX7B.5`)**: 웹 시연판(`isKioskDemo()`)에서는 데스크톱 전용 프로젝트 선택 패널(`projects` 앱)을 빼고, 데스크톱(`1440x900`)과 휴대폰 가로(`915x412`) 모두에서 대화창이 잘리지 않게 한다.
+6. **캐릭터 카드·페르소나·`AGENTS.md` 역할 분리(`FR-WEB-KIOSK-FIX7B.6`, 결정 문서 3절 그대로)**:
+   - `KIOSK_AGENTS_MD`에서 1절 `"지나가 누구인가"` 정체성을 빼고 `"지금 캐릭터는 페르소나 설정(캐릭터 카드)을 따른다."` 한 줄만 둔다(일하는 규칙·근거 규칙·도구는 그대로 유지).
+   - `KIOSK_PERSONA_MD`(`persona/jina.md`)와 `config-seed.ts`의 지나 페르소나 기본값을 **지나 캐릭터 카드 한 장**(`chara_card_v2` JSON: `name: "지나"`, `description`, `personality`, `scenario`, `first_mes` = 시연판 첫 인사, `mes_example`)으로 옮겨 시연판 첫 실행 때 카드 라이브러리에 들어가 적용된 상태로 시작하게 한다(지나 정지 그림 `/nva/jina/speech/neutral-head.png` 포함).
+   - 지나 카드를 지나 NVA 테마(`nvaModel: "jina"`, 목소리 설정값 그대로, 배경)와 묶어 다른 카드를 적용했다가 지나 카드로 돌아오면 지나 테마로 돌아온다.
+   - **웹 시연판 지나 테마 배경**: 웹 시연판(`isKioskDemo()`)의 지나 테마 기본 배경(`KIOSK_JINA_THEME.backgroundVideo`)은 웹 번들 자산인 사무실 배경(`"naia-autumn-office-live.mp4"`, `WEB_DEFAULT_BACKGROUND`)을 쓰며, 웹 모드에서 테마나 설정이 가리키는 배경 파일이 `WEB_BACKGROUND_ASSETS`에 없을 때는 빈 화면이 되지 않도록 콘솔 경고(`Logger.warn`) 한 줄을 남기고 기본 배경(`WEB_DEFAULT_BACKGROUND`)으로 돌아간다(데스크톱 앱 동작은 그대로 유지).
+   - 페르소나 탭에서 적용된 카드의 칸(이름, 소개 `description`, 성격, 상황, 첫 인사 + `alternate_greetings` 고르기, 예시 대화, 로어북 항목 목록, 카드 쪽 지시 `system_prompt`·`post_history_instructions`, 만든 사람·메모·꼬리표)을 모두 보이고 고칠 수 있게 하며, 고친 칸은 `"카드에서 바꿈"` 표시를 붙이고 `"카드 원래대로"` 단추로 되돌린다. 고친 값은 실제 대화 시스템 프롬프트에 들어가며, 카드가 도구 권한·모델·안전 규칙을 못 바꾸는 계약은 그대로 지킨다.
+7. **웹 시연판 방송 단추 숨김, 대화창 위 네 단추(`FR-WEB-KIOSK-FIX7B.7`)**: 웹 시연판 빌드(`VITE_NAIA_KIOSK_DEMO=1`)에서 방송 기능 단추를 숨기고 캐릭터 카드 불러오기는 그대로 둔다. 14판(2026-11-13)부터 AI 참견·능동발화 단추는 다시 보이고, 대화창 위에는 AI 참견·말하기·능동발화·아바타 마크 네 단추만 보인다(방향 토글은 숨김).
+8. **목소리 BC250 직결 흔적 지우기(`FR-WEB-KIOSK-FIX7B.8`)**: `packages/shell/src/lib/config-seed.ts`의 `KIOSK_DEMO_TTS_HOST`와 `vllmTtsHost: KIOSK_DEMO_TTS_HOST` 시드를 지운다(`synthNextain` 게이트웨이 `/v1/audio/speech` 경로와 8초 브라우저 대체 경로 모두 이 값을 쓰지 않음을 확인). `KIOSK_DEMO_TTS_VOICE`는 바꾸지 않는다.
+
+### Test Coverage Map — UC-WEB-KIOSK-FIX7B
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 가로·세로 손 전환 단추 기본 표시·상태 기억, AI·TTS·방송 아이콘 단추(`title`·`aria-label`), 아바타 구석 아이콘 1개 묶음 및 펼침, 가로 배치 초기 대화창 비율 확대·비잘림, 시연판 `projects` 앱 제외, 지나 캐릭터 카드+테마 기본 적용, 시연판 방송·AI 참견 숨김, `KIOSK_DEMO_TTS_HOST` 제거 | `AiControlBar.test.tsx`, `AppMainContent.test.tsx`, `kiosk-demo.test.ts`, `character-theme.test.ts`, `SettingsTab.test.tsx` |
+| 빈 목록 | 첫 실행 빈 저장소에서도 지나 캐릭터 카드와 지나 NVA 테마가 라이브러리에 시드되어 적용된 상태로 시작 | `kiosk-demo.test.ts`, `character-theme.test.ts` |
+| 진행 | 페르소나 탭에서 적용된 카드의 모든 칸 편집 중 `"카드에서 바꿈"` 표시 및 `"카드 원래대로"` 복원 동작 | `character-theme.test.ts`, `SettingsTab.test.tsx` |
+| 성공 | 카드 칸 수정 내용이 실제 대화 시스템 프롬프트(`config.persona` / `buildKioskSystemPromptFromSnapshot`)에 반영되고, 다른 카드 적용 후 지나 카드로 돌아오면 지나 테마(`nvaModel: "jina"`, 목소리, 웹 시연판 지나 테마 배경 `naia-autumn-office-live.mp4`) 복원 및 미설치 웹 배경 시 콘솔 경고 후 기본 배경 폴백 | `character-theme.test.ts`, `kiosk-demo.test.ts`, `adk-snapshot-fs.test.ts`, `SettingsTab.test.tsx` |
+| 오류·보안 경계 | 손상된 카드 거절 및 카드가 도구 권한(`enableTools`/`allowedTools`)·모델(`provider`/`model`)·안전 규칙(`AGENTS.md`/`rules/response-rules.md`)을 바꾸지 못함 | `character-theme.test.ts`, `kiosk-demo.test.ts` |
+| 좁은 폭 / 반응형 | 휴대폰 세로(`412x915`), 휴대폰 가로(`915x412`), 데스크톱(`1440x900`)에서 대화 머리 한 줄 유지, 손 전환 배치 전환, 대화창 잘림 없음 | `AiControlBar.test.tsx`, `AppMainContent.test.tsx`, `fix7b-shots` 캡처 |
+
+## UC-WEB-KIOSK-FIX7C — 7판 고침 셋째 묶음: 매팅 머리카락·동작 구멍 제거, 캔버스 고화질 버퍼·확대, 슬라이드 앱 노출 (2026-11-08)
+
+7판(`fix7`·`fix7b`) 적용 뒤 발견된 아바타 매팅 구멍, 화면 축소·확대 저해상도 흐림, 웹 시연판 슬라이드 앱 목록 누락을 해결한다:
+1. **머리 위 점 및 동작 클립 구멍 제거(`FR-WEB-KIOSK-FIX7C.1`)**: `nva-chromakey-gl.ts`(`alpha-repair`)와 `nva-stacked-alpha-gl.ts`에서 바깥 윤곽선(어깨·팔·목)의 검은 줄 제거와 색 복원은 유지하되, 어두운 머리카락 안쪽 픽셀을 밝게 띄우거나 침식해 노란·갈색 배경 점이 비치지 않게 하고, 대기(`idle.webm`)·발화(`talking-ko.webm`)·동작 클립(`greeting.webm`·`guidance.webm`·`idea.webm`·`happy.webm`) 전부의 머리카락·몸통 안쪽 구멍을 주변 깨끗한 색으로 메운다. 오목한 바깥 배경(귀·턱·포니테일 틈·고양이 귀 사이)은 메우지 않는다.
+2. **캔버스 버퍼 표시 크기×확대×화소 비율 맞춤 및 `imageSmoothingQuality="high"`(`FR-WEB-KIOSK-FIX7C.2`)**: `VideoAvatarCanvas.tsx`에서 캔버스 버퍼를 고정 `720×1280` + CSS `scale(zoom)`으로 늘리는 대신, `표시 크기 × zoom × min(devicePixelRatio, 2)`로 맞추고 `ResizeObserver`와 `zoom` 변경 때 다시 맞춘다. `VideoAvatarCanvas.tsx`, `prebaked-renderer.ts`(`ctx`·`offscreenCtx`·동작 클립 경로 포함), `nva-procedural-motion.ts` 모든 2D 컨텍스트에 `imageSmoothingEnabled = true; imageSmoothingQuality = "high"`를 적용해 `1920×1080`(화소 비율 1·1.25) 등 축소·확대 화면 모두에서 고화질을 유지한다.
+3. **웹 시연판 앱 목록에 슬라이드 앱 노출(`FR-WEB-KIOSK-FIX7C.3`)**: 이미 있는 `SlidesViewer.tsx`·`SlidesCenterArea.tsx`와 `lib/kiosk-demo/slides.ts`(IR 공개 덱 `ir-public.json`)를 사용해 웹 시연판(`isKioskDemo()`) 시작 시 `land.naia.slides` 앱을 등록하고, 데스크톱 앱 막대(`AppBar`)와 휴대폰 세로 메뉴(`.web-mobile-menu-list`) 모두에서 슬라이드 아이콘을 보여 주며, 열면 IR 공개 덱 첫 장이 뜨고 대화로 `"다음 장"`을 말하면 2장으로 넘어간다.
+
+### Test Coverage Map — UC-WEB-KIOSK-FIX7C
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | `nva-chromakey-gl`·`nva-stacked-alpha-gl` 내부 구멍 메움 및 바깥 테두리 침식 분리, 캔버스 버퍼 `표시 크기 × zoom × dpr` 및 `imageSmoothingQuality="high"`, 시연판 앱 목록 `land.naia.slides` 노출 | `VideoAvatarCanvas.test.tsx`, `prebaked-renderer.test.ts`, `nva-stacked-alpha.test.ts`, `slides.test.ts` |
+| 빈 목록 / 초기 | 시연판 부팅 시 대화 입력 전에도 앱 목록에 슬라이드 앱 아이콘이 표시되고 클릭 시 IR 공개 덱 1장 표시 | `slides.test.ts`, `fix7c-shots/after-slides-app.png` |
+| 진행 | 동작 클립(`greeting`·`guidance`·`idea`·`happy`) 재생 및 발화(립싱크) 중에도 고화질 버퍼와 매팅 구멍 메움이 동일하게 적용됨 | `prebaked-renderer.test.ts`, `fix7c-shots/after-motion-*.png` |
+| 성공 | 슬라이드 앱 열기 후 `"다음 장"` 대화로 2장 전환, 확대(`zoom=2`, `zoom=1.5`) 및 `dpr=2`·`1920x1080`(`dpr=1`·`1.25`)에서 버퍼 크기·화질 확인 | `VideoAvatarCanvas.test.tsx`, `slides.test.ts`, `fix7c-shots` |
+| 오류·보안 경계 | 비시연판 웹 모드에서는 데스크톱 전용 슬라이드 명령 차단 유지, 오목한 바깥 배경(귀·목·포니테일 틈) 오탐 메움 0 | `slides.test.ts`, `fix7c-shots` |
+| 좁은 폭 / 반응형 | 휴대폰 세로(`412x915`) 메뉴에서 슬라이드 앱 열기·닫기(`✕`), 데스크톱(`1440x900`, `1920x1080`) 반응형 확인 | `fix7c-shots` 캡처 |
+
+## UC-WEB-KIOSK-FIX7D — 웹 시연판 탐색기 배치 유지 및 유튜브 재생 (2026-11-08)
+
+7판 넷째 묶음(`fix7d`)으로 대표님이 앞서 지적한 두 가지 문제를 해결한다:
+1. **탐색기 누르면 배치가 가운데로 초기화되는 결함 해결(`FR-WEB-KIOSK-FIX7D.1`)**:
+   - 웹 시연판(`VITE_NAIA_KIOSK_DEMO=1`, `--mode web`)에서 파일 탐색기 단추(`AppBar`의 `workspace` 탭 `📁`, 휴대폰 메뉴의 `📁 작업 공간`, 또는 `WebWorkspace` 안의 `📁 파일 탐색기` 접기·펼치기 단추 `web-workspace-tree-toggle` / `web-workspace-tree-collapse`)를 눌러 열고 닫아도 사용자가 정한 배치(가로·세로 `layoutOrientation`, 아바타 영역 비율 `chatHeight`·`chatHeightRatio`·`naiaWidth`, 패널 위치 `naiaWidth`·`chatMode`·`railCollapsed`)가 기본 가운데 배치(`38vw` / `44vw`)로 초기화되거나 덮어써지지 않는다.
+   - 휴대폰(세로 화면 및 수동 세로 배치)은 파일 탐색기 트리가 기본 닫힘으로 시작하고 닫으면 본문 보기 영역이 가로 폭을 꽉 채우는(`fix7` 결정) 동작을 그대로 지킨다.
+2. **웹 시연판 유튜브·BGM 재생(`FR-WEB-KIOSK-FIX7D.2`)**:
+   - 웹 시연판(`VITE_NAIA_KIOSK_DEMO=1`, `--mode web`)에서 `"유튜브 틀어 줘"`(또는 `"음악 틀어 줘"`, `"노래 틀어 줘"`, `"유튜브 멈춰"` 등)를 대화로 요청하거나 상단 BGM·유튜브 재생기(`BgmPlayer`)를 누르면 데스크톱 전용 막힘 없이 열쇠 없는 브라우저 호환 방식(`youtube-nocookie.com/embed/...` iframe API 및 내장 공개 카탈로그 검색 폴백)으로 실제 재생기가 뜨고 재생·정지된다.
+
+### Test Coverage Map — UC-WEB-KIOSK-FIX7D
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 웹 시연판에서 탐색기 단추·트리 토글 기본 표시 및 상단 BGM·유튜브 재생기(`BgmPlayer`) 기본 마운트·`skill_youtube_bgm` 도구 노출 | `AppMainContent.test.tsx`, `AppBar.test.tsx`, `App.test.tsx`, `BgmPlayer.test.tsx` |
+| 빈 목록 / 닫힘 | 휴대폰·세로 배치에서 파일 탐색기 트리 기본 닫힘 및 닫았을 때 본문 보기 영역이 가로 폭 100% 채움 | `web-workspace-path.test.tsx`, `fix7d-shots/after-explorer-412x915.png` |
+| 진행 | 대화로 `"유튜브 틀어 줘"` 요청 시 `skill_youtube_bgm` 도구 호출 및 `youtube-nocookie.com/embed/...` 재생기 로드·재생 상태(`playing`) 진입 | `ChatArea.test.tsx`, `bgm-skill.test.ts`, `BgmPlayer.test.tsx` |
+| 성공 | 탐색기 열고 닫은 뒤 `layoutOrientation`·`chatHeight`·`chatHeightRatio`·`naiaWidth`·`chatMode`·`railCollapsed` 값이 그대로 유지되고, 유튜브 재생 중 멈춤(`stop` / `"유튜브 멈춰"`) 시 즉시 정지 | `AppMainContent.test.tsx`, `web-workspace-path.test.tsx`, `bgm-skill.test.ts`, `ChatArea.test.tsx` |
+| 오류·폴백 | 데스크톱 BGM 사이드카(`ensure_bgm_server` / `127.0.0.1:18791`)나 CLI 감지(`cli_detect_refresh`)가 없는 웹 환경에서도 오류 없이 내장 유튜브 카탈로그로 검색·재생되고 `SkillsTab`이 깨끗하게 표시됨 | `bgm-skill.test.ts`, `BgmPlayer.test.tsx`, `SkillsTab.test.tsx` |
+| 좁은 폭 / 반응형 | 데스크톱(`1440x900`)과 휴대폰(`412x915`)에서 탐색기 전후 배치 유지(`before/after-explorer-*.png`) 및 유튜브 재생기 표시(`after-youtube-*.png`) 확인 | `fix7d-shots` 헤드리스 브라우저 캡처 |
+
+## UC-WEB-KIOSK-FIX7F — 7판 고침 여섯째 묶음: 지나 정수리 들쭉 자국 제거, 지나 애니 머리카락 테두리 점선 제거, 대화창 머리 줄 단추 겹침 방지, 지나 치마·팔 바깥 가장자리 계단 현상 제거 (2026-11-08)
+
+7판(`fix7c`·`fix7d`·`fix7e` 병합본) 캡처 검수에서 발견된 네 가지 문제를 해결한다:
+1. **지나(실사) 머리 정수리 가운데 들쭉날쭉 자국 제거(`FR-WEB-KIOSK-FIX7F.1`)**:
+   - `nva-chromakey-gl.ts`(`alpha-repair`, `u_mode == 1`)에서 정수리 안쪽 구멍(위·아래 모두 머리카락에 둘러싸인 내부 구멍) 메움은 유지하되, 정수리 최상단 바깥 윤곽선에서 알파 팽창(`max(a, avgA1 * 0.85)`)으로 반투명 청록 스필 행(`y=66`)이 불투명 계단으로 튀어나오거나 `1~2px` 미세 홈(`y=69, 71`)이 조기 투명 반환(`pE/pW <= 0.05`)으로 패이는 현상을 없앤다.
+   - 어두운 머리카락 가장자리의 청록·파랑 배경 번짐(`B > R`, `G > R`)을 내부 머리색으로 정리해 실사 지나·나이아 화질을 해치지 않으면서 정수리 윤곽이 매끄럽게 이어지게 한다.
+2. **지나 애니 머리카락 바깥 테두리 어두운 점선 제거(`FR-WEB-KIOSK-FIX7F.2`)**:
+   - `nva-chromakey-gl.ts`(`alpha-repair`, `u_mode == 1`)와 `nva-stacked-alpha-gl.ts`에서 진짜 내부 구멍과 바깥 실루엣 테두리를 분리한다.
+   - 바깥 실루엣 테두리에서는 `isCrown`·`isDarkHairEdge`라도 알파를 바깥으로 팽창(`max(a, avgA1 * 0.85)`)하지 않고 `minA1`·`minA2` 기반 바깥 침식(`erode1`·`erode2`)과 투명 도랑(`a ≈ 0`) 바깥에 분리된 1~3px 매팅 잔여 섬 제거를 적용하며, 미리 곱한 검은 테두리 색을 안쪽 머리카락 색으로 치환해 어두운 점선이 남지 않게 한다.
+3. **대화창 머리 줄 `"내 PC에서 대답하기"` 단추와 `"처음으로"` 글자 겹침 방지(`FR-WEB-KIOSK-FIX7F.3`)**:
+   - `87562aba`(가로 대화 머리 겹침 고침)의 방식을 따라 `.kiosk-local-answer-header`와 `.kiosk-chat-reset`이 자식 단추 폭보다 작게 수축해 옆 단추 위로 넘치지 않도록 `flex-shrink: 0`을 부여하고, 데스크톱 가로 배치(`1440x900` 포함 모든 높이)에서 대화 머리 줄 안 `.kiosk-local-answer-hint` 숨김·단추 패딩 축소·`.chat-header` 줄바꿈 허용을 적용한다.
+   - 좁은 폭(`<= 600px`, 휴대폰 세로 `412x915` 포함)에서는 `"내 PC에서 대답하기"` 단추가 화면에서는 짧은 `"내 PC"`로 보이게 줄이되 DOM `textContent`·`aria-label`·`title`은 전체 문구를 유지해 첫 화면과 유튜브 재생 뒤 화면 모두에서 `"처음으로"`와 겹치지 않게 한다.
+4. **실사 지나 휴대폰 세로 첫 화면 치마·왼팔 바깥 가장자리 계단식 들쭉날쭉 현상 제거(`FR-WEB-KIOSK-FIX7F.4`)**:
+   - `nva-chromakey-gl.ts`(`alpha-repair`)에서 자주색(버건디) 치마(`rgb ≈ (72, 9, 16)`, `luma ≈ 0.11`)와 어두운 소매·팔 바깥 가장자리가 `isDarkHairEdge`(`inLuma < 0.22`)로 오분류되어 바깥 침식과 내부 색 치환이 꺼지거나, 바깥 매팅 도랑이 구멍 메움(`hole_fill`)으로 채워져 검은·회색 계단 테두리가 남는 문제를 해결한다.
+   - 구멍 메움을 4방위 불투명 피사체에 둘러싸인 진짜 내부 구멍으로 한정하고, 치마·팔을 포함한 모든 바깥 실루엣 가장자리에 바깥 침식(`erode1`·`erode2`)과 내부 피사체 색 복원을 적용하며, `prebaked-renderer.ts`에서 WebGL 키어 처리 해상도를 원본 비디오 픽셀 격자(`sourceWidth`, `sourceHeight`)에 맞춰 서브텍셀 계단 아티팩트 없이 부드럽게 보간되게 한다.
+
+### Test Coverage Map — UC-WEB-KIOSK-FIX7F
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 지나 정수리 바깥 경계 들쭉 자국·청록 스필 제거, 지나 애니 머리카락 바깥 테두리 어두운 점선·분리 섬 제거, 지나 치마·왼팔 바깥 가장자리 계단 테두리 제거, 대화창 머리 줄 단추 비겹침 | `prebaked-renderer.test.ts`, `ChatArea.test.tsx` |
+| 빈 목록 / 초기 | 첫 진입 기본 대화창 상태(메시지 1건, 유튜브 미재생)에서 데스크톱 `1440x900`·휴대폰 `412x915` 대화 머리 줄 단추 겹침 `0px` 및 치마·팔 가장자리 매끄러움 | `ChatArea.test.tsx`, `fix7f-shots/after-desktop-landscape-home.png`, `fix7f-shots/after-mobile-portrait-home.png` |
+| 진행 | 동작 클립(`greeting`·`guidance`·`idea`) 재생 및 유튜브 BGM 재생(`after-youtube-412x915.png`) 중에도 정수리 구멍 메움 유지 및 대화창 머리 줄 단추 겹침 `0px` | `prebaked-renderer.test.ts`, `ChatArea.test.tsx`, `fix7f-shots/after-youtube-412x915.png` |
+| 성공 | 정수리 2x 지나(`after-head-crown-2x-jina.png`)·정수리 2x 지나 애니(`after-head-crown-2x-jina-anime.png`)·머리어깨 2x 지나 애니(`after-head-shoulder-2x-jina-anime.png`)·휴대폰 세로 첫 화면(`after-mobile-portrait-home.png`) 화소 검증 및 실사 나이아·지나 화질 유지 | `prebaked-renderer.test.ts`, `fix7f-shots` |
+| 오류·보안 경계 | WebGPU 미지원 기기에서 `"내 PC에서 대답하기"` 클릭 시 8GB 안내 배너가 기존과 동일하게 표시되고 오목한 바깥 배경(귀·목·포니테일 틈) 및 몸통 바깥 배경은 메우지 않음 | `ChatArea.test.tsx`, `prebaked-renderer.test.ts` |
+| 좁은 폭 / 반응형 | 데스크톱(`1440x900`), 휴대폰 세로(`412x915`), 초소형 폭(`360px`)에서 대화 머리 줄 단추 경계 상자 교차 `0px` 및 키보드/ARIA 이름 유지 | `ChatArea.test.tsx`, `fix7f-shots` |
+
+## UC-WEB-KIOSK-FIX7G — 7판 고침 일곱째·여덟째 묶음(fix7g·fix7h): 화면 위치·색 문턱 없는 다단계 GPU 외부 연결성 매팅·주 피사체 연결 가는 선 보존·실제 영상 골든 및 반례 GPU 시험 (2026-11-08)
+
+`fix7f`·`fix7g` 적대 검수(`result-fix7frev1.md`, `result-fix7grev1.md`) 지적을 구조적으로 해결하고, 한 번의 조각 셰이더에서 주변 몇 화소와 색 문턱으로 구멍·섬을 맞히는 방식 대신 **다단계 GPU 연결성 채우기(flood)** 구조로 바꾼다:
+1. **외부 배경 연결 마스크로 내부 구멍 판정 — 위치·색 문턱 제거(`FR-WEB-KIOSK-FIX7G.1`, `FR-WEB-KIOSK-FIX7H.1`)**:
+   - `nva-chromakey-gl.ts`에서 화면 위치 상수(`v_uv.y < ...`)뿐 아니라 구멍 판정에 쓰이던 색·휘도 문턱(`luma < 0.26`, `luma < 0.30` 등)에 기대지 않는다.
+   - 낮춘 해상도 FBO 핑퐁 단계에서 캔버스 가장자리에서 시작해 투명 화소를 따라 퍼지는 **바깥 배경 연결 마스크**를 GPU로 계산한다. 바깥과 이어진 투명은 배경(투명 유지)이고, 바깥과 이어지지 않은 투명은 색(어두운 머리 `RGB(20,20,25)`, 중간 회색 `RGB(68,68,68)`, 밝은 흰색 `RGB(230,230,220)`)이나 화면 위아래 위치(`y=50`, `y=90`, `y=160`)와 무관하게 내부 구멍으로 판정해 주변 불투명 피사체 색으로 메운다. 바깥과 틈으로 이어진 오목한 배경은 메우지 않는다.
+2. **주 피사체 연결 마스크로 떨어진 섬 제거 및 모든 방향 가는 선 보존(`FR-WEB-KIOSK-FIX7G.2`, `FR-WEB-KIOSK-FIX7H.2`)**:
+   - 가로·세로 축 길이 휴리스틱 대신, 주 피사체 코어(충분한 두께를 가진 불투명 영역)에서 불투명 화소를 따라 퍼지는 **피사체 연결 마스크**를 같은 GPU 다단계 전파로 계산한다.
+   - 주 피사체와 이어지지 않은 작은 불투명 성분(`2x2` 점, `1px` 도랑 너머 분리 점선, 블록 없이 홀로 떠 있는 `2x20` 섬 등)은 방향·길이와 상관없이 지운다.
+   - 주 피사체에 이어진 가는 선(수직 `2x20`, `45°` 대각선 `(70,59)`, 곡선 잔머리·귀걸이·손끝 등)은 방향과 색상에 상관없이 보존한다.
+   - `nva-stacked-alpha-gl.ts`(WebGL1 폴백 경로)는 축별 소스 텍셀 `uniform vec2 uTexel = vec2(1/videoWidth, 1/(videoHeight/2))`로 색 정리와 고립 점 제거를 분리해 폭 `128`·`720`·`1440`에서 2px 선을 보존한다.
+3. **위치·색 문턱 없는 알파 기반 경계 매끄럽게 하기 및 휴대폰 프레임 캐시(`FR-WEB-KIOSK-FIX7H.3`, `FR-WEB-KIOSK-FIX7H.4`)**:
+   - 구멍 메움과 분리 섬 제거를 마친 뒤 바깥 경계에서만 알파 이웃 분포로 계단·스캔라인 홈과 반투명 스필 테두리를 매끄럽게 정제해, 실제 지나 `idle.webm`(`t=1.000s`) 정수리 ROI(`x=[300,420), y=[20,150)`) 경계 총변동(`≤ 113`)과 굴곡량(`≤ 128`)을 `fix7f` 이하로 유지하고 전체 프레임 분리 섬을 `0`으로 만든다.
+   - 연결성 보조 패스는 낮춘 해상도로 수행하며, 비디오의 현재 클립·시각(`currentTime`)이 바뀌지 않았고 출력 크기가 같으면 이전 프레임의 GPU 결과를 재사용해 휴대폰(`412x915`) 프레임 시간을 최소화한다.
+4. **실제 브라우저 GPU(WebGL2) 실제 영상 골든 시험·반례 시험·화면 폭 경계 상자 시험(`FR-WEB-KIOSK-FIX7G.3`, `FR-WEB-KIOSK-FIX7H.4`)**:
+   - Playwright Chromium 실제 WebGL2에서 실제 영상(`jina/clips/idle.webm` `1.000s`, `jina/clips/talking-ko.webm` `1.000s`, `naia`, `jina-anime`)을 디코드해 같은 시험 안에서 `fix7f` 기준 셰이더와 현재 `NvaChromakeyGL`을 모두 실행하고, 정수리 ROI 경계 총변동·굴곡량이 `fix7f` 측정값 이하이고 분리 섬이 `0`임을 검증한다.
+   - 적대 검수 반례(대각선 연결선 `(70,59)` `A=255` 유지, 분리된 `2x20` 섬 `A=0` 제거, 같은 `4x4` 구멍을 `RGB(20,20,25)`·`(68,68,68)`·`(230,230,220)` 세 색으로 모두 `A=255` 복원, 위아래 위치 이동 불변, 바깥과 이어진 틈 비메움)와 기존 `fix7g` GPU 시험·대화창 머리 줄 6개 뷰포트 경계 상자 시험을 모두 검증한다.
+5. **`.agents/context/process-status.json` 절대 경로 제거(`FR-WEB-KIOSK-FIX7G.4`)**:
+   - 문서와 상태 파일에 개인 절대 경로·열쇠·개인정보를 남기지 않는다.
+
+### Test Coverage Map — UC-WEB-KIOSK-FIX7G / UC-WEB-KIOSK-FIX7H
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 다단계 GPU 외부 배경 연결 마스크(내부 구멍 색·위치 무관 복원) + 주 피사체 연결 마스크(대각선·수직 연결선 보존, 분리 `2x2`·`2x20` 섬 제거) + 알파 기반 경계 정제, `nva-stacked-alpha-gl` 축별 `uTexel` | `prebaked-renderer.test.ts`, `nva-stacked-alpha.test.ts`, `e2e/kiosk-demo.spec.ts` |
+| 빈 목록 / 초기 | 첫 화면 기본 상태에서 데스크톱 `1440x900`·휴대폰 `412x915` 대화 머리 줄 단추 경계 상자 비겹침 및 아바타 정상 표시 | `e2e/kiosk-demo.spec.ts`, `ChatArea.test.tsx`, `fix7h-shots` |
+| 진행 | 실제 영상(`jina` `idle.webm`·`talking-ko.webm` `1.000s`, `naia`, `jina-anime`) 프레임 디코드 및 동일 프레임 재호출 캐시 동작, `412x915` 유튜브 재생 카드 노출 상태 검증 | `e2e/kiosk-demo.spec.ts`, `prebaked-renderer.test.ts`, `fix7h-shots` |
+| 성공 | 실제 Chromium WebGL2에서 실제 영상 정수리 ROI 총변동·굴곡량 `≤ fix7f` 및 분리 섬 `0`, 반례 5종(대각선 연결선 `(70,59)` `A=255`, 분리 `2x20` 섬 `A=0`, 3색 구멍 `RGB(20,20,25)`·`(68,68,68)`·`(230,230,220)` 모두 `A=255`, 위치 이동 불변, 바깥 연결 틈 `A=0`) 전부 통과 | `e2e/kiosk-demo.spec.ts`, `prebaked-renderer.test.ts`, `nva-stacked-alpha.test.ts` |
+| 오류·보안 경계 | 바깥 배경과 이어진 오목한 틈 오탐 메움 `0`, WebGL 컨텍스트 유실 시 안전 폴백, 문서·상태 파일 개인 절대 경로 `0건` | `e2e/kiosk-demo.spec.ts`, `prebaked-renderer.test.ts` |
+| 좁은 폭 / 반응형 | `599x800`, `600x800`, `601x800`, `412x915`, `915x412`, `1440x900`에서 대화창 머리 줄 단추 실제 경계 상자 교차 `0px`, 접근성 이름·키보드 동작 및 `412x915` 프레임 처리 시간 확인 | `e2e/kiosk-demo.spec.ts`, `fix7h-shots` |
+
+## UC-WEB-KIOSK-FIX7J — 7판 고침 열째 묶음(fix7j): 매 장면 GPU 안팎 판정을 중단하고 원본 해상도 정확한 연결 성분으로 구운 `.stacked.mp4` 알파 재생 (2026-11-09)
+
+`fix7a`~`fix7i` 아홉 차례의 런타임 셰이더 유한 전파·문턱 수정을 끝내고, `result-fix7hrev1.md` 적대 검수 지적 1~7을 구조적으로 해결한다. 안팎(연결성) 판정을 런타임 셰이더에서 빼고, 클립마다 원본 해상도에서 정확한 연결 성분(BFS/라벨링, 반복 횟수 상한 없음)으로 한 번 계산한 알파와 경계 색을 `.stacked.mp4`에 구워 기본 재생한다:
+1. **원본 해상도 정확한 연결 성분 기반 오프라인 알파 굽기(`FR-WEB-KIOSK-FIX7J.1`)**:
+   - `packages/shell/src/lib/avatar/nva-alpha-bake.ts`의 순수 함수(`bakeAvatarFrameRgba`, `bakeAvatarFrameAlpha`)와 `scripts/bake-nva-stacked.mjs` 도구는 원본 해상도(`720x1280` 또는 임의 `width x height`)에서 반복 횟수 상한·절반 해상도 다운샘플·사전 브리지·내부 개구부 시드 없이 정확한 연결 성분을 계산한다.
+   - **바깥 배경**: 캔버스 네 가장자리와 4-연결로 이어진 투명 성분(`alpha < 128`)을 BFS로 끝까지 추적한다. 25회 굽은 4px 미로(`64x256`·`256x256`)와 1px 굽은 외부 통로(`128x256`·`720x256`)는 끝점까지 바깥 배경(`A=0`)으로 남고, 가장자리와 이어지지 않은 닫힌 `30x30` 내부 구멍이나 `alpha=0.84`/`0.86` 벽·방향 수 `n=5`/`6` 안쪽 `4x4` 구멍은 불투명(`A=255`)으로 메워진다.
+   - **주 피사체 및 의도된 분리 장식 보존**: 가장 큰 8-연결 불투명 성분을 주 피사체로 선택해 그 성분과 이어진 1px 세로선(`128x256`·`720x256`), `2x20` 세로선, `2x2` `45°` 대각선(`(70,59)`), 대각 한 접점 `2x2` 성분(`(64,54)`, `(65,55)`)을 해상도와 무관하게 보존한다. 주 피사체와 떨어진 `2x20` 섬과 `8x8` 섬(`(61,50,8,8)`) 및 외곽 매팅 부스러기는 제거하되, `jina-anime` `idea` `1.717s` 손가락 위 별 효과(`bbox x[209,250] y[164,210]`) 등 의도된 분리 장식은 규칙으로 보존한다.
+   - **경계 알파·색 보정 단계 분리**: 연결성 판정 뒤에 별도 단계로 닫힌 구멍 내부 색 복원과 바깥 경계 다크 매트·청록/주황 스필 제거 및 경계 알파 정제를 수행한다.
+2. **`result-fix7hrev1.md` 반례 전수 순수 함수 시험 고정(`FR-WEB-KIOSK-FIX7J.2`)**:
+   - 구현 전 `packages/shell/src/lib/avatar/__tests__/nva-alpha-bake.test.ts`에 `result-fix7hrev1.md`의 모든 반례와 의도된 별 장식 보존 시험을 순수 함수 단위 시험으로 먼저 고정(RED 커밋)하고, 구현 후 모두 통과(GREEN)시킨다.
+3. **전체 키오스크 클립 `.stacked.mp4` 굽기 및 매니페스트/클립 선택 우선화(`FR-WEB-KIOSK-FIX7J.3`)**:
+   - `jina`(5개), `jina-anime`(4개), `naia`(4개), `minho`(3개), `minho-anime`(3개) 클립을 구워 `*.stacked.mp4`를 생성하고 각 `manifest.json`의 `stacked_alpha.clips`에 등록한다.
+   - 원본 `.webm`은 되돌리기용(`?nva_alpha=webm`)으로 남기되, 기본 클립 선택(`shouldUseStackedAlpha` 및 `VideoAvatarCanvas`)은 `stacked_alpha.clips`의 `.stacked.mp4`를 우선 선택한다.
+4. **런타임 stacked 클립의 `alpha-repair` 우회 및 미구운 클립 폴백 한계 명시(`FR-WEB-KIOSK-FIX7J.4`)**:
+   - 런타임(`prebaked-renderer.ts`)에서 `.stacked.mp4` 클립(`isStackedAlphaClipUrl`)은 `NvaChromakeyGL`(`alpha-repair`)을 거치지 않고 `NvaStackedAlphaGL`로 직접 그린다. `NvaStackedAlphaGL`은 이미 구워진 상단 색·하단 알파를 침식 없이 충실히 합성해 1px/2px 선과 대각 한 접점 `2x2` 성분을 보존한다.
+   - `NvaChromakeyGL`의 `alpha-repair` 셰이더는 `.stacked.mp4`가 없는 클립(사용자·스튜디오 새 미구운 `.webm` 클립 또는 `?nva_alpha=webm` 강제 폴백) 전용으로만 남기고, 그 경우 유한 GPU 패스 한계가 있음을 문서에 명시한다.
+5. **실제 Chromium Blob/206 seek 12개 클립 다중 시각 측정 및 문서 정합(`FR-WEB-KIOSK-FIX7H.1~4`, `FR-WEB-KIOSK-FIX7J.5`)**:
+   - `packages/shell/e2e/kiosk-demo.spec.ts`에서 Blob URL 또는 HTTP `206 Partial Content` Range 응답으로 실제 `video.currentTime`이 요청 시각(`1.000s`, `0.373s`, `1.717s`, 오차 `< 0.05s`)으로 이동했음을 검증하고, 12개 클립의 정수리 ROI(`x[300,420), y[20,150)`) 경계 총변동(TV)·굴곡량(Curv) 비퇴행, 불필요한 분리 섬 `0`(단 `jina-anime/idea` `1.717s` 별 효과 보존), stacked 경로 반례 GPU E2E를 검증한다.
+   - `docs/requirements.md`에 `FR-WEB-KIOSK-FIX7H.1~4`와 `FR-WEB-KIOSK-FIX7J.1~5`를 모두 정의해 시나리오-요구사항 추적성 공백을 닫는다.
+
+### Test Coverage Map — UC-WEB-KIOSK-FIX7J
+
+| 상태 | 검증 | 시험 |
+|---|---|---|
+| 기본 | 원본 해상도 정확한 연결 성분 알파 굽기(`nva-alpha-bake.ts`), 전 클립 `.stacked.mp4` 우선 선택, stacked 클립 런타임 `alpha-repair` 우회 및 baked 고립 픽셀 알파 180 보존(`FR-WEB-KIOSK-FIX7J.6`, Chromium GPU) | `nva-alpha-bake.test.ts`, `nva-stacked-alpha.test.ts`, `prebaked-renderer.test.ts`, `VideoAvatarCanvas.test.tsx`, `e2e/kiosk-demo.spec.ts` |
+| 빈 목록 / 초기 | 투명 입력 프레임(`A=0`) 또는 주 피사체 없는 단독 소형 섬(`2x20`, `8x8`) 입력 시 전체 `A=0` 반환, 키오스크 첫 진입 기본 화면(`1440x900`·`412x915`) 정상 표시 | `nva-alpha-bake.test.ts`, `e2e/kiosk-demo.spec.ts` |
+| 진행 | 실제 Chromium에서 Blob/206 Range로 12개 클립 `1.000s`·`0.373s`·`1.717s` 실제 seek(`|currentTime - target| < 0.05`) 및 동작 전환 재생 | `e2e/kiosk-demo.spec.ts`, `VideoAvatarCanvas.test.tsx` |
+| 성공 | `result-fix7hrev1.md` 반례 전수(닫힌 `30x30` 구멍, 1px 굽은 통로 `128`/`720`폭, 25회 4px 미로·`256` 긴 미로, `0.84`/`0.86` 문턱, 방향 수 `n=5`/`6`, 분리 `8x8`·`2x20` 섬 제거, 대각 한 접점 `2x2`·`2x20`·`2x2` 대각선 보존, `jina-anime` `idea` `1.717s` 별 장식 보존) 및 12개 클립 TV/Curv 비퇴행·불필요 섬 `0` 통과 | `nva-alpha-bake.test.ts`, `e2e/kiosk-demo.spec.ts` |
+| 오류·보안 경계 | `?nva_alpha=webm` 또는 `stacked_alpha.clips` 미등록 새 클립에서 원본 `.webm` + `alpha-repair` 폴백 동작 및 한계 문서화, 개인 절대 경로·비밀값 노출 `0건` | `nva-stacked-alpha.test.ts`, `VideoAvatarCanvas.test.tsx`, `prebaked-renderer.test.ts` |
+| 좁은 폭 / 반응형 | `128x256`·`720x256`·`720x1280` 등 다양한 종횡비·해상도에서 1px 통로·1px 선·대각 한 접점 `2x2` 동일 보존 및 `412x915` 모바일 세로·`1440x900` 데스크톱 뷰포트 정상 표시 | `nva-alpha-bake.test.ts`, `nva-stacked-alpha.test.ts`, `e2e/kiosk-demo.spec.ts` |
+
+## UC-WEB-KIOSK-R12 — 휴대폰 데스크톱 사이트 시연
+
+휴대폰 방문자가 데스크톱 사이트를 켜거나 끈 상태에서 세로로 열면 읽기 쉬운 휴대폰 대화와 스크롤 가능한 설정 탭을 사용한다. 시연 설정에는 잔액과 모델명이 보이지 않고 대답하는 곳에서 나이아 서버와 내 기기(WebGPU)를 고른다. 기기를 돌리거나 PC를 사용하면 기존 배치로 돌아간다.
+
+P02 검증: 기본·빈 대화·진행·성공·오류 복구·좁은 폭 상태를 기존 키오스크 Playwright 흐름과 함께 확인한다. 판정 및 확대/해제, 회전, PC·가로 태블릿은 web-assets 단위 시험으로 확인하고 대화 시트 계산은 AppMainContent 시험으로 확인한다. 설정 탭의 키보드 접근과 글자 잘림도 화면에서 확인한다.
+
+확대된 첫 화면의 입장 버튼과 대화판 42% 높이, 크기·방향·시각 뷰포트 변화 및 확대 해제는 웹 단위 시험과 Playwright의 실제 bounding box로 확인한다.
+
+
+## UC-WEB-KIOSK-R13-KL — 시연 지식과 화면
+
+방문자는 지나에게 웹 시험판과 앱 우선 기능, 음성, 운영 성능과 웹의 장점을 물을 수 있고, 첫 인사에서 회사 소개 슬라이드 발표를 들을 수 있다. 작은 창에서 대화창을 펼친 뒤 창을 넓히거나 과거 세로 설정으로 다시 열어도 웹 배치는 현재 화면에 맞고 모바일 대화창은 화면 폭을 채운다.
+
+| 검증 | 범위 |
+|---|---|
+| `src/lib/kiosk-demo/knowledge.test.ts` | 지식 컴파일, 기존 원고 갱신과 방문자 수정 보존 |
+| `src/components/__tests__/ChatArea.test.tsx` | 첫 인사, 음성·입 모양 및 실패 대체 |
+| `src/components/__tests__/AppMainContent.test.tsx`, `e2e/web-mobile-r12.spec.ts` | 창 크기 변경, 저장된 방향, 좁은 폭·메뉴·대화창 조작 |
+
+
+### UC-WEB-APP-TOOLS-20261114 — 웹에서도 지금 시각·날씨·메모·AX 도구를 앱과 같은 도구로 쓴다
+
+웹 버전의 AI 는 앱과 같은 이름·같은 인자의 도구로 지금 시각(`get_time`), 날씨(`get_weather`, 웹 워커에서 공개 Open-Meteo API 직접 호출), 메모(`memo_list`, `memo_get`, `memo_save`), AX 대시보드 도구(`skill_ax_*`)를 쓴다. 메모 저장은 앱처럼 사용자 승인을 받고, 브라우저 저장소에 남는다. 전시(kiosk) 판의 도구는 바뀌지 않는다(`get_time`만 노출). 앱에서만 되는 도구(브라우저 웹뷰·작업공간·위임)와 아직 통합되지 않은 도구(기억·지식)를 AI 가 부르면 "현재 앱에서는 되고 웹버전 통합 진행중입니다." 만 돌려준다. 근거: `packages/shell/web-worker/web-app-tools.ts`, 계약 문서 `docs/web-weather-tool.md`, 시험 `web-worker/__tests__/web-app-tools.test.ts`.
+
+## UC-WEB-BOOT-RUNTIME-SEPARATION
+
+In a fresh web browser, the web runtime may provide a Tauri-compatible shim, but startup must not call desktop-only workspace commands. The web app reaches its normal entry screen. A native Tauri startup continues to restore its workspace and reports a real native read failure.
+
+Verification: `packages/shell/e2e/web-runtime-boot.spec.ts` exercises a clean web boot with `NAIA_E2E_WEB=1` and `PLAYWRIGHT_SERVER_COMMAND='pnpm exec vite --mode web'`; `packages/shell/e2e/adk-home-isolation.spec.ts` exercises mocked native workspace restoration and failure. It does not replace a real Tauri test.
+
+## UC-WEB-WORKSPACE-IMPORT. 탐색기에서 작업 파일·NVA 아바타 가져오기 (R17)
+
+정식 웹판의 사용자가 파일 탐색기의 작업 폴더(`work`) 또는 `naia-settings/nva-files`(·`vrm-files`·`background`) 폴더를 엽니다. 처음에는 [작업 폴더 선택]으로 `work`를 만들거나 열고, 하위 폴더에서는 해당 폴더를 가져오기 대상으로 고릅니다. 파일을 고르기 전에 목적지를 확인하고 브라우저에 저장하면 목록에 이름이 나타나며 열기·내려받기로 다시 사용합니다. 같은 이름은 접미 번호로 구별합니다.
+
+어느 폴더(`work/` 또는 `naia-settings/`)에 올린 `.nva`·`.vrm` 묶음 파일이든 파일 탐색기에서 누르면 텍스트 편집기로 깨지지 않고 바이너리 안내와 원본 바이트 내려받기를 표시합니다. `FileSystemFileHandle.move()`를 지원하지 않는 브라우저에서도 OPFS 쓰기 폴백으로 기존 파일을 해치지 않고 저장합니다. `naia-settings/nva-files`에 올린 `.nva` 묶음은 설정(아바타 > 비디오 아바타 NVA) 목록에 바로 나타나고, 선택하면 `VideoAvatarCanvas`가 브라우저 저장소의 `.nva` ZIP에서 `manifest.json`·영상 클립·발화 자산을 직접 풀어 재생합니다. 읽을 수 없는 `.nva` 묶음은 기존 아바타 초기화 실패 안내로 복구할 수 있습니다.
+
+### Test Coverage Map — UC-WEB-WORKSPACE-IMPORT
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·빈 폴더·읽기 전용 | 목적지가 없을 때 안내를 보이고 작업 폴더나 `nva-files`를 고르면 위치와 허용 확장자가 보임 | `web-workspace-path.test.tsx`, `web-settings-catalog.test.ts` |
+| 진행·성공·좁은 화면 | 진행 상태, 새 항목 열기·내려받기, `work/*.nva` 바이너리 안내, 1280×720·390×844 탐색기 열기/접기 | `web-workspace-path.test.tsx` |
+| NVA 아바타 연동 | `naia-settings/nva-files`에 올린 `.nva`가 `listNaiaAssets("nva-files")`와 설정 목록에 나타나고 `VideoAvatarCanvas`가 네트워크 요청 없이 OPFS ZIP에서 재생 | `web-nva-archive.test.ts`, `VideoAvatarCanvas.test.tsx` R17 |
+| 오류·충돌·브라우저 호환 | 기존 파일 보존, `move()` 미지원 브라우저 쓰기 폴백 및 용량 부족 시 반쪽 파일 제거, 깨진 `.nva` 오류 표시 | `web-workspace-path.test.tsx`, `web-nva-archive.test.ts`, `VideoAvatarCanvas.test.tsx` R17 |
+
+## UC-WEB-WORKSPACE-RESUME. 웹 탐색기에서 다음 작업 단계 기록하기 (D5 12)
+
+일반 웹판에서 사용자가 작업 폴더를 선택해 이전 메모를 가져와 읽고, 같은 폴더에 다음 단계 메모를 직접 입력해 저장합니다. 새 메모는 브라우저에 마크다운 파일로 추가됩니다. 새로고침 뒤 같은 폴더에서 두 메모를 다시 엽니다.
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·빈 폴더·권한 | 작업 폴더를 선택하면 작성 버튼이 활성화됩니다. 하네스 문서와 이전 파일의 읽기 전용 정책을 보존합니다. | `web-workspace-path.test.tsx`, Chromium D5 12 |
+| 진행·성공·좁은 화면 | 키보드로 다음 내용을 입력하고 저장 위치와 이름을 확인합니다. 같은 폴더에서 한·영 본문을 다시 열 수 있습니다. | `web-workspace-path.test.tsx`, Chromium D5 12 |
+| 오류·취소 | 빈 본문을 저장할 수 없습니다. 취소는 파일을 만들지 않으며, 저장 실패는 입력을 보존합니다. 동명 메모는 접미 번호로 구별합니다. | `web-workspace-path.test.tsx`, `web-workspace-files.test.ts` |
+
+## UC-WEB-A-R8. 웹판 상단 막대에서 음악 플레이어 오른쪽에 설정 두기
+
+웹판(브라우저 실행) 사용자가 상단 막대를 봅니다. 왼쪽부터 앱 탭, WebGPU 준비 상태, 공개 하네스, 캐릭터 카드 바로가기, 크레딧, 음악(유튜브) 플레이어와 설정이 보입니다. 데스크톱 앱과 시연판은 음악 플레이어 뒤에 설정 단추가 옵니다.
+
+### Test Coverage Map — UC-WEB-A-R8
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본(웹)·키보드 | 1280×720에서 상태 표시 → 크레딧 → 음악 → 설정 순서. 플레이어의 볼륨에서 Tab으로 설정에 이동해 Enter로 열거나 설정을 클릭해 열 수 있음 | `AppBar.test.tsx` R8, `e2e/web-gpu-a-ui.spec.ts` R8 (1280) |
+| 빈 곡·진행·성공·오류 | 곡 선택 전, 재생 중, 재생·실패 알림 때 플레이어 진입 위치 유지 | `UC-WEB-BGM-TOPBAR-PLAY` |
+| 데스크톱 | 웹 전용 요소가 없을 때 음악 → 설정 순서 유지 | `AppBar.test.tsx` 기존 시험 |
+| 좁은 세로 화면 | 390×844에서는 ☰ 메뉴의 음악 다음에 설정이 표시됨. Tab으로 음악에서 설정으로 이동해 Enter로 열거나 설정을 클릭해 열 수 있음 | `e2e/web-gpu-a-ui.spec.ts` R8 (390) |
+
+## UC-WEB-A-R1. 웹판 두뇌 공급자 목록에 브라우저에서 되는 것만 보이기
+
+웹판 사용자가 설정의 두뇌 탭에서 공급자를 고릅니다. 목록에는 브라우저에서 동작하는 나이아 서버(nextain)와 내 기기 WebGPU(webllm)만 보입니다. 작은 모델에 데스크톱 공급자가 저장돼 있으면 웹 선택기는 [메인 모델 사용]을 표시하고 지원하는 선택지만 제공합니다. 저장돼 있던 값은 웹에서 새로 선택할 때까지 보존합니다. 데스크톱 앱 목록은 그대로입니다.
+
+### Test Coverage Map — UC-WEB-A-R1
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본(웹) | 목록이 `nextain`, `webllm` 두 개 | `registry-web-providers.test.ts`, `e2e/web-gpu-a-ui.spec.ts` R1 (1280·390) |
+| 기존 설정·복구 | 데스크톱 작은 모델이 저장된 경우 메인 모델 사용을 표시하고 지원하는 모델을 선택할 수 있음. 바꾸기 전에는 저장된 설정을 보존 | `SettingsTab.test.tsx` R1 |
+| 빈 목록·진행·오류 | 작은 모델 카탈로그를 읽는 중이거나 제공 목록이 없어도 메인 모델 사용 항목 유지 | `SettingsTab.test.tsx` R1 |
+| 데스크톱 | 전체 공급자 목록 유지 | `registry-web-providers.test.ts` |
+
+## UC-WEB-A-R6. 웹판 앱 아이콘을 데스크톱 앱과 같은 자산으로 보이기
+
+웹판 사용자가 상단 막대의 설치 앱 탭을 봅니다. 앱 묶음의 `app.json`이 `iconUrl`로 SVG 아이콘을 지정하면 데스크톱 앱과 같은 그 SVG가 보입니다. 아이콘 파일이 없거나 SVG가 아니면 기존 그림 문자 아이콘이 보입니다. 아이콘 경로는 앱 폴더 안의 같은 출처 `.svg`만 받습니다.
+
+### Test Coverage Map — UC-WEB-A-R6
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본 | 카페루아 타로 탭 `<img>` 내용이 묶음 `icon.svg`와 같음 | `app-store-adapter-package-icon.test.ts`, `e2e/web-gpu-a-ui.spec.ts` R6 (1280·390) |
+| 아이콘 없음·오류 | SPA 대체 HTML, 다른 출처, `..` 경로, SVG 아님이면 그림 문자 유지 | `app-store-adapter-package-icon.test.ts`, e2e R6의 캐릭터 카드 🃏 |
+
+## UC-WEB-A-R11. 웹판 캐릭터 카드를 다음 실행에도 남기기
+
+브라우저 웹판에서 캐릭터 카드를 열고 파일을 추가합니다. 셸 페이지를 새로 고침해 다시 열어도 카드 목록에서 추가한 카드와 그림을 볼 수 있습니다. 격리된 앱은 자체 IndexedDB를 열 수 없으므로 `storage` 권한으로 셸에 저장을 요청합니다. 셸은 앱 id별로 데이터를 보관합니다. 보관함을 열 수 없을 때는 카드가 창을 닫거나 새로 고침할 때 사라진다고 안내합니다. 저장할 수 있는 크기를 넘는 카드는 더 작은 파일을 고를 수 있게 안내합니다.
+
+### Test Coverage Map — UC-WEB-A-R11
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·빈 목록 | 앱 안에서 예시 카드와 파일 추가가 보이고, 개인 카드가 없는 보관함에는 임시 보관 안내가 나오지 않음 | `e2e/web-charcard-r11.spec.ts` R11 |
+| 진행 | 카드 추가 중 진행 상태를 알리고 파일 추가와 적용을 잠시 막음 | `e2e/web-charcard-r11.spec.ts` R11 |
+| 성공 | 앱 id 범위에서 추가·읽기·목록·삭제가 동작하며, 웹판 새로 고침 후 추가한 카드의 원본 그림과 내용이 남음 | `installed-app-host-bridge.test.ts`, `card-store.test.ts`, `e2e/web-charcard-r11.spec.ts` R11 |
+| 오류 | 보관함을 열 수 없으면 현재 창에서만 카드를 쓸 수 있다는 한·영 안내가 보임. 크기 초과를 알리고 다른 파일을 고를 수 있음. 셸 저장 권한과 앱 id의 경계를 확인함 | `installed-app-host-bridge.test.ts`, `card-store.test.ts`, `CharCardApp.test.tsx`, `e2e/web-charcard-r11.spec.ts` R11 |
+| 좁은 폭·키보드 | 1280×720·390×844에서 파일 추가와 카드 목록이 보이고 Enter 키로 복원된 카드를 선택할 수 있음 | `e2e/web-charcard-r11.spec.ts`, `bundle-runs/r11-shots/R11-1280.png`·`R11-390.png` |
+
+## UC-WEB-A-R28. 웹판 대화창이 상태줄에 가려지지 않고 키보드로 닿기
+
+웹판 사용자가 800×450, 1280×720, 1920×1080 창에서 대화합니다. 대화 내용, 입력란, 모델 선택 단추가 상태줄 밑으로 들어가지 않습니다. Tab 키로 차례로 이동하면 대화창의 조작 요소에 닿습니다. 음악 플레이어를 접어 두면 숨은 플레이어 안의 단추는 Tab 순서와 화면 낭독기에서 빠집니다. 플레이어를 펼치면 다시 조작할 수 있습니다.
+
+### Test Coverage Map — UC-WEB-A-R28
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·진행 | 세 창 크기에서 메시지, 입력란, 모델 조작이 화면 안에 있고 Tab으로 닿음 | `e2e/web-chat-visibility.spec.ts` (800×450·1280×720·1920×1080) |
+| 접힌 음악 플레이어 | 접힌 플레이어 내부가 `inert`·`aria-hidden`이라 Tab 순서에 없음 | 같은 시험의 Tab 순회 |
+
+## UC-WEB-A-R2. 설정 적용 단추를 읽기 쉬운 기본 단추로 보이기
+
+웹판 사용자가 설정 아래쪽의 적용 단추를 봅니다. 단추는 동작 막대 안의 평범한 기본 단추입니다. 떠 있는 그림자가 없고, 모서리는 8px이며, 높이는 36px 이상입니다. 글자는 좁은 화면에서도 한 줄로 보입니다. 사쿠라를 포함한 밝은 테마에서도 글자 대비를 4.5:1 이상으로 유지합니다. 키보드로 옮겨 오면 초점 테두리가 보입니다.
+
+### Test Coverage Map — UC-WEB-A-R2
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·좁은 화면 | 기본·사쿠라 테마 대비 4.5 이상, 높이 36px 이상, 모서리 8px, 그림자 없음, 줄바꿈 없음 | `SettingsTab.test.tsx` R2, `e2e/web-gpu-a-ui.spec.ts` R2 (1280·390) |
+| 빈 입력·진행·성공·오류 | 비어 있는 선택 안내, 저장 결과·재시도는 적용 단추에서 도달 가능 | `SettingsTab.test.tsx` 웹 설정 저장 시험 |
+| 키보드 | `:focus-visible` 테두리 | CSS 규칙(`global.css` `.settings-save-btn:focus-visible`) |
+
+## UC-WEB-A-R5. 설치 앱의 메뉴 단추가 셸 닫기 단추에 가려지지 않기
+
+웹판 사용자가 카페루아 타로 같은 설치 앱을 엽니다. 앱 위에는 셸 디자인의 얇은 제목 막대가 있고, 그 안에 앱 이름과 닫기 단추가 있습니다. 앱 화면은 제목 막대 아래에서 시작합니다. 그래서 앱 오른쪽 위의 메뉴 단추가 닫기 단추와 겹치지 않고, 누르면 앱 메뉴가 열립니다. 기본 내장 앱의 화면은 바뀌지 않습니다.
+
+### Test Coverage Map — UC-WEB-A-R5
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본 | 제목 막대에 앱 이름, 닫기 단추 아래 끝 ≤ 앱 화면 위 끝, 앱 메뉴 단추 클릭이 앱에 전달됨 | `e2e/web-gpu-a-ui.spec.ts` R5 (1280) |
+| 좁은 세로 화면 | 390×844 세로 배치는 설치 앱 화면을 보이지 않으므로 해당 없음 | `e2e/web-gpu-a-ui.spec.ts` R5 (390, 건너뜀) |
+| 닫기 | 제목 막대의 닫기 단추로 앱이 닫힘 | `app-close-lifecycle.test.tsx` |
+
+## UC-WEB-A-R12. 캐릭터 카드에서 "이 캐릭터로 대화 시작"으로 바로 대화하기
+
+웹판 사용자가 캐릭터 카드 앱에서 [이 캐릭터로 대화 시작]을 누릅니다. 대화 탭이 바로 열리고 새 대화가 시작되며, 첫 메시지로 그 캐릭터의 첫 인사가 보입니다. 입력란에 초점이 가서 바로 답할 수 있습니다. 세로 화면에서는 카드 화면을 접어 대화창과 입력란을 보여 줍니다. 메뉴에서 캐릭터 카드로 돌아가 현재 연기를 확인하거나 종료할 수 있습니다. 같은 캐릭터 문맥이 다시 전달돼도 대화가 중복으로 열리지 않습니다. 다른 앱의 문맥이나 데스크톱 앱에서는 이 동작이 일어나지 않습니다.
+
+### Test Coverage Map — UC-WEB-A-R12
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·성공·키보드 | 카드 첫 인사 하나가 보이고, 기록 탭이나 접힌 대화창에서 시작해도 대화 탭과 입력란에 도달 | `charcard-chat-start.test.ts`, `ChatArea.test.tsx`, `e2e/web-gpu-a-ui.spec.ts` R12 (1280·390) |
+| 빈 인사·진행 | 첫 인사가 없는 카드는 빈 대화를 열고, 같은 문맥이 다시 전달되어도 메시지를 초기화하지 않음 | `charcard-chat-start.test.ts` R12 |
+| 오류·복구 | 다른 앱의 문맥을 무시하며, 연기를 종료한 뒤 다시 시작하면 새 대화가 열림 | `charcard-chat-start.test.ts` R12 |
+| 좁은 폭 | 390×844에서 카드에 가리지 않는 대화와 메뉴로 카드 복귀, 1280×720에서는 카드와 대화가 나란히 표시 | `AppMainContent.test.tsx`, `e2e/web-gpu-a-ui.spec.ts` R12 |
+| 데스크톱 | 설치 앱의 문맥으로 대화를 열지 않음 | `charcard-chat-start.test.ts` R12 |
+
+## UC-WEB-CHAT-START. 웹판에서 첫 메시지 보내기 (R21-1)
+
+처음 온 사용자는 대화창에서 나이아의 소개와 보낼 수 있는 메시지 두 개를 봅니다. 하나를 누르거나 키보드로 선택하면 적힌 문장이 전송되고 소개와 첫 말 단추가 사라집니다. 첫 인사만 있는 캐릭터 카드 대화에서도 현재 캐릭터의 이름으로 안내합니다. 아바타 동작에는 별도 이름이 붙어 메시지 보내기와 구별됩니다.
+
+### Test Coverage Map — UC-WEB-CHAT-START
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·빈 대화 | 소개와 두 문장, 카드 첫 인사와 현재 캐릭터 이름, 한·영 안내 | `ChatArea.test.tsx`, `i18n-user-facing.test.ts` R21-1 |
+| 진행·성공 | 준비 중에는 기존 준비 상태를 표시하며, 전송할 수 없는 동안 첫 말 단추를 비활성화합니다. 준비가 끝나면 선택한 문장을 한 번 보내고 답을 표시합니다. | `ChatArea.test.tsx` R21-1 |
+| 오류·복구 | 모델에 오류가 있으면 기존 오류 안내를 읽을 수 있습니다. 모델이 다시 준비되면 첫 말 단추로 전송할 수 있습니다. | `ChatArea.test.tsx` R21-1 |
+| 기존 대화·키보드 | 입력으로 시작했거나 대화를 불러온 경우 안내를 숨깁니다. 키보드로 첫 말을 보낸 뒤 입력란에 초점을 둡니다. | `ChatArea.test.tsx` R21-1 |
+| 동작 단추 | 이름과 키보드 단축키를 보존하며, 아바타 동작으로 표시합니다. | `NvaGestureActions.test.tsx` R21-1 |
+| 좁은 폭 | 1280×720과 390×844에서 소개와 단추가 줄바꿈되고 채팅 입력이 가려지지 않는지 검토합니다. | `web-mode.css` 레이아웃 검토 |
+
+## UC-WEB-BGM-CATALOG-TRUTH. 웹판 음악 앱 목록 곡이 실제로 재생되는 곡과 같다 (R7)
+
+경로: 웹(브라우저) 빌드(`vite --mode web`). 웹판 사용자가 음악 앱(♫)을 열고 장르(예: 지브리)를 고른 뒤 목록의 한 곡을 누릅니다. 목록에 보인 제목·채널의 영상이 배경 재생기에 실리고, 재생 중 카드와 AI 가 말하는 곡명도 같은 제목입니다. 웹판에는 검색 서버(사이드카)가 없으므로 정적 목록만 쓰며, 목록에 없는 장르(제이팝·시티팝·클래식 등)를 다른 영상에 억지로 붙이지 않습니다. 실시간 방송은 길이 대신 `LIVE` 로 보입니다.
+
+곡을 누르면 재생기의 준비 이벤트에 맞춰 재생 명령을 보냅니다. 플레이어가 재생을 확인하면 재생 중 카드와 AI 안내가 켜집니다. 시작을 확인하지 못하면 정지 표시가 내려가고 오류 안내가 나타납니다. 같은 곡을 다시 골라 재시도할 수 있습니다.
+
+### Test Coverage Map — UC-WEB-BGM-CATALOG-TRUTH
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·성공 | 지브리 장르 첫 줄 제목 = 재생 영상 id(3jWRrafhO7M)·재생 카드 제목 | `e2e/web-bgm-r7.spec.ts` R7 (1280×720, 390×844) |
+| 오류(지어낸 제목) | 예전 지어낸 곡명이 웹 목록에 없음, 주제어 검색이 실제 영상만 고름 | `e2e/web-bgm-r7.spec.ts` R7, `src/lib/__tests__/bgm-skill.test.ts` |
+| 좁은 폭 | 390×844 에서 재생기 안 목록·재생이 동작(세로 모바일 진입점은 앱 바 몫) | `e2e/web-bgm-r7.spec.ts` R7 390 |
+| 대기·성공 | 곡 대기 중에는 AI와 재생 중 카드가 재생을 알리지 않습니다. 준비 이벤트에서 `playVideo`를 보내고, 현재 곡의 재생이 확인되면 알립니다. | `src/components/__tests__/BgmPlayer.test.tsx` R7 |
+| 오류·복구 | 재생 응답이 없으면 시간 초과를 기록하고 안내합니다. 같은 곡을 새로 요청할 수 있고 늦게 도착한 현재 곡의 재생 확인도 반영합니다. | `BgmPlayer.test.tsx` R7, `e2e/web-bgm-r31.spec.ts` (1280×720, 390×844) |
+
+## UC-WEB-BGM-TOPBAR-PLAY. 웹판 상단 음악 바의 ▶ 로 유튜브 곡을 듣는다 (R31)
+
+경로: 웹(브라우저) 빌드(`vite --mode web`, 운영은 dev.naia.land/app). 웹판 사용자가 음악 앱을 열지 않고 상단 음악 바의 ▶ 를 누릅니다. 고른 곡이 없으면 지금·마지막 곡, 재생목록, 정적 목록 첫 곡 순으로 실제 곡이 배경 재생기에 실리고 바에 곡 제목이 보입니다. 포털이 페이지를 cross-origin isolated 로 내보내도 재생기 iframe 은 `credentialless` 로 실려 막히지 않습니다. 유튜브가 12초 안에 재생을 시작하지 않거나 거절하면(자동 재생 차단·봇 확인·embed 거부) ■ 가 ▶ 로 돌아가고 바 아래에 이유 알림이 보이며, ▶ 를 다시 누르면 같은 곡을 새로 싣습니다. 요구: FR-WEB-BGM-PLAY.1~4.
+
+### Test Coverage Map — UC-WEB-BGM-TOPBAR-PLAY
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본 | 처음 화면 ▶, 재생기 iframe 없음 | `e2e/web-bgm-r31.spec.ts` R31 (1280×720, 390×844) |
+| 진행·성공 | ▶ → iframe src = 목록 첫 곡(8XmoPmtBi-I), 바 제목 Lofi Chill, ■ | `e2e/web-bgm-r31.spec.ts` R31, `src/lib/__tests__/bgm-embed.test.ts` R31 |
+| COEP | `crossOriginIsolated=true` 페이지에서 iframe `credentialless`, 실린 문서가 막히지 않음 | `e2e/web-bgm-r31.spec.ts` R31 coep (1280×720), `bgm-embed.test.ts` |
+| 오류 | 진행 알림이 없으면 ▶ 복귀 + role=status 알림, 닫기 단추 키보드 동작, ▶ 재시도 시 새 재생(bgm-playback-2) | `e2e/web-bgm-r31.spec.ts` R31, `bgm-embed.test.ts` youtubeNeverStarted |
+| 좁은 폭 | 390×844 세로에서는 상단 바가 숨는다(진입점은 앱 바 묶음 몫) — 숨은 ▶ 를 스크립트로 눌러 재생 경로를 보고, 알림은 숨은 조상과 무관하게 화면 안에 보임 | `e2e/web-bgm-r31.spec.ts` R31 390 |
+| 실제 크롬 | dev 헤더(COEP·autoplay=(self))를 씌운 로컬 셸에서 iframe 이 막히지 않고 플레이어 onReady 수신 | 수동 CDP(`r31-work/cdp-play.mjs`), 실제 소리는 서버 IP 봇 확인으로 미확인 |
+
+## UC-WEB-BGM-LOCAL-IMPORT. 웹판 음악 앱에 내 음악 파일 올리기 (R10)
+
+경로: 웹(브라우저) 빌드. 웹판 사용자가 음악 앱(♫)의 [로컬] 탭을 엽니다. 처음에는 "아직 음악이 없습니다. 올린 파일은 이 브라우저에만 저장됩니다." 안내와 [음악 올리기] 단추가 보입니다. 단추를 눌러 이 기기의 음악 파일(mp3·m4a·aac·ogg·opus·wav·flac·weba, 여러 개 가능)을 고르면 파일이 이 브라우저 저장소(OPFS `naia-adk/naia-settings/bgm-musics/`)에 복사되고 목록에 이름이 생깁니다. 줄을 누르면 재생되고, ✕ 로 지웁니다. 새로고침해도 목록이 남습니다. 파일은 서버로 가지 않습니다.
+
+음악이 아닌 파일, 200MB 넘는 파일, 저장 공간 부족, 쓰기 실패는 각각 이유를 알림(role=alert)으로 보이고, 받을 수 있는 파일은 그대로 올립니다. 같은 이름은 `이름 (2).확장자` 로 구별합니다. 키오스크 체험판과 OPFS 를 못 쓰는 브라우저에서는 올리기 단추를 숨깁니다. 데스크톱은 기존처럼 `naia-settings/bgm-musics/` 폴더를 읽습니다.
+
+### Test Coverage Map — UC-WEB-BGM-LOCAL-IMPORT
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·빈 목록 | 빈 안내 문구와 [음악 올리기] 단추 표시 | `e2e/web-bgm-r10.spec.ts` R10 (1280×720, 390×844) |
+| 진행·성공 | 올린 wav 가 목록에 생기고 `data-bgm-local-count=1`, 눌러 재생 시 audio 오류 없음, 새로고침 뒤 유지, ✕ 로 삭제 | `e2e/web-bgm-r10.spec.ts` R10 |
+| 오류 | 음악 아닌 파일 거절 안내(role=alert), 200MB 초과·용량 부족·경로 탈출 거부, 실패 시 반쪽 파일 없음 | `e2e/web-bgm-r10.spec.ts`, `src/lib/web-runtime/__tests__/web-bgm-music.test.ts` |
+| 좁은 폭 | 390×844 에서 단추·목록·삭제 단추 표시 | `e2e/web-bgm-r10.spec.ts` R10 390 |
+
+## UC-WEB-STUDIO-VOICE-APPLY. 스튜디오에서 셸로 적용하면 캐릭터와 목소리가 함께 바뀐다 (R16)
+
+경로: 웹(브라우저) 빌드의 받는 쪽(`web-studio-handoff.ts`). 사용자가 스튜디오에서 캐릭터를 만들고 [셸에 적용]을 누르면 카드(`extensions.naia_studio`의 `avatar_id`·`voice_id`)가 `?character=` 또는 브라우저 저장소로 넘어옵니다. 셸은 아바타와 함께 목소리도 바꿉니다. 스튜디오가 보내는 맨 목록 이름(예: `cc0-ko-female-01`)은 게이트웨이가 나이아 목소리로 처리하도록 `naia-voice:` 를 붙여 저장합니다. 이미 `naia-voice:`·Dragon/Google 이름이면 그대로 씁니다.
+
+카드에 목소리가 없거나 셸 음성 합성이 쓰지 못하는 목소리(`user-voice:` — 스튜디오 작업에서만 쓰임)면 앞 캐릭터 목소리를 남기지 않고 기본 목소리(언어·캐릭터 기준)로 돌아갑니다. 못 쓰는 목소리는 기록(Logger.warn)에 남깁니다.
+
+브라우저 내장 목소리를 쓰던 사용자가 합성 가능한 스튜디오 목소리가 든 카드를 적용하면 셸이 Naia Cloud TTS와 그 목소리를 함께 선택합니다. 사용자가 끈 답변 읽기 설정은 유지합니다. 로그인 전이나 크레딧 소진 시에는 기존 브라우저 음성 대체 경로를 이용합니다.
+
+### Test Coverage Map — UC-WEB-STUDIO-VOICE-APPLY
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·성공 | `avatar_id`+맨 `voice_id` 카드 적용 → 아바타 `naia-video-avatar`, `ttsVoice=naia-voice:<이름>` | `src/lib/web-runtime/__tests__/web-studio-voice.test.ts` R16 |
+| 브라우저 목소리에서 전환 | 아바타 적용 이벤트 시점에 로그인 상태의 합성 엔진과 목소리 ID를 함께 확인하고, 명시적 읽기 끔과 로그아웃·크레딧 소진 시 브라우저 대체 동작을 확인 | `web-studio-voice.test.ts` R16 |
+| 설정을 열어 둔 상태 | 다른 탭에서 카드를 적용하면 이미 열려 있던 음성 탭의 공급자·목소리와 빠른 읽기 토글에 적용 결과가 반영됨 | `src/components/__tests__/SettingsTab.test.tsx` R16 |
+| 형식 | 맨 이름·`naia-voice:`·Dragon·Google 이름 정규화, `user-voice:`·빈 값 거절 | `web-studio-voice.test.ts` R16 |
+| 빈 값·오류 | 목소리 없는 새 캐릭터·`user-voice:` 카드 → 앞 캐릭터 목소리 제거 | `web-studio-voice.test.ts` R16 |
+| 화면 | 받는 쪽은 화면 변화가 설정값뿐이라 단위 시험으로 확인(화면 캡처 없음) | — |
+
+## UC-WEB-VOICE-LANG-GROUP. 음성 목록이 현재 언어 기준으로 묶여 보인다 (R25-v)
+
+경로: 웹(브라우저) 빌드 설정 > 음성 탭의 목소리 고르기(`#tts-voice-select`). 웹 기본인 브라우저 내장 목소리(speechSynthesis, Chrome 은 여러 언어 목소리를 줌)와 Naia Cloud TTS 목록 모두 해당합니다. 한국어 화면의 사용자가 목소리 목록을 열면 맨 앞에 "한국어" 묶음(한국어 목소리 + 한국어를 말하는 다국어 목소리)이 있고, 나머지 목소리는 14개 언어 순서(ko·en·ja·zh·fr·de·ru·es·ar·hi·bn·pt·id·vi)로 언어별 묶음에 들어갑니다. 그 밖의 언어(it·th 등)는 뒤에 둡니다. 포르투갈어 목소리가 한국어 목소리 사이에 섞여 보이지 않습니다. 다른 언어 목소리도 숨기지 않고 고를 수 있습니다. 언어 표시(lang)가 없는 목소리는 맨 뒤 묶음에 둡니다. 묶음 정보가 없는 목록(Edge 등 다른 공급자)은 예전처럼 한 줄 목록입니다.
+
+### Test Coverage Map — UC-WEB-VOICE-LANG-GROUP
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·성공 | 한국어 화면에서 브라우저 목소리 묶음 순서 ko·en·ja·pt·it, Naia Cloud TTS 첫 묶음 = ko(current), pt-BR-Thalita 는 첫 묶음에 없고 pt 묶음에 있음 | `e2e/web-voice-r25v.spec.ts` R25-v (1280×720, 390×844) |
+| 14개 언어 | 각 언어에서 첫 묶음이 그 언어, 모든 목소리가 정확히 한 번 나옴, 묶음 순서 | `src/lib/tts/__tests__/registry.test.ts` R25-v |
+| 빈 목록·언어 없음 | 빈 목록은 묶음 없음, lang 없는 브라우저 목소리는 맨 뒤 묶음 | `registry.test.ts` R25-v |
+| 좁은 폭 | 390×844 에서 ☰ 메뉴 > 설정 > 음성 탭의 목록이 보임 | `e2e/web-voice-r25v.spec.ts` R25-v 390 |
+
+## UC-WEB-REF-AUDIO-UPLOAD. 웹판에서 내 목소리 올리기 (R13)
+
+경로: 웹(브라우저) 빌드 설정 > 음성 탭. 로그인하지 않은 사용자는 "로그인하면 내 목소리를 올릴 수 있습니다." 안내를 봅니다. Naia 계정으로 로그인한 사용자는 웹 기본 목소리(Naia Cloud TTS·브라우저 내장)에서도 [목소리 녹음]·[파일 올리기]를 봅니다(예전에는 naia-omni·naia-local-voice 일 때만 보였음). 파일을 고르면 셸이 16kHz 모노 PCM16 WAV 로 바꿔 base64 로 게이트웨이 `POST /v1/ref-audio`(multipart `file`, `Authorization: Bearer <naiaKey>`, `Idempotency-Key`)에 올립니다. 1회 $0.01 이 차감됩니다.
+
+올린 목소리는 게이트웨이가 Naia Omni 실시간 대화(`/v1/realtime`)에서만 씁니다. 답을 읽어 주는 Naia Cloud TTS(`/v1/audio/speech`)는 올린 목소리를 받지 않습니다(나이아 목소리는 번들 견본 `tpl-*` 만 참조 음성으로 씀). 그래서 웹판은 올리기 위에 "올린 목소리는 Naia Omni 실시간 음성 대화에서 쓰입니다. 답을 읽어 주는 Naia Cloud TTS 에는 아직 쓰이지 않습니다." 를 함께 보입니다. 키오스크 체험판에는 보이지 않습니다.
+
+### Test Coverage Map — UC-WEB-REF-AUDIO-UPLOAD
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본(로그아웃) | 로그인 안내 보임, 올리기 단추 없음 | `src/components/__tests__/SettingsTab.webRefAudio.test.tsx`, `e2e/web-ref-audio-r13.spec.ts` R13 (1280×720, 390×844) |
+| 성공(로그인) | 안내 문구(Naia Omni)와 올리기 단추 보임, 파일을 고르면 `POST /v1/ref-audio` 에 `Bearer` 키와 `ref-audio.b64` base64 RIFF 가 감 | `src/components/__tests__/SettingsTab.webRefAudio.test.tsx`, `e2e/web-ref-audio-r13.spec.ts` R13 (게이트웨이는 흉내, 실제 차감 없음) |
+| 진행→성공 표시 | 올리기 뒤 "알 수 없는 오류" 없음, 현재 음색 카드가 "내 업로드"로 바뀜 | `e2e/web-ref-audio-r13.spec.ts` R13 |
+| 웹 로컬 사본 | 웹판에서 올리기·불러오기·지우기가 Tauri invoke 를 부르지 않음 | `src/lib/voice/__tests__/ref-audio-api-web-r13.test.ts` R13 |
+| 오류 | 형식·용량·인증·크레딧 부족 오류 문구 | 기존 `src/components/__tests__/RefAudioSection.test.tsx` |
+| 좁은 폭 | 390×844 에서 ☰ 메뉴 > 설정 > 음성 탭의 안내·단추 표시 | `e2e/web-ref-audio-r13.spec.ts` R13 390 |
+
+## UC-WEB-VOICE-MIC-ERROR. 웹판 음성 대화와 마이크 오류 안내 (R26)
+
+경로는 웹(브라우저) 빌드 채팅의 음성 대화 단추(`.chat-voice-btn`)입니다. 누르면 브라우저 SpeechRecognition(무료, 게이트웨이를 거치지 않음)으로 듣고, 말이 끝나면 답을 받아 읽어 준 뒤 다시 듣습니다. 마이크 권한이 막혔거나(`not-allowed`), 마이크를 쓸 수 없거나(`audio-capture`, 세 번 다시 시도한 뒤), 브라우저 음성 서버에 닿지 못하거나(`network`), 현재 언어를 못 알아듣거나, 음성 인식이 없는 브라우저면 음성 대화가 꺼지고 문제를 해결할 방법을 봅니다.
+
+R21-4에서 마이크 권한이 거부되면 채팅 입력란 위에 사이트의 마이크 사용을 허용하는 방법과 [마이크 다시 시도]·[글로 대화]가 보입니다. [마이크 다시 시도]를 누르면 음성 대화가 다시 연결을 시작하며, 권한이 계속 거부되면 안내 하나를 다시 표시합니다. [글로 대화]를 누르면 안내가 닫히고 작성 중인 글을 둔 채 입력란에 초점이 갑니다.
+
+### Test Coverage Map — UC-WEB-VOICE-MIC-ERROR
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·진행·성공 | 단추를 누르면 듣기(active) → "안녕하세요" 사용자 말 → 답을 읽어 줌(speechSynthesis) → 다시 듣기 → 단추로 끔 | `e2e/web-voice-r26.spec.ts` R26 (1280×720, 390×844, 브라우저 음성은 흉내) |
+| 오류 | 권한 거부 → 음성 대화 꺼짐, "마이크 권한이 막혀 있습니다" 안내, `not-allowed` 코드 안 보임, `plugin:stt|stop_listening` 호출 없음 | `e2e/web-voice-r26.spec.ts` R26 |
+| 오류 코드 표 | 6가지 코드 → 안내 문구 키, 모르는 코드는 null | `src/lib/stt/__tests__/web-speech-stt.test.ts` R26 |
+| 시작·자동 재개 오류 | 브라우저가 시작 호출에서 권한·장치 예외를 던져도 음성 대화가 종료되고 같은 복구 안내를 한 번 표시합니다. 실패한 인식기는 해제돼 다음 클릭에서 다시 시작할 수 있습니다. | `web-speech-stt.test.ts`, `ChatArea.test.tsx` R26 |
+| 데스크톱 회귀 | 데스크톱 Web Speech 권한 오류 문구는 그대로 | `src/components/__tests__/ChatArea.test.tsx` |
+| 좁은 폭 | 390×844 에서 채팅 위 안내 문구가 잘리지 않음 | `e2e/web-voice-r26.spec.ts` R26 390 |
+| 기본·빈 대화 | 권한이 거부되기 전에는 복구 단추를 표시하지 않습니다. 권한 안내는 대화 기록에 들어가지 않습니다. | `ChatArea.test.tsx` R21-4 |
+| 진행·성공 | [마이크 다시 시도]에서 기존 음성 시작 경로에 들어갑니다. 다시 연결할 때 진행 중 상태를 보이고 연결되면 안내가 사라집니다. | `ChatArea.test.tsx` R21-4 |
+| 오류·키보드 | 재시도가 실패해도 안내 하나만 보입니다. [글로 대화]를 선택하면 안내가 닫히고 입력란에서 작성하던 글을 보낼 수 있습니다. | `ChatArea.test.tsx`, `i18n-user-facing.test.ts` R21-4 |
+| 좁은 폭 | 1280×720과 390×844의 기본 채팅 및 390×844의 접힌 채팅에서 안내와 단추의 줄바꿈, 입력란 배치를 검토합니다. | `web-mode.css` 레이아웃 검토, `e2e/web-voice-r26.spec.ts` |
+
+## UC-WEB-APP-CATALOG. 공식 웹 상점에서 웹 나이아에 앱 설치 (R3·R4, 2026-11-20)
+
+사용자는 웹 나이아의 앱 바 또는 모바일 메뉴에서 [앱스토어]를 누릅니다. 새 창의 공식 상점에서 상품을 찾아 상세를 열고 [웹 나이아에 설치]를 선택합니다. 유료 앱은 기존 상점 구매 흐름을 거칩니다. 웹 나이아에서 선택한 앱을 확인하면 앱 바에 추가하고 격리 iframe에서 엽니다.
+
+유료 앱을 보유하지 않았다면 상점으로 돌아갈 수 있고, 로그인이 필요한 경우 기존 로그인 안내를 씁니다. 등록 앱의 호스팅 경로는 셸 기본 경로에 맞춰 검사합니다. 계약은 `docs/app-store-protocol.md`에 있습니다.
+
+D5 7·13행에서는 로그인한 사용자가 이미 보유한 무료 캐릭터 카드의 상점 상세에서 웹 셸 설치·열기를 확인합니다. 새로 설치하는 경우와 이미 설치된 앱을 여는 경우 모두 상점에서 선택한 앱의 보유 응답을 확인합니다.
+
+### Test Coverage Map — UC-WEB-APP-CATALOG
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 상점 진입·설치 | 공식 상점이 새 창에 열리고, 설치 주소에서 선택한 앱을 확인하고 실행합니다. | `e2e/web-app-store-catalog.spec.ts` |
+| 권한·오류 | 숨김·미등록·준비 중인 앱을 거절합니다. 유료 앱은 보유 권한을 확인하며 설치 링크에서 구매 요청을 보내지 않습니다. | `app-catalog.test.ts`, `app-store-adapter.test.ts`, `e2e/web-app-store-catalog.spec.ts` |
+| D5 7·13 권한과 실행 | 정식 GRANTED 응답으로 상점 목록 → 상세 → 설치·열기 → 캐릭터 카드 화면까지 도달합니다. 미보유·만료·회수·다른 앱·불완전한 응답은 거절하고 기존 boolean 응답과 비로그인 내장 앱을 지원합니다. | `app-store-adapter.test.ts`, `e2e/web-app-store-catalog.spec.ts`, `e2e/web-hosted-apps-r35.spec.ts` |
+| 앱 바 | 새 앱을 설치한 뒤 기존 앱이 유지됩니다. | `app-catalog.test.ts`, `e2e/web-app-store-catalog.spec.ts` |
+| 모바일 | 390×844에서 상점 진입과 설치 확인을 조작할 수 있습니다. | `e2e/web-app-store-catalog.spec.ts` |
+
+## UC-WEB-SLIDES-PPTX. 웹판 슬라이드에서 PPTX 열기 (R27, 2026-11-19)
+
+정식 웹판 사용자가 앱스토어에서 [슬라이드]를 열고 [PDF 또는 PPTX 열기]로 PPTX를 고릅니다. 브라우저가 파일을 서버로 보내지 않고 직접 읽습니다. 각 장의 글상자·그림·단색 배경을 그려 그림 PDF로 만들고, 발표자 노트는 데스크톱과 같은 `## NN.` 대본으로 붙입니다. 상태 줄에는 `<이름>.pdf`·`<이름>.md`가 보이고, 그 뒤 발표·대본 편집·녹화는 PDF와 똑같이 동작합니다. 읽을 수 없는 PPTX면 "이 PPTX를 읽을 수 없거나…" 안내가 뜨고 입력은 다시 쓸 수 있습니다.
+
+배경: 데스크톱은 3cc7237a 부터 LibreOffice 로 PPTX를 바꿨지만(`slides_import.rs`) 웹판은 처음부터 PDF만 받았습니다. 그래서 "예전에 pptx까지 되게 했는데 사라진 듯"으로 보였습니다. 웹판 슬라이드 창은 opaque-origin 샌드박스라서 `stores/chat.ts` 가 `sessionStorage` 를 읽다 멈추는 문제도 함께 고쳤습니다. 브라우저 변환은 근사치입니다. 차트·SmartArt·그라데이션·테마 글꼴·애니메이션은 그리지 않습니다. 원본 그대로 보려면 데스크톱 앱이나 PDF를 쓰십시오.
+
+### Test Coverage Map — UC-WEB-SLIDES-PPTX
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본 | 스토어 슬라이드 설명에 PPTX, 입력 `accept` 에 `.pptx` | `e2e/web-slides-pptx.spec.ts` 두 폭 |
+| 진행·성공 | PPTX → 쪽 수 2, 첫 장 배경색이 그림으로 그려지고 노트가 현재 발표문에 보임 | e2e 1280×720·390×844, `shots/D/R27-1280.png`·`R27-390.png` |
+| 파싱 | 장 순서·크기, 레이아웃에서 물려받은 제목 위치, 그룹 좌표, 그림, 마스터 배경, 노트(`sldNum` 제외) | `slides-pptx.test.ts` |
+| 오류 | ZIP 아님·발표 아님·장 없음 → `slides_invalid_pptx`, 패키지 밖 경로 거부; e2e 깨진 PPTX 안내 | `slides-pptx.test.ts`; e2e "unreadable PPTX" |
+| PDF 작성 | 장마다 JPEG 한 쪽, xref 위치 정확 | `slides-pptx.test.ts` "image PDF writer" |
+| 좁은 폭 | 390px 에서 열기 단추·슬라이드·발표문이 화면 안 | e2e 390×844 |
+
+## UC-WEB-SETTINGS-FILES. 웹판 ADK 파일 목록에서 naia-settings 보기 (R32, 2026-11-20)
+
+웹판(브라우저) 사용자가 작업공간을 열면 `naia-settings` 아래에 데스크톱 ADK와 같은 `background`·`vrm-files`·`bgm-musics`·`nva-files` 폴더가 보입니다. 기본 배경과 아바타는 “앱 기본” 표시가 있는 기존 앱 자산으로 열립니다. 사용자가 가져오기 대상으로 배경 또는 아바타 폴더를 고르면, 올린 파일이 그 폴더에 표시되고 내려받을 수 있습니다.
+
+### Test Coverage Map — UC-WEB-SETTINGS-FILES
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본 | 루트에 `naia-settings`, 그 안에 네 폴더 이름 | `web-settings-catalog.test.ts` R32; e2e 두 폭 |
+| 빈 목록 | 기본 배경·아바타를 탐색하는 동안 브라우저 저장소에 사용자 미디어가 생기지 않음 | e2e R32, `web-settings-catalog.test.ts` |
+| 진행 | 가져올 폴더와 저장 중 상태가 표시되고 저장 중 파일 선택을 잠금 | e2e R32 |
+| 성공 | 기본 배경 그림이 열리고 VRM·NVA가 목록에 보임. 올린 배경·VRM·NVA 파일은 저장 뒤 같은 목록에 나타남 | `e2e/web-settings-files-r32.spec.ts` (1280×720, 390×844) |
+| 오류 | 지원하지 않는 파일 형식은 안내 후 다시 선택할 수 있음. 미리 보기를 지원하지 않는 아바타는 내려받기 안내 표시 | e2e R32, `web-settings-catalog.test.ts` |
+| 좁은 폭 | 390×844에서 파일 목록을 다시 열고 새 파일을 선택할 수 있음 | e2e R32, `shots/r32-settings-files/R32-390.png` |
+
+## UC-WEB-SETTINGS-MUSIC. 웹판 ADK 파일 목록에서 올린 음악 보기 (R34, 2026-11-20)
+
+웹판(브라우저) 사용자가 음악 앱의 로컬 탭에 곡을 올리면, 작업공간의 `naia-settings/bgm-musics`에 같은 파일이 표시됩니다. 탐색기를 열어 둔 상태에서 곡을 올리거나 지워도 목록이 갱신되고, 곡을 선택하면 오디오 플레이어에서 열립니다.
+
+### Test Coverage Map — UC-WEB-SETTINGS-MUSIC
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·빈 목록 | 음악이 없는 브라우저에서도 `bgm-musics` 폴더가 보임 | `e2e/web-settings-files-r32.spec.ts` R34 (두 폭) |
+| 진행 | 올리기 완료 후 열어 둔 폴더에 곡이 나타남 | `web-bgm-music.test.ts`와 `web-workspace-path.test.tsx` R34, e2e R34 |
+| 성공 | 같은 파일을 오디오 플레이어로 열고 음악 앱에서 지우면 목록도 갱신 | e2e R34 |
+| 오류 | 음악 형식 오류가 표시되고 목록에는 파일이 추가되지 않음 | e2e R34 |
+| 좁은 폭 | 390×844에서 음악 목록을 열고 곡을 선택할 수 있음 | e2e R34, `shots/r32-settings-files/R34-390.png` |
+
+## UC-WEB-BGM-NOWPLAYING. 웹판 "재생 중" 카드가 설정 창을 가리지 않기 (R36, 2026-11-20)
+
+웹판에서 YouTube 곡이 재생되기 시작하면 오른쪽 위에 “재생 중” 카드가 4초 동안 표시됩니다. 카드를 마우스 또는 키보드로 조작하는 동안은 카드를 계속 쓸 수 있습니다. 설정을 열면 카드가 숨겨져 탭과 닫기 단추를 바로 사용할 수 있습니다. 곡이 재생되는 동안 음악 바에서 곡 정보와 정지를 사용할 수 있습니다.
+
+배경: 대표님 원문(11/20 00:45~00:47) "그리고 이거 너무 가리고 겹치는데" (그림: yt-repro/luke-img/1573001374919037069.png, 1573001579957846058.png — 카드가 설정 창 탭 줄 오른쪽을 덮음).
+
+### Test Coverage Map — UC-WEB-BGM-NOWPLAYING
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·빈 상태·진행 | 대기 중에는 카드가 없고 새 곡 재생 시 표시 | `BgmPlayer.test.tsx` R36, e2e R36 |
+| 성공 | 4초 뒤 카드 사라짐, 재생 상태는 `playing` 유지 | `BgmPlayer.test.tsx` R36 |
+| 유지 | 포인터나 카드 내 키보드 초점 중 하나가 남아 있으면 카드 유지 | `BgmPlayer.test.tsx` R36 |
+| 오류·정지 | 재생이 끝나거나 중단되면 카드도 닫힘 | e2e R36, `BgmPlayer.test.tsx` fix7d |
+| 좁은 폭·넓은 폭 | 1280×720·390×844에서 음악이 시작되어도 설정 탭과 닫기 단추를 누를 수 있음 | `e2e/web-bgm-nowplaying-r36.spec.ts`, `shots/r32-settings-files/R36-1280.png`·`R36-390.png` |
+## UC-WEB-HOSTED-APPS. 웹판 앱스토어에서 내장 미니앱 4개를 연다 (R35 2단계, 2026-11-20)
+
+웹판(브라우저) 사용자가 앱스토어에서 캐릭터 카드, 나이아 슬라이드, 이음오피스, 카페루아 타로를 실행합니다. `/app/` 아래에 설치된 셸은 각 앱의 HTML과 자산을 `/app/hosted-apps/<slug>/`에서 읽습니다. 처음 열린 앱을 닫고 스토어에서 다시 실행해도 같은 앱 화면으로 돌아갑니다. 서비스 워커가 활성화된 상태에서도 앱 요청은 앱 파일로 전달됩니다.
+
+### Test Coverage Map — UC-WEB-HOSTED-APPS
+
+| 기본·빈 외부 목록 | 앱스토어 카드의 이름과 실행 단추를 읽을 수 있고 외부 목록이 없어도 내장 4개가 표시됩니다. | `e2e/web-hosted-apps-r35.spec.ts` R35, 기존 `e2e/web-app-store-catalog.spec.ts` |
+| 진행 | 목록을 조회하는 동안 기존 로딩 안내가 표시됩니다. 실행하면 스토어에서 앱 화면으로 전환됩니다. | `e2e/web-hosted-apps-r35.spec.ts` R35 |
+| 성공 | 네 앱 각각이 실제 배포 번들에서 렌더링되고 이름·아이콘·실행 파일이 빌드에 포함됩니다. 앱을 닫고 다시 실행할 수 있습니다. | `e2e/web-hosted-apps-r35.spec.ts` R35, `scripts/__tests__/web-hosted-apps.test.ts` |
+| 오류·복구 | 원본 또는 필수 파일이 누락되면 빌드가 실패합니다. 서비스 워커는 앱 경로에 셸 첫 화면을 반환하지 않습니다. | `scripts/__tests__/web-hosted-apps.test.ts`, `scripts/__tests__/web-sw-version.test.ts` R35 |
+| 좁은 폭·접근성 | 1280×720·390×844에서 앱스토어와 앱 화면의 주요 조작을 읽고 실행할 수 있습니다. | `e2e/web-hosted-apps-r35.spec.ts` R35 |
+## UC-WEB-MAIN-MODEL-LIVE. 웹판 메인 모델 즉시 전환과 Naia Terra 대화 (R33)
+
+웹 브라우저에서 설정 > 두뇌 탭을 열고 공급자와 메인 모델을 고릅니다. WebLLM에서 Naia의 `gpt-6.1-terra`로 바꾸거나, WebLLM으로 돌아가거나, WebLLM 모델을 교체해도 같은 페이지와 대화 이력이 유지됩니다. 저장 뒤 보낸 첫 채팅부터 그 모델을 씁니다.
+
+Terra가 보낸 본문을 채팅창에 표시합니다. 생각 필드가 함께 오면 기존 생각 영역에서 처리합니다. 게이트웨이가 데이터를 보내기 전에 연결을 닫으면 오류와 다시 시도 버튼이 나타납니다. 상세 정보에서 응답이 비어 있었다는 사실을 확인할 수 있습니다.
+
+### Test Coverage Map — UC-WEB-MAIN-MODEL-LIVE
+
+| 기본·빈 대화 | 이전 대화가 없는 웹 셸에서 두뇌 설정의 공급자와 모델을 선택할 수 있음 | `e2e/web-main-model-r33.spec.ts` R33, 1280×720·390×844 |
+| 성공 | 페이지 새로 고침 없이 WebLLM에서 Terra로 바꿔 답을 받고 다시 WebLLM으로 돌아감 | `e2e/web-main-model-r33.spec.ts` R33, 게이트웨이 응답 견본 |
+| 진행 | WebLLM으로 돌아갈 때 모델 준비 상태를 거쳐 로컬 엔진으로 응답 | `e2e/web-main-model-r33.spec.ts` R33, 가짜 WebLLM 엔진 |
+| 오류·복구 | 빈 스트림에 오류와 다시 시도 버튼을 표시하고, 다시 시도하면 Terra 답이 도착함 | `e2e/web-main-model-r33.spec.ts`, `web-worker/__tests__/openai-compat-provider.test.ts`, naia-agent `src/test/uc1-agent.contract.test.ts` R33 |
+| 저장 실패 | 오류를 알리고 엔진 전환을 보류함 | `src/components/__tests__/SettingsTab.test.tsx` R33 |
+| WebLLM 모델 교체 | 실행 중인 Worker가 교체된 모델로 다음 요청을 처리함 | `src/components/__tests__/SettingsTab.test.tsx` R33 |
+| 좁은 폭 | 390×844에서 메뉴, 두뇌 설정, 대화와 오류 복구를 사용할 수 있음 | `e2e/web-main-model-r33.spec.ts` R33 390 |
+| 게이트웨이 | 이미지 라우팅 설정이 있는 환경에서 Terra 본문과 종료 신호를 스트리밍하고 Terra 사용량을 기록함 | naia-anyllm `tests/gateway/test_chat_model_fallback.py` R33, Azure 응답 견본 |
+
+## UC-WEB-VISUAL-AGENT-SLUG. 웹판 비주얼 에이전트 공개 주소 (R39)
+
+웹 브라우저에서 셸 설정의 프로필 탭을 열면 ‘공유 주소 이름’ 입력란과 공개 주소가 보입니다. 등록된 이름이 없으면 `naia`를 씁니다. 로그인 사용자는 새 이름을 입력해 주소를 미리 확인하고, 저장을 마치면 공개 주소를 복사할 수 있습니다. 포털 대시보드에도 같은 계정 설정이 표시됩니다.
+
+받은 주소를 열면 포털이 해당 이름의 웹 셸로 연결합니다. 주소에서 개인 대화나 작업공간을 공유하지 않습니다. 찾을 수 없는 주소에는 기본 나이아를 열 수 있는 안내가 표시됩니다.
+
+주소 조사(기준 `40cb52b6`). `packages/shell/src/lib/web-runtime/web-slug-guard.ts:45,67,73`과 `packages/shell/src/App.tsx:285,294`는 이전 호스트를 읽어 소유자 확인에 씁니다. `packages/shell/src/lib/web-runtime/web-auth.ts:110–131`는 로그인 콜백에 현재 브라우저 호스트를 사용합니다. 안내 화면에 표시된 주소는 `packages/shell/src/components/WebSlugOwnerGuard.tsx:100`의 개인 공간 경로입니다. 셸 제품 코드에서 레거시 개인 슬러그 문자열과 기본값은 발견되지 않았습니다.
+
+### Test Coverage Map — UC-WEB-VISUAL-AGENT-SLUG
+
+| 상태 | 판정 | 시험 |
+|---|---|---|
+| 기본·빈 설정 | 저장된 이름이 없는 계정과 비로그인 브라우저는 `https://naia.land/visual-agent/naia`를 봅니다. | `e2e/web-visual-agent-slug-r39.spec.ts` R39 |
+| 진행 | 계정 설정을 읽는 동안 상태가 표시됩니다. 저장 중 입력과 중복 저장을 막습니다. | 같은 e2e |
+| 성공 | 새 이름 미리 보기, 저장, 복사와 새로고침 후 복원을 확인합니다. 공개 링크로 열린 셸은 URL에서 선택한 이름을 읽습니다. 루트 범위의 서비스 워커가 공개 링크를 가로채지 않습니다. | 같은 e2e, `visual-agent-slug.test.ts`, `web-sw-version.test.ts` R39 |
+| 오류·복구 | 빈 값, 잘못된 문자·길이, 저장 충돌과 읽기 실패를 표시합니다. 충돌 시 다른 이름을 입력하도록 안내합니다. 수정 또는 재시도로 빠져나옵니다. | 같은 e2e, `visual-agent-slug.test.ts`, `i18n-web-strings.test.ts` R39 |
+| 좁은 폭·접근성 | 1280×720·390×844에서 입력 라벨, 오류 연결, 키보드 저장과 복사, 주소 줄바꿈을 확인합니다. | 같은 e2e와 `shots/r39-slug/R39-1280.png`·`R39-390.png` |
+
+### P04 검증 (R39)
+
+관련 Vitest 25건이 통과했습니다. Chromium의 1280×720과 390×844 두 시험에서 기본 주소, 읽기 재시도, 형식 오류, 등록 충돌, 저장 중 비활성화, 복사 결과와 새로 열었을 때의 복원을 확인했습니다. 입력과 오류는 접근성 속성으로 연결됩니다. 두 화면에서 키보드로 저장하고 복사할 수 있고, 390px에서도 긴 주소와 단추가 잘리지 않았습니다.
+
+증거는 `shots/r39-slug/R39-1280.png` 및 `shots/r39-slug/R39-390.png`에 있습니다. 웹 셸 브라우저 시험은 로컬 설정 API 응답 견본과 가짜 WebLLM을 사용했습니다. 코어 빌드, 셸·BGM 타입 검사와 assembly·로깅 검사가 통과했습니다. 전체 셸 Vitest는 3,671 통과, 14 실패, 34 제외입니다. 실패는 키오스크 앱스토어와 아바타 시험에 있었으며 R39 대상 시험은 모두 통과했습니다. 기준판과의 전체 실패 수 비교는 미확인입니다.
+
+## UC-WEB-CHARCARD. 웹판에서 캐릭터 카드를 만들거나 파일로 추가한다 (R40)
+
+사용자가 상단의 캐릭터 카드 또는 모바일 메뉴를 열면 앱 안에서 카드 목록을 봅니다. 카드 이름을 눌러 상세를 열고, `만들기` 또는 같은 줄의 `파일 추가`로 카드를 추가합니다. PNG 카드의 원본 그림이 목록과 상세에 표시됩니다. 카드 그림이 없으면 아바타 그림을 표시합니다. 새 카드가 선택되면 파일 추가 옆 `적용`에서 그 캐릭터로 대화를 시작합니다. 설정의 페르소나 편집 화면에서도 카드 위쪽에서 같은 추가·적용 동작을 찾을 수 있습니다. 목록 그림은 48픽셀, 선택한 카드의 상세 그림은 88픽셀로 봅니다.
+
+### Test Coverage Map — UC-WEB-CHARCARD
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 목록 | 상단과 모바일 메뉴에서 앱 내 카드 상세가 열리고 개인 카드가 없을 때도 만들기와 파일 추가를 이용할 수 있음 | `e2e/web-charcard-r40.spec.ts` R40 |
+| 진행 | 파일 처리 또는 카드 저장 중 중복 생성을 막고 버튼에 진행 상태를 알림 | `CharCardApp.test.tsx` R40 |
+| 성공 | PNG와 V2/V3 JSON을 추가하고 카드 만들기 후 선택된 카드의 목록·상세에 그림 표시. 적용하면 첫 인사가 대화에 나타남 | `CharCardApp.test.tsx`, `e2e/web-charcard-r40.spec.ts` R40 |
+| 오류 | 잘못된 파일을 읽지 못하면 경고를 표시하고 다른 파일을 고를 수 있음 | `e2e/web-charcard-r40.spec.ts` R40 |
+| 좁은 폭·키보드 | 1280×720과 390×844에서 만들기·파일 추가·적용이 스크롤 전에 보이고 목록과 버튼을 키보드로 조작할 수 있음. 페르소나 설정의 목록 그림과 잘리지 않은 상세 그림이 설정 영역 안에 보임 | `e2e/web-charcard-r40.spec.ts`, `shots/r40-card/R40-1280.png`·`R40-390.png` |
+
+## UC-WEB-VRM-HUB. 웹판 VRM 아바타를 고르며 VRoid Hub를 연다 (R41)
+
+사용자가 브라우저에서 설정의 아바타 탭을 열고 `3D VRM`을 고릅니다. `VRoid Hub` 링크를 새 탭에서 열어도 셸에서 아바타 선택을 이어갈 수 있습니다. `비디오 아바타(NVA)`로 바꾸면 `NVA 아바타 만들기`를 사용할 수 있습니다.
+
+### Test Coverage Map — UC-WEB-VRM-HUB
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 목록 | VRM 선택 상태에서 목록 유무와 관계없이 VRoid Hub 링크 표시 | `SettingsTab.test.tsx` R41 |
+| 진행·성공 | 링크는 새 탭으로 열리고 아바타 전환 시 공급자에 맞는 행동만 표시 | `SettingsTab.test.tsx`, `e2e/web-vroid-hub-r41.spec.ts` R41 |
+| 오류 | 새 탭에서 접속 오류가 발생해도 원래 설정 화면에서 선택을 이어갈 수 있음 | `e2e/web-vroid-hub-r41.spec.ts` R41, 격리 응답 |
+| 좁은 폭·키보드 | 1280×720과 390×844에서 링크에 초점을 두고 열 수 있음 | `e2e/web-vroid-hub-r41.spec.ts`, `shots/r40-card/R41-1280.png`·`R41-390.png` |
+
+## UC-WEB-CREDIT-FORMAT. 웹판 잔액과 요금을 짧게 읽는다 (R42)
+
+브라우저 사용자가 한국어 또는 영어로 잔액, 모델 가격이나 대화 비용을 확인합니다. 표시 단위는 `Cr`이고 자릿수는 쉼표로 구분됩니다. 크레딧 금액 앞의 `약` 또는 `≈`가 사라집니다.
+
+### Test Coverage Map — UC-WEB-CREDIT-FORMAT
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 값 | 표시할 값이 없으면 기존 빈 상태를 사용하고 0은 `0 Cr`로 표시 | `credits.test.ts`, `WebCreditChip.test.tsx` R42 |
+| 진행·오류 | 설정 잔액 조회와 조회 실패·재시도는 기존 안내와 단추를 사용 | `e2e/web-credits-r42.spec.ts` R42 |
+| 성공 | 상단·설정·모델 선택·사용량에서 같은 단위를 사용하며, 소액과 USD 환산은 기존 값 유지 | `credits.test.ts`, `WebCreditChip.test.tsx`, `e2e/web-credits-r42.spec.ts` R42 |
+| 좁은 폭·키보드 | 1280×720 및 390×844에서 잔액 또는 모델 요금을 읽고 설정 단추를 조작할 수 있음 | `e2e/web-credits-r42.spec.ts`, `shots/r40-card/R42-1280.png`·`R42-390.png` |
+| 칩 클릭·키보드 | 상단 크레딧 칩을 클릭하면 사용량 화면이 새 탭으로 열림. 팝업이 막히면 칩에서 Tab으로 상세 창의 사용량 링크에 도달하고 Enter로 새 탭을 열 수 있음 | `WebCreditChip.test.tsx`, `e2e/web-credit-chip-usage.spec.ts` (1280) |
+| 팝업 차단·0 Cr | 소진 안내와 사용량 링크를 함께 표시함. 기본 midnight 테마에서 링크 글자와 키보드 초점을 읽을 수 있으며 링크와 안내의 닫기 단추에 포인터가 닿음 | `WebCreditChip.test.tsx`, `e2e/web-credit-chip-usage.spec.ts` (1280) |
+
+## UC-WEB-VRM-LIP-SYNC. 웹판에서 말하는 VRM 아바타의 입이 움직인다 (R43)
+
+브라우저에서 3D VRM을 고르고 음성을 켠 사용자가 대화합니다. 답변을 재생하는 동안 입이 발화에 맞게 열리고, 문장 끝이나 정지 시 입 모양이 돌아옵니다. NVA(2D)를 사용하는 경우 그 아바타의 음성 연출도 재생됩니다.
+
+### Test Coverage Map — UC-WEB-VRM-LIP-SYNC
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 대화 | VRM이 로드된 뒤 발화가 없을 때 입에 발화용 표정이 적용되지 않음 | `e2e/web-vrm-lip-sync-r43.spec.ts` R43 |
+| 진행·성공 | 대화 음원의 재생 위치와 음량으로 VRM 입 모양을 구동하며, 브라우저 음성의 발화 경계도 반영. NVA의 음성 장면을 대조함 | `lip-sync.test.ts`, `e2e/web-vrm-lip-sync-r43.spec.ts` R43 |
+| 오류·정지 | 재생이 끝나거나 정지·실패하면 발화용 표정이 해제됨 | `lip-sync.test.ts`, `e2e/web-vrm-lip-sync-r43.spec.ts` R43 |
+| 좁은 폭 | 1280×720과 390×844에서 VRM 입이 열린 프레임이 아바타 영역에 보임 | `e2e/web-vrm-lip-sync-r43.spec.ts`, `shots/r40-card/R43-1280.png`·`R43-390.png` |
+
+## UC-WEB-MAIN-MODEL-AUTH. 웹판에서 Naia 모델을 적용하고 대화를 이어간다 (R45)
+
+로그인한 브라우저 사용자가 설정의 두뇌 탭에서 Naia Terra를 고르고 `적용`을 누릅니다. 설정을 닫고 첫 메시지를 보내면 새로고침 없이 Terra의 답을 받습니다. 같은 화면에서 Naia Luna로 바꿔 적용한 뒤 새 대화 턴의 답도 확인합니다.
+
+### Test Coverage Map — UC-WEB-MAIN-MODEL-AUTH
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 대화 | 브라우저에 로그인 상태가 있고 대화가 비어 있어도 두뇌 설정에서 모델을 고를 수 있음 | `e2e/web-main-model-r45.spec.ts` R45 |
+| 진행 | 적용 완료가 표시되고 첫 답을 기다리는 동안 대화에 중단 버튼이 보임 | `e2e/web-main-model-r45.spec.ts` R45 |
+| 성공 | Terra·Luna에 적용할 때 계정 열쇠가 유지되고 새로고침 없이 두 모델의 응답이 대화에 표시됨. 각 요청의 `X-AnyLLM-Key`와 모델 ID를 가짜 게이트웨이에서 확인함 | `SettingsTab.test.tsx`, `e2e/web-main-model-r45.spec.ts` R45 |
+| 오류 | 로그인하지 않은 상태에서 Naia 모델 적용을 시도하면 로그인 안내가 표시됨. 다른 공급자의 빈 API 키는 명시 해제로 전달됨 | `SettingsTab.test.tsx` R45 |
+| 좁은 폭·키보드 | 1280×720과 390×844에서 적용과 입력을 찾을 수 있고 키보드로 메시지를 보낼 수 있음 | `e2e/web-main-model-r45.spec.ts` R45 |
+
+## UC-WEB-CHAT-MODEL-ERROR. 웹판에서 기기 대화가 막히면 대화를 이어갈 방법을 찾는다 (R44, R21-2)
+
+기기 대화를 시작할 수 없으면 대화창은 쉬운 말로 오류를 알리고 입력을 잠급니다. 입력칸 전체는 첫 화면과 창 크기를 바꾼 화면에서 대화창 아래에 보이며, 이미 작성한 초안은 남습니다. 방문자는 같은 자리에서 로그인할 수 있습니다. 로그인한 사용자는 이용 가능한 크레딧이 확인되면 클라우드 대화로 바꿀 수 있습니다. 잔액이 없거나 확인에 실패하면 입력칸 위에서 이유와 가능한 다음 행동을 확인합니다. 기기 모델을 다시 시도하거나 오류에서 호환 모델을 선택해도 같은 대화의 초안이 남고, 준비 중에는 전송이 잠기며 준비가 실패하면 오류가 나타납니다. 모델을 명시 선택하면 그 기기 선호가 저장됩니다. 기기 모델의 다시 시도와 오류 상세도 키보드로 조작할 수 있습니다.
+
+### Test Coverage Map — UC-WEB-CHAT-MODEL-ERROR
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 대화 | 빈 대화에서도 대화창 바닥에 입력 영역 표시 | `e2e/web-chat-model-error-r44.spec.ts` R44 |
+| 진행 | 모델 준비 또는 크레딧 확인 상태가 보임. 클라우드 적용 중 입력과 중복 적용이 막힘 | `WebModelStatusBar.test.tsx`, `ChatArea.test.tsx`, `e2e/web-chat-model-error-r44.spec.ts` |
+| 성공 | 클라우드 전환을 완료한 뒤에만 초안을 보낼 수 있고, 전송은 선택한 클라우드 모델로 전달됨. 기기 모델이 준비되면 입력 위치가 유지됨 | `ChatArea.test.tsx`, `e2e/web-chat-model-error-r44.spec.ts` |
+| 오류·복구 | 모델을 준비하지 못한 이유와 로그인, 클라우드 전환 또는 이용할 수 없는 이유가 표시됨. 기기 모델 재시도와 오류에서 호환 모델 전환 시 초안과 대화를 보존하고 실제 준비를 다시 시작하며, 재실패를 표시함. Worker 시작 전 오래된 GPU 확인 결과는 다른 계정·대화·모델에 반영되지 않음. 다시 시도와 오류 상세를 키보드로 조작하고, 상세를 열어도 입력칸 하단은 화면 안에 있음 | `agent-bridge.test.ts`, `WebModelStatusBar.test.tsx`, `ChatArea.test.tsx`, `e2e/web-chat-model-error-r44.spec.ts`, `e2e/web-chat-model-retry.spec.ts` |
+| 좁은 폭 | 1280×720·390×844에서 처음 열었을 때와 두 크기를 오갈 때 입력칸의 상단과 하단을 측정함 | `e2e/web-chat-model-error-r44.spec.ts` R44 |
+
+## UC-WEB-CHAT-MODEL-SUMMARY. 웹판 채팅에서 기기 모델 상태를 짧게 본다 (R21-5)
+
+사용자는 빈 대화에서도 입력칸 위에서 기기 모델을 준비하는지, 준비됐는지, 호환 모드인지 확인합니다. 준비된 모델은 쉬운 이름 한 줄로 보이고, 그 줄을 누르거나 키보드로 열면 자세한 모델 이름을 확인할 수 있습니다.
+
+### Test Coverage Map — UC-WEB-CHAT-MODEL-SUMMARY
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 대화 | 상태가 모델 준비 여부를 나타내고 채팅 입력과 구분됨 | `WebModelStatusBar.test.tsx` |
+| 진행 | 기기 모델 준비 단계와 진행률이 쉬운 말로 보임 | `WebModelStatusBar.test.tsx`, `SettingsTab.test.tsx` |
+| 성공 | 기본 또는 호환 모드 한 줄에서 모델 상세를 열고 닫을 수 있음 | `WebModelStatusBar.test.tsx` |
+| 오류 | 준비 실패 시 상태 줄에서 오류와 복구 안내로 바뀜 | `WebModelStatusBar.test.tsx`, `ChatArea.test.tsx` |
+| 좁은 폭·키보드 | 390×844와 1280×720에서 상태 줄과 입력이 겹치지 않고, Enter로 모델 상세를 열 수 있음 | `WebModelStatusBar.test.tsx`, `e2e/web-chat-model-error-r44.spec.ts` |
+
+## UC-WEB-KIOSK-APP-STORE. 브라우저 시연판에서 앱스토어 안내를 열고 닫는다 (R46)
+
+키오스크 시연을 시작한 방문자가 앱 막대 또는 좁은 화면의 메뉴에서 [앱 스토어]를 누릅니다. 문서 본문 중앙에 앱스토어 이용 안내가 열리고, [닫기]를 누르면 시연 화면으로 돌아갑니다. 시연판 16판 R7에서 안내를 도입한 커밋은 `fd48500c`이며, 본문 중앙 배치는 `f0e53745`에 있습니다. 정식 웹판의 통합 상점 계약은 `FR-WEB-APP-CATALOG.1`에 있습니다.
+
+### Test Coverage Map — UC-WEB-KIOSK-APP-STORE
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·열기·닫기 | 앱 스토어를 누르면 이름이 있는 모달에 이용 안내가 표시되고, 닫기를 누르면 모달이 사라짐 | `AppMainContent.kiosk-store.test.tsx` R46 |
+| 좁은 폭·키보드 | 1280×720의 앱 막대와 390×844의 메뉴에서 같은 안내를 열 수 있고, 화면 안의 닫기 단추를 Enter로 작동할 수 있음 | 로컬 Playwright R46, `bundle-runs/r46-shots/R46-1280.png`·`R46-390.png` |
+| 정식 웹판 대조 | 같은 웹판 표지에서 키오스크 플래그를 끄면 통합 상점이 열림 | 로컬 Playwright R46 |
+
+## UC-WEB-USAGE-COST. 브라우저에서 Naia 대화 비용을 확인한다 (R47)
+
+브라우저에서 Naia Terra로 대화한 사용자가 답 아래에서 차감된 크레딧을 확인합니다. 게이트웨이가 사용량에 $0.0069043을 보고하면 이 턴의 비용은 6.9043 Cr이며, 배지에는 기존 반올림 규칙이 적용됩니다. 도구 실행 뒤에 모델을 다시 호출한 턴에는 각 호출의 비용이 포함됩니다.
+
+### Test Coverage Map — UC-WEB-USAGE-COST
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 성공 | 모의 SSE의 마지막 사용량에서 받은 $0.0069043과 토큰 수를 워커가 내보냄. 0 USD도 유효한 값으로 전달 | `web-worker/__tests__/agent-worker-usage.test.ts` R47 |
+| 비용 누락·오류 | 비용이 없거나 문자열·음수·비유한 값이면 해당 호출의 기존 토큰 단가를 사용 | `web-worker/__tests__/openai-compat-provider.test.ts`, `web-worker/__tests__/agent-worker-usage.test.ts` R47 |
+| 다중 호출 | 도구 라운드와 후속 호출의 비용을 합하고, 게이트웨이 비용이 없는 호출만 단가로 계산 | `web-worker/__tests__/agent-worker-usage.test.ts` R47 |
+
+## UC-WEB-AVATAR-CLIP. 브라우저 첫 화면에서 대기 아바타를 본다 (R48)
+
+브라우저에서 `/app/`을 연 사용자가 대기 아바타를 봅니다. 기존 일반 요청은 `ChatArea.tsx:1709~1727`에서 발화 자료를 준비할 때 `canonical-speech-stage.ts:84~90,368~375`의 `animation.clip` 목록을 따라 `prebaked-renderer.ts:598~618`에서 `idle.webm`을 `fetch`로 읽습니다. 기존 재생 요청은 `prebaked-renderer.ts:644,658,767~794`의 `videoForClip`에서 같은 URL을 `<video>`의 `src`에 대입합니다. 두 경로에 `VideoAvatarCanvas.tsx:352~364`가 같은 URL을 줍니다. 키오스크에서 먼저 입장 화면을 거치면 `KioskDemoGate.tsx:85`와 `speech-asset-prewarm.ts:81~97`에서 시작한 다운로드를 이어받을 수 있습니다. 줄 번호는 기준 커밋 `40e65fd0`입니다.
+
+### Test Coverage Map — UC-WEB-AVATAR-CLIP
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·진행 | 첫 대기 클립을 바로 요청합니다. 키오스크 미리 받기 또는 발화 자료 준비와 같은 URL을 공유하며, 나머지 자료가 끝나기 전에 재생합니다. | `lib/avatar/__tests__/prebaked-renderer.test.ts`, `components/__tests__/VideoAvatarCanvas.test.tsx` R48 |
+| 성공 | 첫 다운로드가 성공하면 받은 바이트로 재생합니다. 디코더 열기 실패 후 같은 Blob으로 다시 열어 성공하면 오류를 표시하지 않습니다. | `lib/avatar/__tests__/prebaked-renderer.test.ts` R48 |
+| 오류 | 다운로드 403 또는 디코더 오류가 나면 잠시 기다렸다가 한 번 재시도합니다. 두 번 실패하면 기존 초기화 실패 문구와 배경을 표시합니다. | `lib/avatar/__tests__/prebaked-renderer.test.ts`, `components/__tests__/VideoAvatarCanvas.test.tsx` R48 |
+| 빈 목록 | 대기 클립 없는 매니페스트는 기존 형식 검사에서 거부합니다. | `components/__tests__/VideoAvatarCanvas.test.tsx` |
+| 좁은 폭 | 390×844에서도 한 번 받은 영상으로 재생합니다. 두 번 실패하면 배경에서 대화를 계속할 수 있다는 기존 문구를 표시합니다. | `components/__tests__/VideoAvatarCanvas.test.tsx` R48. 이번 회차 실 브라우저 미확인 |
+
+P04 표적 Vitest에서 R48 10건을 확인했습니다. 1280×720·390×844 모의 뷰포트에서 첫 재생과 두 번 실패한 뒤의 `aria-live="polite"` 오류 문구 및 캔버스 숨김을 검증했습니다. 실제 첫 프레임 시간과 화면 배치는 미확인입니다.
+
+## UC-WEB-CREDIT-CONTEXT. 웹판에서 가입 무료 크레딧 용도와 대화 전 차감 여부를 한눈에 확인한다 (R21-3)
+
+웹판(`dev.naia.land/app`)에 처음 들어온 비로그인 방문자는 로그인 단추 근처에서 가입 시 받는 무료 200 Cr과 클라우드 대화 비용이 답 길이에 따라 달라진다는 한 줄 안내를 바로 읽습니다. 로그인 뒤 클라우드 모델(`nextain`)로 첫 메시지를 보내기 직전에는 입력칸 바로 위에 이 대화가 클라우드 모델이라 답마다 Cr이 차감된다는 점과 현재 남은 Cr이 한 줄로 표시되며, 닫기 단추를 누르거나 첫 클라우드 대화를 보내면 브라우저에 기억되어 다시 나타나지 않습니다. 내 기기 모델(`webllm`)로 대화할 때는 입력칸 위에 무료라는 안내가 표시됩니다.
+
+### Test Coverage Map — UC-WEB-CREDIT-CONTEXT
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 대화 | 비로그인 상태에서 상단 로그인 단추 근처·로그인 안내 모달·설정 계정 구역에 무료 200 Cr 및 답 길이에 따른 비용 안내 한 줄 표시. 내 기기 모델 빈 대화에서는 입력칸 위에 무료 안내 표시 | `web-stage1-features.test.tsx`, `ChatArea.test.tsx` R21-3 |
+| 진행 | 클라우드 모델 선택 직후 아직 첫 클라우드 메시지를 보내기 전 입력칸 위에 답마다 Cr 차감 및 남은 Cr 안내 표시 | `ChatArea.test.tsx` R21-3 |
+| 성공 | 안내 닫기 단추를 누르거나 첫 클라우드 메시지를 보내면 브라우저 저장소에 기억되어 새로 그림 뒤에도 다시 나타나지 않음 | `ChatArea.test.tsx`, `credits.test.ts` R21-3 |
+| 오류 | 잔액 조회가 아직 안 되었거나 실패한 경우에도 잘못된 숫자 없이 답마다 Cr 차감 문구만 안전하게 표시하며 로컬 모델 준비 오류(`phase="error"`) 중에는 오류 카드를 가리지 않음 | `ChatArea.test.tsx` R21-3 |
+| 좁은 폭·키보드 | 1280×720 상단 바와 390×844 모바일 메뉴·시트에서 다른 요소를 밀어내지 않고 닫기 단추에 키보드로 접근 가능 | `web-stage1-features.test.tsx`, `ChatArea.test.tsx` R21-3 |
+
+## UC-WEB-SETTINGS-TABS-THINKING. 좁은 설정 화면에서 모든 탭 이름을 읽고 쉬운 생각 세기 이름을 고른다 (R21-8)
+
+390×844 모바일이나 좁은 창에서 설정을 연 사용자는 첫 탭(`프로파일`/`Profile`)부터 마지막 탭(`일반`/`General`)까지 오른쪽 닫기 단추에 가리거나 중간에서 잘리지 않은 전체 탭 이름을 읽고 전환합니다. 두뇌 설정의 생각 세기 라디오 단추에서는 개발 식별자 `xhigh` 대신 한국어 `매우 높음`, 영어 `Very High` 등 현재 언어에 맞는 쉬운 이름을 보고 선택합니다.
+
+### Test Coverage Map — UC-WEB-SETTINGS-TABS-THINKING
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 설정 | 기본 설정 및 Terra 기본값(`thinkingLevel: "xhigh"`)에서 생각 세기 네 단계가 `끔·낮음·높음·매우 높음`(`Off·Low·High·Very High`)으로 표시되고 원시 `xhigh` 문자열이 보이지 않음 | `SettingsTab.test.tsx` R21-8 |
+| 진행·성공 | 생각 세기 단추 선택과 좌우 화살표 이동 시 설정 저장소에는 기존 프로토콜 값(`"xhigh"` 등)이 그대로 저장되며 UI 라벨만 다국어로 표시됨 | `SettingsTab.test.tsx`, `i18n-user-facing.test.ts` R21-8 |
+| 오류·키오스크 | 키오스크 읽기 전용 잠금 및 다른 모델 전환 시 기존 생각 세기 격리 동작 유지 | `SettingsTab.test.tsx` UT-SM-04 |
+| 좁은 폭·키보드 | 390×844 세로·모바일 폭에서 설정 탭 막대가 우측 닫기 단추 여백(`margin-right: 44px`)을 지키면서 간격을 줄이고 줄바꿈(`flex-wrap: wrap`)을 허용해 마지막 `일반`/`General` 탭이 잘리지 않음 | `SettingsTab.test.tsx` R21-8 |
+
+## UC-WEB-CHARCARD-STORAGE-COPY. 캐릭터 카드 화면에서 브라우저 저장 및 임시 보관 조건을 쉬운 말로 확인한다 (R21-6)
+
+웹판에서 캐릭터 카드 화면을 연 사용자는 `IndexedDB` 같은 개발 용어 없이, 정상 보관 상태일 때 카드가 이 브라우저에 저장되며 브라우저 기록을 지우면 사라진다는 쉬운 안내를 상단에서 읽습니다. 저장소를 쓸 수 없는 임시 보관 상태에서는 상단에서 영구 저장 문구를 숨기고 만들기·파일 추가 단추 바로 아래에 새로 고침하거나 창을 닫으면 사라진다는 안내를 표시합니다.
+
+### Test Coverage Map — UC-WEB-CHARCARD-STORAGE-COPY
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·정상 저장 | `indexeddb` 및 `host` 보관함 모드에서 `이 브라우저에 저장돼요. 브라우저 기록을 지우면 사라져요.`(`Saved in this browser; clearing browsing data removes them.`) 표시, 임시 보관 경고 및 `IndexedDB` 미노출 | `CharCardApp.test.tsx` R21-6 |
+| 진행·성공 | 파일 추가·직접 만들기 저장 중 안내와 완료 후 카드 목록·적용 동작 유지 | `CharCardApp.test.tsx` |
+| 오류·임시 보관 | `memory` 모드에서 상단 브라우저 저장 문구가 빠지고 주황 상태 배너(`role="status"`)에 새로 고침하거나 창을 닫으면 사라진다는 안내만 표시하며 `IndexedDB` 미노출 | `CharCardApp.test.tsx` R11·R21-6 |
+| 좁은 폭 | 1280×720 및 390×844에서 추가 세로 블록 없이 상단 설명 줄 수를 줄여 카드 그림과 조작 단추가 화면 안에 유지됨 | `CharCardApp.test.tsx` R21-6 |
+
+## UC-WEB-LOGIN-PROMPT-THEME. 웹 로그인 안내 카드의 테마 적용
+
+비로그인 방문자가 웹 셸의 로그인 버튼을 누르면 현재 셸 테마의 카드와 버튼으로 로그인 안내를 읽고, 로그인하거나 로컬 WebGPU로 계속하거나 닫을 수 있다.
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·미표시 | 로그인 안내는 웹 셸의 로그인 진입 뒤에 열리고, 카드·문구·행동 버튼이 현재 테마를 따름 | `e2e/web-login-prompt-theme.spec.ts` |
+| 진행·성공 | 현재 열린 카드가 앱의 밝은 테마와 어두운 테마 전환을 따름. 로그인 이동과 인증 뒤 닫힘, 로컬 계속 동작 확인 | `e2e/web-login-prompt-theme.spec.ts`, `e2e/web-mac-safari-chrome.spec.ts`, `web-stage1-features.test.tsx` |
+| WebGPU 없음·닫기 | WebGPU가 없으면 로컬 계속 버튼이 숨고, 나중에 또는 바깥 클릭으로 닫을 수 있음 | `e2e/web-login-prompt-theme.spec.ts` |
+| 좁은 폭·키보드 | 320px·390px·1280px에서 카드와 버튼이 보이고 Tab 순서대로 키보드로 접근할 수 있음 | `e2e/web-login-prompt-theme.spec.ts` |
+
+## UC-WEB-MAC-SAFARI-CHROME. Safari(macOS·iPadOS·iOS) 방문자에게 Chrome 안내
+
+정식 웹판의 macOS·iPadOS(데스크톱 UA 포함)·iOS Safari 방문자는 비로그인 첫 화면, 로그인 필수 화면 및 **로그인 후 메인 화면**에서 아바타 등 일부 기능 제한 안내, Chrome 공식 다운로드 링크, 이미 설치한 경우 현재 주소를 Chrome에서 여는 설명을 확인합니다. 사용자가 닫기(`×`) 버튼(`data-testid="mac-safari-notice-dismiss"`)을 누르면 `sessionStorage` 키 `"naia.safariNotice.dismissed"`에 `"1"`을 저장해 현재 탭 세션 동안 재노출을 막으며, 스토리지 예외 시에도 메모리 상태로 안전하게 닫힙니다. 강제 이동이나 로그인·클라우드·로컬 사용 차단은 없습니다. Safari GPU 호환성 수정은 범위 밖입니다.
+
+### Test Coverage Map — UC-WEB-MAC-SAFARI-CHROME
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·빈 세션 | `/app` macOS·iPadOS·iOS Safari 모의 정보에서 아바타 제한·Chrome 권장 안내·공식 HTTPS 링크·닫기 버튼이 표시됨; 전 로케일에 Mac 전용 구문구 미잔존 | `mac-safari-notice.test.tsx`, `mac-safari-notice-render.test.tsx`, `e2e/web-mac-safari-chrome.spec.ts` |
+| 진행·성공 | 로그인 필수 화면 및 일반 로그인 모달의 기존 동작, **로그인 완료 후에도 안내 유지**, 닫기(`×`) 버튼 클릭 시 `sessionStorage` `"naia.safariNotice.dismissed"` 저장 및 세션 내 숨김 유지(예외 시 메모리 폴백) | `mac-safari-notice-render.test.tsx`, `e2e/web-mac-safari-chrome.spec.ts`, `web-auth.test.ts` |
+| 오류·제외 | 로그인 오류 유지; Chrome·CriOS·Edge·EdgiOS·Firefox·FxiOS·Opera·Vivaldi·Brave·DuckDuckGo·SamsungBrowser·Whale·앱 내장 WebView·비-Apple 플랫폼·Tauri 데스크톱·키오스크 제외 | `mac-safari-notice.test.tsx`, `mac-safari-notice-render.test.tsx`, Playwright 모의 정보 |
+| 좁은 폭·키보드 | 390×844 및 `reserveMenuSpace` 환경에서 안내 링크·닫기 버튼·로그인 단추가 우측 메뉴와 겹치지 않고 키보드 접근 가능 | `mac-safari-notice-render.test.tsx`, `e2e/web-mac-safari-chrome.spec.ts` |
+
+검증은 Vitest 및 Chromium의 navigator 모의 정보를 사용합니다. 실제 Safari와 GPU 동작은 확인하지 않습니다.
+
+## UC-MARKDOWN-TABLE-CONTRAST. Markdown 뷰어 테이블 테두리·헤더 대비 강화
+
+다크 테마 및 프로젝터 환경에서 Markdown 미리보기(`.workspace-editor__preview`)의 표 테두리와 헤더가 배경에 묻히지 않도록 외곽선·셀 테두리(`rgba(255,255,255,0.18~0.24)`), 헤더 배경(`rgba(255,255,255,0.10)`)·하단 2px 구분선(`rgba(255,255,255,0.34)`), 짝수 행 배경·호버 강조를 적용하고 Mermaid 다이어그램 렌더링 회귀 없이 유지합니다.
+
+### Test Coverage Map — UC-MARKDOWN-TABLE-CONTRAST
+
+| 상태 | 수용 기준 | 검증 |
+|---|---|---|
+| 기본·고대비 표 | `.workspace-editor__preview`의 `table`/`th`/`td`/`tbody tr:nth-child(even)`/`tbody tr:hover`에 스펙 대비 스타일과 `display: table; width: 100%` 유지 | `packages/shell/src/apps/__tests__/markdown-preview.test.tsx` |
+| 회귀 방지 | Mermaid 코드 블록 렌더링 동작 및 스타일 회귀 없음 | `packages/shell/src/components/__tests__/MarkdownCodeBlock.test.tsx`, `markdown-preview.test.tsx` |
+
+#### 표적 Playwright 재현
+
+`packages/shell`에서 다음처럼 별도 터미널 두 개로 웹 모드 Vite를 실행한다. 기존 의존성과 Chromium을 준비한 후 각 터미널에서 NAIA_WEB_AGENT_DIR와 NAIA_WEB_ADK_REPO를 검증에 사용할 로컬 에이전트와 ADK 저장소 경로로 내보낸다. Git 신뢰 설정은 각 시험 서버 프로세스에 적용된다.
+
+```sh
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$NAIA_WEB_ADK_REPO" PLAYWRIGHT_PORT=26151 PLAYWRIGHT_HOST=127.0.0.1 VITE_NAIA_WEB_LLM=fake VITE_NAIA_WEB_LOGIN_REQUIRED=0 node_modules/.bin/vite --mode web --base /app/ --host 127.0.0.1 --strictPort
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$NAIA_WEB_ADK_REPO" PLAYWRIGHT_PORT=26153 PLAYWRIGHT_HOST=127.0.0.1 VITE_NAIA_WEB_LLM=fake VITE_NAIA_WEB_LOGIN_REQUIRED=1 node_modules/.bin/vite --mode web --base /app/ --host 127.0.0.1 --strictPort
+```
+
+서버가 준비되면 같은 디렉터리에서 실행한다. 기본 Playwright 실행에서는 web 전용 시험을 건너뛰며, 표적 실행은 baseURL의 HTTP 루프백 origin만 허용한다.
+
+```sh
+SAFARI_WEB_TEST=1 SAFARI_LOGIN_REQUIRED=0 PLAYWRIGHT_PORT=26151 PLAYWRIGHT_BASE_URL=http://localhost:26151 PLAYWRIGHT_REUSE_EXISTING_SERVER=1 node_modules/.bin/playwright test e2e/web-mac-safari-chrome.spec.ts
+SAFARI_WEB_TEST=1 SAFARI_LOGIN_REQUIRED=1 PLAYWRIGHT_PORT=26153 PLAYWRIGHT_BASE_URL=http://127.0.0.1:26153 PLAYWRIGHT_REUSE_EXISTING_SERVER=1 node_modules/.bin/playwright test e2e/web-mac-safari-chrome.spec.ts
+```
+### UC-FIX-024-I1 — Windows 스토어 창과 설치 갱신
+
+- 사용자가 앱스토어를 열면 `app-store` 창이 열리거나 기존 창에 포커스하고, 메인 창과 스토어 창이 응답해야 한다.
+- 설치 또는 삭제 전에 설치 경로 안의 실행 중인 구성 요소가 종료되어 파일 잠금을 풀고, 경로 밖 프로세스와 사용자 작업 공간은 유지된다.
+- 새 작업 공간은 지정된 기본 아바타와 배경, 음악을 제공한다. 이전 버전의 기본 배경과 기존 사용자 선택을 읽을 수 있다.
+- 저장 배경이 없거나 빈 문자열·공백이면 강변 해돋이를 선택하고, 그 파일이 없으면 이전 기본 배경을 선택한다. 저장된 선택이 목록에 없으면 임의의 다른 배경으로 대체하지 않는다.
+- 온보딩 초기 배경도 강변 해돋이, 이전 기본 배경 순으로 선택하고 둘 다 없으면 목록의 첫 배경을 선택한다.
+
+P02: Rust 창 생성 명령 async 소스 회귀 시험은 확인되지 않아 별도 검증이 필요하다. `packages/shell/scripts/__tests__/platform-matrix.test.ts`는 설치·삭제 훅과 설치 경로 경계를 소스에서 검사한다. `packages/shell/src/lib/__tests__/background-selection.test.ts`는 미설정·빈 문자열·공백·정상 선택·목록에 없는 선택과 기본/대체 순서, 온보딩에서 이전 기본 배경이 뒤에 있는 경우 및 두 기본 배경이 없는 경우를 검증한다. `e2e-tauri/specs/app-store-window.spec.ts`: 실제 앱바 진입, 창 레이블·이동 주소·문서 준비·표시된 콘텐츠, 본 창 응답, 재진입 시 기존 창 포커스와 중복 부재, 닫기 후 응답을 검증한다. P04: Windows NSIS 실 설치·갱신·삭제와 WebView2 실제 창 열기·닫기, Playwright 기본·빈 목록·진행·성공·오류·좁은 폭 및 키보드/ARIA 확인. CI에서 실제 환경으로 검증 전까지 P04 진행 중.
+
+## 0.2.5 직접 시험 순서
+
+시험자는 대표님 또는 시험 담당자다. 같은 후보 커밋과 각 기기의 설치본을 확인하고 윈도우 그래픽 카드 2070, 윈도우 그래픽 카드 4060, 리눅스에서 각각 실행한다. 기기·운영체제·후보 커밋·앱 판·통과/실패/미실시·오류를 따로 적는다. 서버나 상품이 준비되지 않아 실행하지 못하면 미실시로 남긴다. 아래 T1~T11은 0.2.5 출시 계획 6-1절의 번호이고, 단위 시험(UT)·통합 시험(IT)·종단 시험(E2E) 01~07은 앱 통합 요구서 3판의 번호다. P02는 시험 대응표, P04는 실제 통합 확인이다. 인공지능 개발 도구 모음(ADK), 나이아 영상 아바타(NVA), 이동식 문서 형식(PDF)을 뜻한다.
+
+**15분 핵심 — 기기 한 대당:**
+
+1. UC-025-01: 저장된 자막 선택이 없는 새 사용자로 자막이 꺼져 있는지 보고 단추로 켰다가 끈다.
+2. UC-025-02: 음악 막대에 초점을 두고 재생·멈춤과 오른쪽 이동을 누른다.
+3. UC-NVA-CAMERA-GESTURE-1022: 아바타 조작을 펼쳐 확대·축소한다.
+4. UC-025-03: 대시보드를 열어 이름과 화면을 확인한다.
+5. UC-025-04: 작은 파일 하나를 내려받아 ADK의 `downloads`에서 확인한다.
+6. UC-FIX-024-I1: 스토어를 한 번 열고 닫은 뒤 셸이 반응하는지 확인한다.
+7. UC-025-07: 준비된 서명 슬라이드 앱 하나를 설치해 열고 닫는다. 준비되지 않으면 미실시로 적는다.
+
+15분이 지나면 남은 동작은 미실시로 적는다. 이 짧은 확인만으로 전체 시험의 통과를 판정하지 않는다.
+
+**전체:** 위 핵심 이후 UC-025-01~07과 UC-NVA-CAMERA-GESTURE-1022의 아래 절차를 끝까지 실행한다. UC-FIX-024-I1의 스토어 열기·닫기 10회, 배경 확인과 격리 윈도우의 갱신·삭제 시험을 수행한다. 슬라이드는 PDF 쪽 이동·발표 음성·녹화·재생까지 확인한다. 이어서 S-ADK-SOURCE → UC-025-09 → UC-025-10 → UC-025-11 → UC-025-12를 실행한다. 각 앱은 통합 계획의 지정 판과 서명된 개발 스토어 상품이 준비되면 시험한다.
+
+**이번 판에서 뺀 것:** 교육 앱인 블랙잭 코딩 수업과 공공 인공지능 전환(AX) 강의.
+
+### UC-025-01 — 자막과 좁은 화면
+
+- 순서: 저장된 자막 선택이 없는 새 사용자로 자막이 있는 유튜브 영상을 재생하고 자막이 꺼져 있는지 확인한다. 음악 막대의 ‘자막’을 눌러 켠 뒤 셸을 다시 열어 켜진 상태를 확인한다. 자막을 끄고 셸을 다시 열어 꺼진 상태를 확인한다. 창 폭을 약 360픽셀로 줄이고 단추를 누른다.
+- 보여야 할 것: 처음에는 자막이 꺼져 있고 켠 상태와 끈 상태가 각각 재시작 뒤에도 유지된다. 좁은 창에서도 단추를 보고 눌러 상태를 바꿀 수 있다. 영상에 자막이 없으면 자막 있는 영상으로 바꿔 확인한다.
+- 실패: 자막 상태가 바뀌지 않거나 선택이 사라짐, 단추가 잘려 누를 수 없음. 요구 FR-025.1; 시험 T1. 자동 확인 대상: `BgmPlayer.test.tsx`, `e2e/nva-prebaked.spec.ts`.
+
+### UC-025-02 — 음악 키보드 조작
+
+- 순서: 음악을 재생하고 탭 키로 음악 조작 막대 자체에 초점을 둔다. 스페이스 또는 K로 멈추고 다시 재생한다. 좌우 화살표를 각각 누르고 오른쪽을 연속 세 번 누른다. 위아래 화살표와 N·P를 누른다. 채팅 입력칸에 K·N·P를 입력한다.
+- 보여야 할 것: 좌우는 한 번에 5초, 연속 세 번은 합계 15초 이동한다. 위아래는 음량 5%씩, N·P는 다음·이전 곡으로 바뀐다. 입력칸에는 글자가 들어가고 음악은 단축키로 조작되지 않는다. 로컬 음악과 유튜브 각각 확인한다.
+- 실패: 연속 이동이 한 번으로 뭉개지거나 초점 밖 입력이 음악을 움직임. 요구 FR-025.2; 시험 T2. 자동 확인 대상: `BgmPlayer.test.tsx`.
+
+### UC-NVA-CAMERA-GESTURE-1022 — 0.2.5 직접 시험
+
+- 순서: 아바타 조작 저장값이 없는 새 시험 프로필에서 NVA를 고르고 조작이 접혀 있는지 확인한다. 아바타 옆 ‘아바타 조작’ 톱니를 눌러 펼친다. +를 두 번, −를 한 번 누른 뒤 양쪽 끝까지 눌러 크기 범위를 확인하고 이동 단추를 끌고 초기화한다. 다시 확대하고 이동해 배치를 바꾼 뒤 톱니를 접었다 다시 펼치고 같은 프로필로 셸을 다시 열어 펼침과 배치가 복원되는지 확인한다. 일반 입체 아바타도 골라 회전·이동을 확인한다. 인공지능(AI) 단추와 음성 단추를 각각 켜고 끄며 그림을 확인한다.
+- 보여야 할 것: 저장값이 없는 새 프로필에서는 조작이 접혀 있고 펼치면 NVA 확대·축소·이동·초기화가 보인다. +·−는 한 번에 0.1배, 범위는 0.5~3배이고 같은 프로필을 다시 열면 저장한 배치와 펼침 선택이 복원된다. 초기화하면 1배·이동 0이다. 일반 입체 아바타에는 회전도 보인다. 인공지능과 음성 그림은 각각 꺼지면 빗금이 생기고 켜지면 사라진다.
+- 실패: 조작이 겹치거나 보이지 않음, 크기가 변하지 않음, 저장·초기화가 어긋남, 인공지능 또는 음성 상태 그림이 바뀌지 않거나 상태와 다름. 요구 FR-NVA-CAMERA.1, FR-025.3; 시험 T10. 자동 확인 대상: `AiControlBar.test.tsx`의 `shows accessible AI and TTS icons with an off slash`, `e2e/nva-prebaked.spec.ts`.
+
+### UC-025-03 — 대시보드 이름
+
+- 순서: 사용자가 앱 막대에서 대시보드를 열고 앱 목록·창 머리·관련 설정을 살펴본 뒤 프로젝트를 선택한다.
+- 보여야 할 것: 앱 이름과 그림이 대시보드로 보이고 선택한 프로젝트의 기존 화면이 열린다. 프로젝트 자체를 가리키는 말은 그대로 쓸 수 있다.
+- 실패: 앱 이름이 옛 ‘프로젝트’로 남거나 기존 프로젝트 화면을 열 수 없음. 요구 FR-025.4, FR-PROJECT-APP.1; 시험 T3. 자동 확인 대상: `ProjectsApp.test.tsx`.
+
+### UC-025-04 — 내장 브라우저 내려받기
+
+- 순서: 사용자가 유효한 ADK 폴더를 선택하고 셸 브라우저에서 작은 시험 파일을 두 번 내려받는다. 파일 관리자로 ADK의 `downloads`를 열어 두 파일과 내용을 확인한다.
+- 보여야 할 것: 첫 파일과 이름에 `(1)`이 붙은 둘째 파일이 모두 있고 첫 파일 내용이 바뀌지 않는다. 리눅스에서도 정상 파일이 열린다.
+- 실패: 파일이 빠지거나 기존 파일을 덮어쓰거나 정상 파일이 열리지 않음. 요구 FR-025.5; 시험 T4. 예외 자동 시험은 `browser_webview.rs`의 `confines_suggested_names_to_download_folder`, `rejects_invalid_adk_directory`, `rejects_downloads_symlink_outside_adk`(유닉스), `rejects_unconvertible_default_download_destination`(리눅스), `chooses_adk_download_folder_and_numbers_collisions`이다. 목적지 설정 실패나 ADK 밖 `downloads` 검사 실패 뒤 기본 위치로 대체하는 전체 연결은 자동 시험 없음, 남은 위험이다.
+
+### S-ADK-SOURCE — 0.2.5 기본 자산 직접 시험
+
+- 순서: 사용자가 새 작업 공간을 준비하고 처음 설정의 아바타·배경과 음악 목록을 연다. 기존 사용자 선택이 있는 작업 공간도 다시 연다.
+- 보여야 할 것: 기본 목록은 입체 아바타 2개, NVA 3개, 배경 6개, 음악 3개다. 음악은 `Afternoon Whispers`와 라디오 영어·한국어 각 1곡이다. 화면의 음악 이름에는 파일 확장자가 붙지 않는다. 썸네일과 선택이 작동하고 기존에 추가한 자산도 선택할 수 있다. 실제 파일은 별도 ADK 배포본에서 확인한다.
+- 실패: 기본 파일이나 미리보기가 빠지거나 기존 선택이 사라짐. 요구 FR-ADK-SRC.1, FR-025.6. 자동 확인 대상: `adk-assets-e2e.test.ts`.
+
+### UC-025-05 — 한국어·영어 라디오 곡
+
+- 순서: 사용자가 음악 목록에서 한국어 곡 `naia-radio-its-okay-to-turn-off-the-light-ko`와 영어 곡 `naia-radio-its-okay-to-turn-off-the-light-en`을 찾아 각각 처음부터 끝까지 듣는다.
+- 보여야 할 것: 나이아 라디오 노래 한국어 한 곡과 영어 한 곡이 목록에 있고 각각 끝까지 재생된다. 기본 목록의 셋째 곡은 별도 배경 음악이다.
+- 실패: 한국어 또는 영어 곡이 목록에 없거나 어느 한 곡이라도 끝까지 재생되지 않음. 요구 FR-025.6; 시험 T5.
+
+### UC-FIX-024-I1 — 0.2.5 직접 시험
+
+- 순서: 사용자가 앱 막대의 스토어를 열고 다시 눌러 기존 창을 앞으로 가져온다. 닫고 열기를 10회 반복하며 매번 본 창을 누른다. 별도 시험 작업 공간에서 선택 배경이 없을 때와 기본 배경 파일이 없을 때 처음 설정과 일반 화면을 연다. 저장된 기존 배경도 다시 선택해 연다.
+- 보여야 할 것: 창은 하나이고 열기·닫기마다 두 창이 응답한다. 미설정이면 강변 해돋이, 없으면 이전 기본 배경을 사용한다. 처음 설정에서 둘 다 없으면 목록 첫 배경을 쓴다. 기존에 저장된 선택은 목록에 없어도 임의로 바꾸지 않는다.
+- 실패: 하얀 창이나 멈춤, 기존 선택 덮어쓰기, 대체 순서 불일치. 요구 FR-FIX-024-I1; 시험 T6, T7. 자동 확인 대상: `background-selection.test.ts`, `e2e-tauri/specs/app-store-window.spec.ts`. 설치 경로 파일 잠금은 아래 격리 윈도우 절차로 확인한다.
+
+**설치 경로 파일 잠금 직접 시험 (P04):** 격리된 윈도우 시험 환경에 기존 셸을 설치하고 설치 경로 밖에 시험용 ADK와 작업 공간을 둔다. 두 곳에 알아볼 수 있는 시험 파일을 남겨 내용을 기록한다. 작업 관리자에서 실행 파일 경로와 프로세스 식별자를 확인한다.
+
+1. 설치 경로 안의 셸 실행 파일을 띄우고, 경로 밖에 있는 별도 시험 프로그램도 띄운다. 두 프로세스가 실행 중인지 확인한다.
+2. 후보 설치본으로 갱신 설치한다. 설치가 끝나면 안쪽 프로세스 종료, 바깥 프로세스 생존, ADK와 작업 공간의 시험 파일 및 내용 보존을 확인한다.
+3. 갱신된 설치 경로 안의 셸과 같은 경로 밖 시험 프로그램을 각각 다시 띄우고 실행 중인지 확인한다. 셸 삭제를 실행한다.
+4. 삭제가 끝나면 안쪽 프로세스 종료, 바깥 프로세스 생존, ADK와 작업 공간의 시험 파일 및 내용 보존을 다시 확인한다. 갱신과 삭제의 결과를 따로 기록한다.
+
+통과: 각 작업이 끝나고 안쪽 프로세스는 종료되며 바깥 프로세스와 ADK·작업 공간이 보존된다. 실패: 바깥 프로세스 종료, ADK 또는 작업 공간 손실, 안쪽 프로세스 잔존, 갱신이나 삭제 중단 중 하나라도 발생한다. 근거: `packages/shell/src-tauri/windows/installer-hooks.nsh:23`, `packages/shell/src-tauri/windows/installer-hooks.nsh:70`, `packages/shell/src-tauri/windows/stop-installed-processes.ps1:12-22`.
+
+### UC-025-06 — 출시 소개 글
+
+- 순서: 출시 담당자가 0.2.5 출시 소개 글을 열고 판번호, 대시보드·자막·키보드·아바타·내려받기·라디오 곡 설명을 실제 후보와 비교하고 제외한 교육 앱이 출시 대상으로 소개됐는지 확인한다.
+- 보여야 할 것: 0.2.5와 실제 이름·동작·라디오 노래 한국어 한 곡과 영어 한 곡이 적혀 있다. 글에 나온 다른 출시 범위는 각 근거와 함께 확인한다.
+- 실패: 후보와 다른 곡 수나 기능을 완료된 사실로 소개하거나 뺀 교육 앱인 블랙잭 코딩 수업·공공 인공지능 전환(AX) 강의를 출시 대상으로 소개함. 요구 FR-025.7; 시험 T11. 확인 자료: `releases/v0.2.5.yaml`.
+
+### UC-025-07 — 나이아 슬라이드 0.1.2
+
+- 순서: 사용자가 서명된 앱을 스토어에서 설치해 연다. 두 쪽 이상인 PDF를 열어 1쪽에서 2쪽으로 넘기고 발표 음성 시작·정지와 녹화 시작·종료를 누른 뒤 녹화 파일을 재생하고 앱을 닫는다.
+- 보여야 할 것: 두 쪽과 쪽 번호가 차례로 나타나고 음성·녹화가 시작과 정지에 반응하며 닫은 뒤 셸이 움직인다.
+- 실패: 설치·쪽 이동·음성·녹화가 실패하거나 닫은 뒤 멈춤. 요구 FR-SLIDE.1~4, FR-025.8; 시험 T8, UT-01, IT-01, E2E-01.
+
+추적 관문 P02: `src/test/agent-bench-scenario-source.contract.test.ts`는 UC-025 새 접미 ID와 2~6단 표제의 벤치 계열 누락을 검사한다.
+
+대화 벤치 P02: `src/test/agent-bench-scenario-source.contract.test.ts`는 아래 세 응답 판정 정의의 형식과 정답·오답을 검사한다. 실 모델 대화 및 실 앱 연결은 실행 대기이며 이 형식 시험은 모델 응답 증거가 아니다. 응답 판정 정의는 아직 벤치 실행부에 연결되지 않았다. 카드 순서·역할 설정·앱 질문 정답을 각각 확인하고 나머지 화면·낭독 경계는 별도로 확인한다.
+
+### UC-025-09 — 카페루아 타로 0.1.4
+
+- 순서: 윈도우 2070·4060과 리눅스 각각에서 사용자가 지정 판이 등록되면 설치해 열고 카드 세 장을 순서대로 펼친다. 카드 풀이를 확인하고 책 원문 한 문단을 듣고 다음 낭독을 중지한 뒤 닫는다.
+- 보여야 할 것: 답에 나온 카드와 펼친 순서가 같고 미공개 카드는 나오지 않는다. 원문을 빠짐없이 읽으며 중지·닫기 뒤 소리가 멈춘다.
+- 실패: 카드 지어냄·본문 건너뜀·낭독 지속. 요구 FR-025.10; 시험 UT-02, IT-02, E2E-02, E2E-05. 기준 후보에는 0.1.4 직접 낭독 수신이 없고 점검 당시 개발 스토어는 0.1.3이므로 통합·등록 전에는 미실시 또는 확인된 실패로 남긴다.
+
+### UC-025-10 — 이음오피스 0.1.0
+
+- 순서: 사용자가 소개 앱을 설치해 열고 내려받기 탭에서 주소 복사를 누른다. 빈 글자 칸에 붙여 넣고 나이아 연결 탭을 연 뒤 닫는다.
+- 셸은 `clipboard.write` 권한을 받은 설치 앱의 iframe에만 `clipboard-write`를 위임한다. 사용자 활성화 요구 여부는 WebView 엔진 정책을 따르며 셸이 따로 강제하지 않는다. `clipboard-read`는 위임하지 않는다. 이음오피스 매니페스트의 권한 선언은 앱 저장소 몫이다.
+- 보여야 할 것: 붙인 주소와 화면의 공식 주소가 같고 나이아 연결은 준비 중으로 표시된다.
+- 실패: 주소가 다르거나 복사되지 않음, 연결이 완성된 것처럼 보임. 요구 FR-025.11; 시험 UT-03, IT-03, E2E-03.
+- P02 상태: 기본·빈 목록·진행·성공·오류·좁은 폭과 탭/복사 안내는 앱 소유이며 실 앱 UI 확인 대기. 셸의 변경은 iframe 권한 위임으로 화면 구성·키보드/ARIA를 바꾸지 않는다. P04 실 WebView의 복사·붙여넣기와 시각·UX 확인은 대기한다. 실기 시험 목록(미실시): 권한 있는 앱에서 (a) 입력 없는 쓰기의 실제 결과와 (b) 누름 뒤 쓰기 및 붙여넣기를 확인하고, (c) 권한 없는 앱의 쓰기 거부와 (d) 읽기 거부를 각각 확인한다. 엔진·버전과 결과를 기록한다.
+
+### UC-025-11 — 캐릭터 카드 0.1.0
+
+- 순서: 윈도우 2070·4060과 리눅스 각각에서 지정 판이 등록되면 설치해 예시 카드 하나를 고르고 역할극을 시작해 질문한다. 슬라이드 앱으로 전환해 두 쪽 이상인 시험 자료를 열고 질문한 뒤 일반 대화로 전환해 다시 질문한다. 슬라이드 앱으로 돌아가 열린 자료가 남았는지 확인한다. 카드를 닫은 뒤에도 일반 대화에서 질문한다.
+- 보여야 할 것: 역할극 답은 카드의 이름·설정과 맞는다. 슬라이드로 전환하면 카드 문맥이 슬라이드 문맥으로 바뀌고 일반 대화로 전환하면 앱 문맥이 해제된다. 카드 닫기 뒤 일반 대화에도 카드 역할이 남지 않는다. 앱을 전환한 뒤 슬라이드로 돌아가도 열었던 자료가 유지된다.
+- 실패: 카드 설정이 전달되지 않음, 전환할 때 이전 앱 문맥이 남거나 새 문맥으로 바뀌지 않음, 일반 대화나 카드 닫기 뒤 카드 역할이 남음, 슬라이드 자료가 사라짐. 요구 FR-025.12; 시험 UT-04, IT-04, E2E-04, UT-06, IT-06, E2E-06. 카드 문맥 수신은 자동 시험으로 확인하며 상품 등록과 실기는 아직 대기 중이다.
+
+### UC-025-12 — 기존 기능과 회귀 기록
+
+- 순서: 윈도우 2070·4060과 리눅스 각각에서 사용자가 채팅을 보내고 음성을 듣고 아바타·설정을 바꾼다. 슬라이드를 열고 닫는다. 시험 담당자는 같은 후보의 회귀 묶음을 실행해 기기별 결과를 기록한다. 네 앱이 준비되면 각 설치 목록의 앱 이름·판과 서명 확인도 대조한다. 공용 연결이 준비되면 서명된 시험 앱에서 질문 한 번과 언어 전환을 하고 타로 낭독을 취소한다.
+- 보여야 할 것: 기존 동작이 직전 공개판과 같고 새 오류가 없다. 회귀 기록에 실패와 원인이 남으며 네 앱의 설치·핵심 동작이 같은 후보에서 확인된다. 시험 앱의 질문에 응답하고 언어 전환이 전달되며 낭독 취소가 작동한다.
+- 실패: 기존 기능 회귀, 공용 연결의 질문·언어·취소 실패, 다른 후보의 결과를 가져옴, 실패나 미실시를 통과로 기록함. 요구 FR-025.13, FR-APP-STORE-UPDATE.1; 시험 T8, T9, UT-05, IT-05, E2E-05, UT-07, IT-07, E2E-07. 이 문서의 시험은 실행 전 계획이다.
+### UC-INSTALLED-APP-HOST: 설치 앱 공용 연결과 설치 정보
+
+설치 앱 사용자는 선언된 권한에 따라 셸의 선택 모델로 질문하고 응답 또는 종료 사유를 받으며, 셸 음성으로 문장을 읽거나 취소하고 결과를 받는다. 앱은 셸 언어를 초기 로드와 변경 시 전달받는다. 스토어 설치 대화상자는 현재 언어의 이름·설명과 썸네일을 보여주며 설치 후에도 매니페스트 정보가 보존된다. 다른 앱이나 권한 없는 프레임은 요청·응답을 가로챌 수 없다. Slides 기존 연결은 유지한다.
+
+P02 테스트 매핑: bridge Vitest는 정상 응답, 스트리밍 취소, 음성 모드, 모델 미설정, 비로그인 등 조기 종료, 권한 거부, 앱·요청 분리, 낭독 완료·취소·실패, 초기·변경 언어를 검증한다. 설치 대화상자 Vitest와 Playwright는 다국어·썸네일 및 기본, 빈 정보, 진행, 성공, 오류·재시도, 좁은 폭의 정보 위계·키보드/ARIA를 검증한다. Rust 매니페스트 테스트 및 native Tauri e2e는 설치 정보 보존을 확인한다. 기존 Slides Vitest와 UI 시험은 회귀를 확인한다.
+
+Test Coverage Map (P02)
+
+| UC 상태·행동 | Vitest·Rust 파일/그룹 | 실 UI·Tauri e2e |
+|---|---|---|
+| UC-INSTALLED-APP-HOST | `packages/shell/src/apps/__tests__/installed-app-host-bridge.test.ts`: 권한·출처·질의·낭독·언어 브리지 계약; `packages/shell/src/components/__tests__/AppInstallDialog.test.tsx`: 상품 정보와 설치 상태; `packages/shell/src-tauri/src/app.rs`: 매니페스트 메타데이터 왕복 | `packages/shell/e2e/467-slide-presenter.spec.ts`: 설치 앱 UI 브리지·Slides 회귀; `packages/shell/e2e-tauri/specs/100-installed-app-metadata.spec.ts`: 네이티브 매니페스트 정보 |
+| 앱 질문·낭독 요청의 권한/출처, 정상·조기 종료·취소, 앱/요청 ID 분리, 언어 초기화·변경 | `packages/shell/src/apps/__tests__/installed-app-host-bridge.test.ts`: `installed app host bridge`; `packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx`: installed app question/speech cases, 실시간 음성 모델에서 질문 거절 오류의 한국어·영어 문구 | `packages/shell/e2e/467-slide-presenter.spec.ts`: installed app bridge and Slides regression |
+| 설치 화면 다국어 이름·설명·썸네일, 빈 정보, 설치 진행/성공/오류 복구, 좁은 폭·ARIA | `packages/shell/src/components/__tests__/AppInstallDialog.test.tsx`: store metadata/install states; `packages/shell/src/lib/__tests__/app-store-client.test.ts`: localized product metadata; `packages/shell/src-tauri/src/app.rs`: manifest metadata roundtrip | `packages/shell/e2e-tauri/specs/100-installed-app-metadata.spec.ts`: native manifest metadata; `packages/shell/e2e/467-slide-presenter.spec.ts`: UI install flow |
+
+P04 증거: Shell Vitest 전체 2,558 통과 / 0 실패 / 21 제외, 관련 집중 시험 122 통과 및 다중 문장 ChatArea 84 통과. Playwright 설치 흐름 2 통과(기본·빈 정보·오류 후 재시도·진행·성공·360px·키보드/ARIA), 실 Tauri 매니페스트 IPC 1 통과, Rust 매니페스트 왕복 1 통과. 스크린샷에서 정보 위계와 좁은 폭 배치를 확인했다. 음성 장치·실 모델 계정은 모의했다.
+
+검수 1차 P01/P02: 앱의 중복 요청은 즉시 오류를 받고 기존 요청은 정산된다. 앱 질문에는 이전 대화가 전달되지 않고 앱 이름이 채팅에 표시된다. 권한이 알려진 스토어 상품은 설치 전 사람이 읽는 권한 목록을 표시하며 정보가 없으면 목록을 생략한다. 기본·빈 권한 목록·설치 진행·성공·오류 및 재시도·좁은 폭을 설치 Playwright와 컴포넌트 시험으로 확인하고, iframe 권한 거부·중복 ID·기록 격리·악성 썸네일은 Vitest, 매니페스트 썸네일은 Rust 및 native IPC로 확인한다.
+
+검수 1차 P04: 최종 Shell Vitest 2,565 통과/0 실패/21 제외, Playwright 2 통과(권한 목록·오류 복구·진행·성공·360px 및 포커스), 실제 Tauri 매니페스트 IPC 1 통과, Rust 썸네일 필터와 매니페스트 왕복 각 1 통과. 좁은 폭 스크린샷에서 정보 위계와 목록 간격을 확인했다. 실 모델 계정·음성 장치는 모의했다. 복원 원본에는 앱 표시가 없어 복원 뒤 앱 턴이 후속 기록에 들어갈 수 있다.
+
+## UC-UI-FONT-SCALE-20261105 — 설정에서 앱 전체 글자 크기를 바꾼다
+
+사용자(방송 진행자·발표자·눈이 불편한 사용자)는 설정 › 일반 탭의 **글자 크기**에서 작게/보통/크게/아주 크게 중 하나를 고른다. 고른 즉시 채팅·메뉴·설정·자막·방송/아바타 화면 오버레이 글자가 함께 커지거나 작아지고, 앱을 다시 켜도 같은 크기로 시작한다. 글자만 커지며 창 배치·아바타 캔버스 크기는 그대로다. 이유: 라이브 방송과 투자자용 화면 캡처에서 글자가 작아 읽기 어렵다는 제품 요청(2026-11-04 실기 관찰 포함).
+
+| 상태 | 사용자 기대 |
+|---|---|
+| 기본 | 저장값이 없으면 `보통`(배율 1.0)이 선택되어 있고 화면은 이전과 같다. |
+| 빈 목록 | 해당 없음 — 선택지는 항상 네 개다. 저장값이 알 수 없는 값이면 `보통`으로 보인다. |
+| 진행 | 선택 단추를 누르거나 방향키로 옮기면 저장 단추 없이 즉시 적용된다. |
+| 성공 | `<html>`의 `--ui-font-scale`이 0.9/1.0/1.25/1.5로 바뀌고 `naia-config`·`ui-config.json`에 `uiFontScale`이 남아 다음 실행 시작 화면에도 적용된다. |
+| 오류 | 저장이 늦거나 실패해도 현재 창의 글자 크기는 바뀐 채 유지된다(설정 저장 경로는 테마와 같다). 알 수 없는 저장값은 `보통`으로 되돌린다. |
+| 좁은 폭 | `아주 크게`에서도 상단 앱 막대의 앱 단추(🖥️🌐📁)는 음악 막대에 가려지지 않고(음악 막대가 줄어든다), 설정 탭 줄(프로파일…일반)은 잘리지 않고 줄바꿈한다. BGM 앱 패널(`.bgm-yt-app`)은 어느 배율·창 폭에서도 화면 안에 열린다. |
+
+Test Coverage Map (P02)
+
+| UC | 상태·행동 | Vitest 파일·그룹 | 실 UI Playwright |
+|---|---|---|---|
+| UC-UI-FONT-SCALE-20261105 | 기본값·알 수 없는 값 정규화, 배율 표, `--ui-font-scale` 적용, 스타일시트 글자 크기 배율 계약 | `packages/shell/src/lib/__tests__/ui-font-scale.test.ts` | `packages/shell/e2e/ui-font-scale.spec.ts` — 아주 크게 시작·변경 즉시 적용 |
+| UC-UI-FONT-SCALE-20261105 | 설정 › 일반 라디오 그룹·키보드 이동·즉시 저장(`naia-config`) | `packages/shell/src/components/__tests__/SettingsTab.test.tsx` — UI font scale (UC-UI-FONT-SCALE-20261105) | `packages/shell/e2e/ui-font-scale.spec.ts` — 작게 선택 후 저장값·CSS 변수 |
+| UC-UI-FONT-SCALE-20261105 | `ui-config.json` 왕복·agent config 제외 | `packages/shell/src/lib/__tests__/adk-store.test.ts` — writes ALL UI settings | — |
+| UC-UI-FONT-SCALE-20261105 | BGM 앱 패널 위치가 화면 안(가장 큰 배율·좁은 창), 상단 막대·설정 탭 줄 겹침 없음 | `packages/shell/src/lib/__tests__/bgm-app-position.test.ts` | `packages/shell/e2e/ui-font-scale.spec.ts` — 1280/1920 폭 아주 크게 배치 |
+
+### UC-MACOS-NVA-AND-QUALITY-20261116 — macOS (`WKWebView`) 데스크톱 NVA 투명 재생 복구 및 품질 4건 수리
+
+macOS 데스크톱(Apple Silicon 및 Intel Mac `WKWebView`) 사용자는 앱을 실행해 NVA 비디오 아바타를 투명 배경으로 보고, 마이크 권한 안내를 거쳐 음성 입력을 쓰며, 선명한 시스템 한글 글꼴로 대화를 읽고, `Cmd+Q`로 종료했을 때 백그라운드 `node` 사이드카 프로세스가 남지 않는다. 또한 Linux 전용 PipeWire 방송·슬라이드 녹화 경로와 개발용 자리표시 `ffmpeg` 실행이 macOS에서 안전하게 차단된다.
+
+| 상태 | 사용자 기대 |
+|---|---|
+| 기본 | 데스크톱 `VideoAvatarCanvas`에서도 `stacked_alpha` H.264 MP4 경로와 `blob:` URL `dataset.naiaStackedAlpha` 플래그가 활성화되고, 한글 글꼴은 `Pretendard`·`Apple SD Gothic Neo`가 구형 나눔고딕이나 일본어/중국어 한자 폰트보다 먼저 선택된다. |
+| 빈 목록 | NVA 매니페스트에 `stacked_alpha` 매핑이 아직 없는 구형 ADK 번들에서도 macOS `WKWebView`(VP9+Alpha 미지원 환경)에서는 동반 `.stacked.mp4`·번들 `/nva/<bundle>/*.stacked.mp4`·크로마키 `.mp4` 후보를 우선 탐색한다. |
+| 진행 | 클립 후보를 순서대로 디코드·재생 시도하는 동안 로딩 안내(`avatar.videoLoading`)를 표시한다. |
+| 성공 | H.264 `stacked_alpha`(상단 색상·하단 알파) 또는 크로마키 클립이 WebGL로 투명 합성되어 재생되고, macOS 번들 `Info.plist`(`NSMicrophoneUsageDescription`) 및 `entitlements.app.plist`(`com.apple.security.device.audio-input`)가 포함되며, `Cmd+Q`(`RunEvent::ExitRequested`/`RunEvent::Exit`) 시 모든 소유 사이드카가 1회 정리된다. |
+| 오류 | 모든 후보 클립 디코드가 실패하면 검은 화면으로 방치하지 않고 `onPlaybackFailure`를 통해 오류 안내(`avatar.videoFailed`)와 `nvaLoadError` 상태를 기록한다. macOS에서 PipeWire 방송이나 자리표시 `ffmpeg` 실행 요청 시 명확한 안내 오류를 즉시 반환한다. |
+| 좁은 폭 | 아바타 캔버스 비율 유지(`containRect`) 및 Retina DPR 상한(`1.5`)이 창 크기와 무관하게 동일하게 동작한다. |
+
+Test Coverage Map (P02)
+
+| UC | 상태·행동 | 단위·계약 시험 | 네이티브·빌드 시험 |
+|---|---|---|---|
+| UC-MACOS-NVA-AND-QUALITY-20261116 | 데스크톱 `stacked_alpha` 라우팅 해제, `blob:` URL `dataset.naiaStackedAlpha` 보존, WebKit `.stacked.mp4`/`.mp4` 자동 폴백 및 디코드 실패 감지 | `packages/shell/src/lib/avatar/__tests__/macos-nva-fallback.test.ts`, `packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx` | `packages/shell/vite.config.ts` (`desktopPublicAssetsPlugin` NVA 매니페스트/폴백 보존 검증) |
+| UC-MACOS-NVA-AND-QUALITY-20261116 | macOS `Info.plist`(`NSMicrophoneUsageDescription`) 및 최소 권한 `entitlements.app.plist`(`audio-input`) 번들 연결, 한글 폰트 스택(`Apple SD Gothic Neo` 우선), Retina DPR 상한(`1.5`) | `packages/shell/scripts/__tests__/platform-matrix.test.ts`, `packages/shell/src/lib/avatar/__tests__/macos-nva-fallback.test.ts` | `packages/shell/src-tauri/tauri.conf.json` |
+| UC-MACOS-NVA-AND-QUALITY-20261116 | `Cmd+Q`(`RunEvent::ExitRequested`/`RunEvent::Exit`) 사이드카 일괄 종료 멱등 보장, macOS Linux PipeWire 실행 차단 및 30바이트 자리표시 `ffmpeg` 방어 | `packages/shell/src-tauri/src/broadcast.rs`, `packages/shell/src-tauri/src/lib.rs` | `cargo check` / `cargo test --lib` |
+
+### Test Coverage Map — UC 추적 색인 (게이트 판독용, 2026-11-24)
+
+각 UC 절의 상세 표가 증거 본문이고, 이 표는 게이트가 읽는 색인이다. 행의 파일은 모두 저장소에 실재한다.
+
+| UC | 확인 내용 | 시험 |
+|---|---|---|
+| UC-KIOSK-KNOWLEDGE-S1 | 시연 질문 지식 검색 근거 답변 | `knowledge.test.ts`, `e2e/kiosk-knowledge.spec.ts` |
+| UC-KIOSK-MEMORY-S2 | 시연 격리 시드 복원 단위 시험 | `kiosk-demo.test.ts` |
+| UC-WEB-A-R1 | 두뇌 공급자 목록 브라우저 가능 항목만 | `registry-web-providers.test.ts`, `e2e/web-gpu-a-ui.spec.ts`, `SettingsTab.test.tsx` |
+| UC-WEB-A-R11 | 카드 저장 유지 격리 앱 낭독 | `e2e/web-charcard-r11.spec.ts`, `installed-app-host-bridge.test.ts`, `card-store.test.ts` |
+| UC-WEB-A-R12 | 캐릭터로 대화 시작 첫 인사 | `charcard-chat-start.test.ts`, `ChatArea.test.tsx`, `e2e/web-gpu-a-ui.spec.ts` |
+| UC-WEB-A-R2 | 대화창 상태줄 가림 없음 세 폭 | `e2e/web-chat-visibility.spec.ts` |
+| UC-WEB-A-R28 | 대화창 상태줄 가림 없음 세 폭 | `e2e/web-chat-visibility.spec.ts` |
+| UC-WEB-A-R5 | 설치 앱 제목 막대 닫기 단추 가림 없음 | `e2e/web-gpu-a-ui.spec.ts`, `app-close-lifecycle.test.tsx` |
+| UC-WEB-A-R6 | 앱 아이콘 데스크톱 동일 자산 | `app-store-adapter-package-icon.test.ts`, `e2e/web-gpu-a-ui.spec.ts` |
+| UC-WEB-A-R8 | 상단 막대 음악 플레이어 오른쪽 설정 | `AppBar.test.tsx`, `e2e/web-gpu-a-ui.spec.ts` |
+| UC-WEB-APP-CATALOG | 상점 진입 설치 권한 오류 | `e2e/web-app-store-catalog.spec.ts`, `app-catalog.test.ts`, `app-store-adapter.test.ts` |
+| UC-WEB-APP-TOOLS-20261114 | 시각 날씨 메모 AX 동일 도구 | `web-worker/__tests__/web-app-tools.test.ts` |
+| UC-WEB-AVATAR-CLIP | 첫 화면 대기 아바타 재생 | `prebaked-renderer.test.ts`, `VideoAvatarCanvas.test.tsx` |
+| UC-WEB-BGM-CATALOG-TRUTH | 목록 곡 실제 재생 일치 | `e2e/web-bgm-r7.spec.ts`, `src/lib/__tests__/bgm-skill.test.ts`, `BgmPlayer.test.tsx` |
+| UC-WEB-BGM-LOCAL-IMPORT | 로컬 탭 파일 올리기 | `e2e/web-bgm-r10.spec.ts`, `src/lib/web-runtime/__tests__/web-bgm-music.test.ts` |
+| UC-WEB-BGM-NOWPLAYING | 재생 중 카드 가림 없음 | `BgmPlayer.test.tsx`, `e2e/web-bgm-nowplaying-r36.spec.ts` |
+| UC-WEB-BGM-TOPBAR-PLAY | 상단 바 유튜브 재생 | `e2e/web-bgm-r31.spec.ts`, `bgm-embed.test.ts` |
+| UC-WEB-BOOT-RUNTIME-SEPARATION | 깨끗한 웹 부팅 네이티브 복원 실패 | `packages/shell/e2e/web-runtime-boot.spec.ts`, `packages/shell/e2e/adk-home-isolation.spec.ts` |
+| UC-WEB-CHARCARD | 카드 목록 만들기 파일 추가 | `e2e/web-charcard-r40.spec.ts`, `CharCardApp.test.tsx` |
+| UC-WEB-CHARCARD-STORAGE-COPY | 저장 임시보관 쉬운 말 | `CharCardApp.test.tsx` |
+| UC-WEB-CHAT-MODEL-ERROR | 기기 대화 차단 이어가기 | `e2e/web-chat-model-error-r44.spec.ts`, `WebModelStatusBar.test.tsx`, `agent-bridge.test.ts` |
+| UC-WEB-CHAT-MODEL-SUMMARY | 기기 모델 상태 짧게 보기 | `WebModelStatusBar.test.tsx`, `SettingsTab.test.tsx`, `ChatArea.test.tsx` |
+| UC-WEB-CHAT-START | 첫 메시지 보내기 소개 단추 | `ChatArea.test.tsx`, `i18n-user-facing.test.ts`, `NvaGestureActions.test.tsx` |
+| UC-WEB-CREDIT-CONTEXT | 무료 크레딧 차감 확인 | `web-stage1-features.test.tsx`, `ChatArea.test.tsx`, `credits.test.ts` |
+| UC-WEB-CREDIT-FORMAT | 잔액 요금 짧게 읽기 | `credits.test.ts`, `WebCreditChip.test.tsx`, `e2e/web-credits-r42.spec.ts`, `e2e/web-credit-chip-usage.spec.ts` |
+| UC-WEB-HOSTED-APPS | 내장 미니앱 4개 실행 | `e2e/web-hosted-apps-r35.spec.ts`, `e2e/web-app-store-catalog.spec.ts`, `scripts/__tests__/web-hosted-apps.test.ts` |
+| UC-WEB-KIOSK-ADK-LOCAL | 시연판 투명성 내 PC 답변 | `kiosk-demo.test.ts`, `web-workspace-path.test.tsx`, `ChatArea.test.tsx` |
+| UC-WEB-KIOSK-APP-STORE | 시연판 앱스토어 안내 개폐 | `AppMainContent.kiosk-store.test.tsx` |
+| UC-WEB-KIOSK-FIX | 적대 검수 수정 묶음 | `kiosk-demo.test.ts`, `SettingsTab.test.tsx`, `ChatArea.test.tsx` |
+| UC-WEB-KIOSK-FIX7B | 6판 실주소 지적 나머지 | `AiControlBar.test.tsx`, `AppMainContent.test.tsx`, `kiosk-demo.test.ts` |
+| UC-WEB-KIOSK-FIX7C | 아바타 매팅 구멍 고화질 버퍼 | `VideoAvatarCanvas.test.tsx`, `prebaked-renderer.test.ts`, `nva-stacked-alpha.test.ts` |
+| UC-WEB-KIOSK-FIX7D | 탐색기 배치 유튜브 재생 | `AppMainContent.test.tsx`, `AppBar.test.tsx`, `App.test.tsx` |
+| UC-WEB-KIOSK-FIX7F | 지나 외형 단추 겹침 수정 | `prebaked-renderer.test.ts`, `ChatArea.test.tsx` |
+| UC-WEB-KIOSK-FIX7G | GPU 매팅 골든 반례 시험 | `prebaked-renderer.test.ts`, `nva-stacked-alpha.test.ts`, `e2e/kiosk-demo.spec.ts` |
+| UC-WEB-KIOSK-FIX7J | 알파 재생 셰이더 유한 전파 | `nva-stacked-alpha.test.ts`, `prebaked-renderer.test.ts`, `VideoAvatarCanvas.test.tsx` |
+| UC-WEB-KIOSK-MOBILE-FIX | 세로 화면 멈춤 문구 잔액 가드 | `ChatArea.test.tsx`, `KioskDemoGate.test.tsx`, `kiosk-demo.test.ts` |
+| UC-WEB-KIOSK-PW | 숫자 4자리 비밀번호 입장 | `KioskDemoGate.test.tsx`, `passcode.test.ts` |
+| UC-WEB-KIOSK-R12 | 데스크톱 사이트 세로 대화 설정 탭 | `AppMainContent.test.tsx`, `web-assets.test.ts` |
+| UC-WEB-KIOSK-R13-KL | 시연 지식 질문 화면 발표 | `knowledge.test.ts`, `web-app-tools.test.ts`, `ChatArea.test.tsx` |
+| UC-WEB-KIOSK-R3 | 3판 대표 지적 수정 | `ToolActivity.test.tsx`, `SettingsTab.test.tsx`, `kiosk-demo.test.ts` |
+| UC-WEB-KIOSK-S3 | 로그인 없이 대화 시작 | `e2e/kiosk-demo.spec.ts`, `entry.test.ts` |
+| UC-WEB-KIOSK-S4 | 실사 아바타 전환 대화창 확장 | `kiosk-demo.test.ts`, `kiosk-demo.spec.ts` |
+| UC-WEB-KIOSK-S5 | 게이트웨이 음성 브라우저 폴백 | `kiosk-demo.test.ts`, `config-seed.test.ts`, `ChatArea.test.tsx` |
+| UC-WEB-KIOSK-S6 | 발표해줘 슬라이드 장별 설명 | `slides.test.ts`, `command-table.test.ts`, `router.test.ts` |
+| UC-WEB-KIOSK-STUDIO-NVA | 스튜디오 정본 묶음 교체 | `SettingsTab.test.tsx`, `VideoAvatarCanvas.test.tsx`, `kiosk-demo.spec.ts` |
+| UC-MARKDOWN-TABLE-CONTRAST | Markdown 뷰어 테이블 대비 강화 | `markdown-preview.test.tsx`, `MarkdownCodeBlock.test.tsx` |
+| UC-WEB-MAC-SAFARI-CHROME | Safari(macOS·iPadOS·iOS) 방문자 Chrome 안내·로그인 후 유지·닫기 | `mac-safari-notice.test.tsx`, `mac-safari-notice-render.test.tsx`, `e2e/web-mac-safari-chrome.spec.ts`, `web-auth.test.ts` |
+| UC-WEB-MAIN-MODEL-AUTH | 모델 적용 대화 이어가기 | `e2e/web-main-model-r45.spec.ts`, `SettingsTab.test.tsx` |
+| UC-WEB-MAIN-MODEL-LIVE | 메인 모델 즉시 전환 | `e2e/web-main-model-r33.spec.ts`, `web-worker/__tests__/openai-compat-provider.test.ts` |
+| UC-WEB-REF-AUDIO-UPLOAD | 내 목소리 올리기 | `SettingsTab.webRefAudio.test.tsx`, `SettingsTab.web-polish.test.tsx`, `e2e/web-ref-audio-r13.spec.ts`, `src/lib/voice/__tests__/ref-audio-api-web-r13.test.ts`, `RefAudioSection.test.tsx` |
+| UC-WEB-SETTINGS-FILES | 설정 파일 목록 보기 | `web-settings-catalog.test.ts`, `e2e/web-settings-files-r32.spec.ts` |
+| UC-WEB-SETTINGS-MUSIC | 올린 음악 목록 보기 | `e2e/web-settings-files-r32.spec.ts`, `web-bgm-music.test.ts`, `web-workspace-path.test.tsx` |
+| UC-WEB-SETTINGS-TABS-THINKING | 좁은 화면 탭 생각 세기 | `SettingsTab.test.tsx`, `i18n-user-facing.test.ts` |
+| UC-WEB-SLIDES-PPTX | 브라우저 PPTX 열기 그림 PDF | `e2e/web-slides-pptx.spec.ts`, `slides-pptx.test.ts` |
+| UC-WEB-STUDIO-VOICE-APPLY | 적용 시 캐릭터 목소리 변경 | `src/lib/web-runtime/__tests__/web-studio-voice.test.ts`, `web-studio-voice.test.ts` |
+| UC-WEB-USAGE-COST | 대화 비용 차감 확인 | `web-worker/__tests__/agent-worker-usage.test.ts`, `web-worker/__tests__/openai-compat-provider.test.ts` |
+| UC-WEB-VISUAL-AGENT-SLUG | 공유 주소 이름 공개 주소 | `e2e/web-visual-agent-slug-r39.spec.ts`, `visual-agent-slug.test.ts`, `web-sw-version.test.ts` |
+| UC-WEB-VOICE-LANG-GROUP | 언어별 목소리 묶음 | `e2e/web-voice-r25v.spec.ts`, `src/lib/tts/__tests__/registry.test.ts` |
+| UC-WEB-VOICE-MIC-ERROR | 음성 대화 마이크 오류 안내 | `e2e/web-voice-r26.spec.ts`, `src/lib/stt/__tests__/web-speech-stt.test.ts`, `ChatArea.test.tsx` |
+| UC-WEB-VRM-HUB | 아바타 선택 VRoid Hub 연결 | `SettingsTab.test.tsx`, `e2e/web-vroid-hub-r41.spec.ts` |
+| UC-WEB-VRM-LIP-SYNC | 말하는 아바타 입 움직임 | `e2e/web-vrm-lip-sync-r43.spec.ts`, `lip-sync.test.ts` |
+| UC-WEB-WORKSPACE-IMPORT | 작업 파일 아바타 가져오기 | `web-workspace-path.test.tsx`, `web-settings-catalog.test.ts`, `web-nva-archive.test.ts` |
+| UC-WEBGPU-MODEL-DEFAULTS-20261124 | 첫 로그인·온보딩·클라우드 전환의 Luna high/low, 카탈로그 폴백, 기존 선택과 키오스크 보존, 명시 max 전송 | `web-auth.test.ts`, `OnboardingWizard.test.tsx` IT-SM-05, `ChatArea.web.test.tsx` R21-2, `small-model.test.ts`, `openai-compat-provider.test.ts` |
+
+## UC-AX-HANGUL — 개인 작업 공간의 한글 원본과 제출본
+
+수강생이 AX 대시보드의 문서 탭에서 HWP5 원본을 선택한다. 새로고침 후 문서를 다시 열어 본문과 붙임 표를 읽고 같은 원본 바이트를 다운로드할 수 있다. 나이아가 읽은 자료를 별도 Markdown으로 정리하면 수강생이 편집해 저장한다. 승인 Markdown을 다시 연 뒤 나이아에 제출 HWPX 생성을 요청하고 웹에서 받은 제출본을 다시 연다.
+
+| P02 상태 | 확인 방법 |
+| --- | --- |
+| 문서 선택, 읽기 전용 원본, 읽기 실패, 빠른 파일 전환 | `ax-dashboard.test.tsx`와 `ax-hangul-documents.spec.ts`에서 문서 경계와 재선택을 확인한다. |
+| 모델 도구 노출과 오류, 입력 파일 보존과 중복 제출명, 날짜·합계·표의 각 열 반영 | `model-facing-tools.contract.test.ts`, `ax-hwp.test.ts`, `ax-hangul-documents.spec.ts`에서 확인한다. |
+| 새로고침 후 승인 Markdown, 다운로드한 HWPX 재열기 | `ax-hangul-documents.spec.ts`에서 실제 브라우저 OPFS, 파일 선택기 입력, 다운로드 지문 및 제출본의 표를 확인한다. |
+
+승인 Markdown을 저장하는 동안에도 수강생은 계속 편집하거나 다른 문서로 옮길 수 있다. 각 문서를 다시 열면 미저장 편집을 이어서 볼 수 있다. 다운로드와 웹 변환은 버튼을 누른 시점의 본문을 먼저 저장한다.
+
+| P02 상태 | 확인 방법 |
+| --- | --- |
+| 기본·빈 검색 결과 | `ax-dashboard.test.tsx`에서 편집기와 문서 목록의 상태를 확인한다. |
+| 저장 진행·성공·문서 재선택 | `ax-dashboard.test.tsx`와 `ax-hangul-documents.spec.ts`에서 쓰기를 지연시키고 저장 표시, 편집기 본문, 실제 OPFS 내용을 대조한다. |
+| 다운로드·HTML 미리보기 | `ax-hangul-documents.spec.ts`에서 다운로드 바이트와 샌드박스 미리보기 내용을 확인한다. |
+| 쓰기 오류·재시도 | `ax-dashboard.test.tsx`에서 쓰기 실패 후 미저장 상태와 재저장을 확인한다. |
+| 좁은 폭·키보드 | `ax-hangul-documents.spec.ts`에서 편집기와 저장 버튼 배치, 키보드 저장을 확인한다. |
 
 
 
@@ -2314,3 +4293,11 @@ Test Coverage Map — checkin.test.ts, Go history/재생 테스트, 두 클라�
 ### UC-GNM · 월필 3D와 초상화 표정
 기존 일러스트 다섯 종에서 표정, 시선, 음성에 따른 입 모양을 볼 수 있다. 월필 3D를 별도로 선택하면 같은 대화 상태를 입체 캐릭터에 적용한다. 모바일에서도 같은 선택을 따른다.
 Test Coverage Map — portrait-face.test.ts, GNM 모델 검사, Chrome 회전·표정·발화·대체 화면 시험, Go 비인증 접근 차단.
+
+
+
+## Naia Personal 0.2.6 · 2026-12-28
+
+UC-PERSONAL-026 사용자는 기존 집 구성과 아바타, 대화와 기억, 로컬 음성 및 모바일 접속을 유지한 채 셸과 에이전트의 지정 버전을 함께 적용하고 실패 시 복구할 수 있다.
+
+Test Coverage Map · UC-PERSONAL-026 → 개인 기능 회귀 검사, 패키지 짝 검증, 격리 UI, 배포 전후 버전 및 프로세스 확인.

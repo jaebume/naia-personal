@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // #582 UC-ENV-TOOL-RECOVER — ADK 전환 순서 (계약 4.8, 9절 S3b).
 //
 // 재는 것은 하나다: **A 가 정말 내려간 뒤에만 B 를 건드린다.** "종료를 요청했다"는 기준이 아니다.

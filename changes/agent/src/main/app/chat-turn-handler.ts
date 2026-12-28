@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-27 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // app — UC1 ChatTurnHandler + UC5 도구 실행 루프 (계약 §B.3 + UC5-agent-tool-loop §B.3). 포트만 사용. domain 만.
 // 불변식: usage=terminal 직전 1회(라운드 스냅샷 합)·이후 무방출 / finish XOR error(terminal 래치) / 레지스트리 finally 해제 / emit no-throw.
 import type {
@@ -6,12 +6,13 @@ import type {
   ToolExecutionResult,
 } from "../domain/chat.js";
 import { mapProviderChunk, threadToolRound, estimateMessageTokens, resolveTurnThinking, normalizeAvatarThinkingTag, flushAvatarThinkingTag } from "../domain/chat.js";
+import { classifyProcessingEndpoint } from "../domain/processing-policy.js";
 import { calculateCost } from "../domain/cost.js";
 import type {
   ProviderPort, ProviderResolverPort, ProcessingGuardPort, ConversationPort, CredentialPort, ApprovalPort, AgentEgressPort, DiagnosticLog, ToolExecutorPort, ProviderChatOpts, PersonaSourcePort, WorkspaceContextPort,
 } from "../ports/uc1.js";
 import type { MemoryPort } from "../ports/memory.js";
-import type { CompactionPort } from "../ports/compaction.js";
+import type { CompactionPort, CompactionRequest } from "../ports/compaction.js";
 import type { ConversationLogPort } from "../ports/conversation-log.js";
 import type { SurfacingPort, SurfacingSnapshot } from "../ports/surfacing.js";
 import {
@@ -69,6 +70,8 @@ export const KNOWLEDGE_ROUTING_POLICY = [
   "- skill_knowledge_ask and skill_knowledge_search read the compiled workspace knowledge base: the user's company, business, projects, strategy, onboarding and other workspace documents.",
   "- The knowledge base contains only what was compiled from the source folders registered in the workspace knowledge settings. For questions about its scope (which knowledge files or folders exist, what it contains, how large it is), call skill_knowledge_scope when it is available and answer only from its registered sources and card counts; otherwise answer only from sources returned by the knowledge tools. Never claim that other files, such as project READMEs, AGENTS.md, design documents or code, are part of the knowledge base.",
   "- For any question about the user's company, business, projects, strategy, team or workspace documents, call skill_knowledge_ask first. If it abstains or returns nothing useful, call skill_knowledge_search with the key terms before answering.",
+  "- A question about a rule, policy, procedure, schedule, decision or other fact the user stored as knowledge (for example \"배포 규칙이 뭐였지?\") is a knowledge question: call skill_knowledge_ask or skill_knowledge_search in this turn before reading any workspace file, and never answer it from AGENTS.md or other workspace files instead of the knowledge tools.",
+  "- When a knowledge or memory result contains concrete values such as numbers, times (for example 0045), dates, names or codes, repeat each value exactly as written in your answer; never replace it with a paraphrase such as \"late at night\". If results give different values, list every value with its source.",
   "- Never say that you have no knowledge, that knowledge files are empty, or that you do not know the company, unless a knowledge tool call in this turn returned no result. When a knowledge tool answers, base the reply on it and mention its sources.",
   "- skill_knowledge_store adds content to the workspace knowledge source and compiles it into the knowledge base. Use it for company, business, project, team, and workspace document knowledge. Never use memo_save or skill_memory_save for company/project knowledge.",
   "- Use skill_memory_save for personal facts and user preferences, skill_knowledge_store for company, project, and workspace knowledge, and memo_save ONLY when the user explicitly asks for a memo.",
@@ -110,7 +113,7 @@ interface Turn { abort: AbortController; state: ChatTurnState; }
 const MAX_TOOL_ROUNDS = 8; // 허용 도구라운드 최대치(round 단위). cap-th 결과로 provider 1회 재호출 허용, 그게 또 도구면 error.
 const TOOL_EXEC_TIMEOUT_MS = 60_000; // per-tool 실행 deadline(UC5 리뷰): hung MCP/HTTP 도구가 turn 무한 hang 방지. 초과=isError(LLM 복구).
 const MEM_RECALL_TIMEOUT_MS = 5000; // recall bound — 무응답 시 주입 생략하고 턴 진행(terminal 항상 방출).
-const MEM_SAVE_TIMEOUT_MS = 5000;   // save bound — 무응답 시 finish/drain 영구정지 방지(timeout→로그 후 finish).
+const MEM_SAVE_TIMEOUT_MS = 30000;   // save bound — 로컬 사실 추출 시간을 허용하고 무응답은 유한하게 종료(timeout→로그 후 finish).
 // UC-compaction(FR-COMPACT) 기본값 — compaction 포트 주입 시에만 동작(미주입=압축 없음).
 const DEFAULT_COMPACT_THRESHOLD_TOKENS = 4000; // 추정 토큰 이 임계 초과 시 head 요약 시도.
 const DEFAULT_COMPACT_KEEP_TAIL = 6;           // 압축 시 원문 유지할 최근 메시지 수.
@@ -125,13 +128,24 @@ const CONTINUE_TOOL_RESULT_ACTIVATED = "continuous speaking activated";
 const CONTINUE_TOOL_RESULT_REJECTED = "continuous speaking rejected: explicit user request quote is missing or does not match the latest user message";
 
 /** DeepSeek V4 Flash can report `stop` for a visibly incomplete response. */
+const DEEPSEEK_FINAL_TRAIL_DECO_RE = /[\s\p{Extended_Pictographic}\uFE00-\uFE0F\u200D｡•ᴗ·・~～〜ー☆★♥♡♪♫✦✧※❀]+$/u;
+const DEEPSEEK_FINAL_VOCATIVE_RE = /^(?:아[,.!]?[ ]*)?(?:네[,.!]?[ ]*)?(?:루크[ ]*)?(?:대표님|님)[.!?…]*$/u;
+const DEEPSEEK_FINAL_COMPLETE_END_RE = /(?:요|다|죠|네|까|음|함|됨|중|완료)[\])}"'’”]*$/u;
+const DEEPSEEK_FINAL_PUNCT_END_RE = /[.!?。！？…][\])}"'’”]*$/u;
 export function isLikelyIncompleteDeepSeekFinal(text: string): boolean {
   const value = text.trim();
   if (!value) return true;
-  if (/^(?:아[,.!]?[ ]*)?(?:네[,.!]?[ ]*)?(?:루크[ ]*)?(?:대표님|님)[.!?…]*$/u.test(value)) return true;
+  // 페르소나 문체(이모지·카모지 장식 종결: "있어요 ☀️☕", "책임질게요. ｡•ᴗ•｡☕")는 완성이다.
+  // 끝 장식을 벗긴 핵이 완성 어미/구두점으로 끝나면 잘림 재요청을 쏘지 않는다 — 쏘면 모델이
+  // 완성된 답을 "이어쓰기"라며 되풀이한다(0.2.4 음악·DJ 턴 되풀이). 호칭-only("아, 루크대표님.")는 제외.
+  const core = value.replace(DEEPSEEK_FINAL_TRAIL_DECO_RE, "");
+  if (core && !DEEPSEEK_FINAL_VOCATIVE_RE.test(core)
+    && (DEEPSEEK_FINAL_COMPLETE_END_RE.test(core) || DEEPSEEK_FINAL_PUNCT_END_RE.test(core))) return false;
+  if (!core) return true;
+  if (DEEPSEEK_FINAL_VOCATIVE_RE.test(value)) return true;
   if (/[A-Za-z0-9_]$/u.test(value)) return true;
-  if (/[.!?。！？…][\])}"'’”]*$/u.test(value)) return false;
-  if (/(?:요|다|죠|네|까|음|함|됨|중|완료)[\])}"'’”]*$/u.test(value)) return false;
+  if (DEEPSEEK_FINAL_PUNCT_END_RE.test(value)) return false;
+  if (DEEPSEEK_FINAL_COMPLETE_END_RE.test(value)) return false;
   return true;
 }
 
@@ -208,6 +222,7 @@ export function foldReasoningOnlyAnswer(thinking: string | undefined): string | 
 }
 
 export interface HandlerDeps {
+  readonly trustedToolsOnly?: boolean;
   /** 고정 provider(fallback/테스트). 라이브는 resolver 가 요청별 해석(우선). */
   readonly provider: ProviderPort;
   /** 요청별 provider 해석(config 기반 라우팅). 주입 시 runRound 가 resolver.resolve(cfg) 사용. */
@@ -237,10 +252,20 @@ export interface HandlerDeps {
   readonly workspaceContext?: WorkspaceContextPort;               // FR-WORKSPACE — 코어가 워크스페이스 컨텍스트(cwd+프로젝트 이름)를 *스스로* 조립해 persona 뒤에 append(경량 shallow). 미주입=기존 동작(persona 만, 무회귀). req.systemPrompt override 시 둘 다 무시.
   /** UC-015 결정론 테스트 seam. 미주입이면 Date.now + abort 가능한 실제 timer. */
   readonly continuationClock?: ContinuationClock;
+  /** Naia 게이트웨이 가격 오버레이 갱신(GET /v1/pricing). 주입 시 nextain/naia 턴의 usage cost 계산 전 대기. */
+  readonly ensureGatewayPricing?: (gatewayUrl?: string) => Promise<number>;
 }
 
 export class ChatTurnHandler {
   private readonly turns = new Map<string, Turn>();
+  private readonly memoryRoleErrors = new Map<string, Array<{ operation: "extraction" | "compaction"; error: unknown }>>();
+
+  /** Consume request-local failures without putting provider error details into logs or wire events. */
+  takeMemoryRoleErrors(requestId: string): Array<{ operation: "extraction" | "compaction"; error: unknown }> {
+    const errors = this.memoryRoleErrors.get(requestId) ?? [];
+    this.memoryRoleErrors.delete(requestId);
+    return errors;
+  }
   /** 활성 defaultConfig — 라이브 reload 가능. 초기값=주입 defaultConfig. 정본(R1-2 "startup-only 금지"):
    *  사용자가 모델 교체 시 OS가 naia-settings 갱신 후 ReloadSettings/SetWorkspace 재호출 → entry 가 setDefaultConfig 로 swap. */
   private activeDefaultConfig?: ProviderConfig;
@@ -258,6 +283,8 @@ export class ChatTurnHandler {
     req: ChatRequest,
     signal: AbortSignal,
     beforeCompact?: () => Promise<boolean>,
+    authorizeAndDisclose?: CompactionRequest["authorizeAndDisclose"],
+    onRoleError?: CompactionRequest["onRoleError"],
   ): Promise<{
     messages: readonly ChatMessage[];
     recap: string;
@@ -289,7 +316,7 @@ export class ChatTurnHandler {
     signal.throwIfAborted();
     try {
       const r = await raceAbort(
-        compaction.compact({ messages: req.messages, keepTail, targetTokens: this.d.compactTargetTokens ?? DEFAULT_COMPACT_TARGET_TOKENS }),
+        compaction.compact({ messages: req.messages, keepTail, targetTokens: this.d.compactTargetTokens ?? DEFAULT_COMPACT_TARGET_TOKENS, signal: AbortSignal.any([signal, AbortSignal.timeout(this.d.memoryTimeoutMs ?? MEM_RECALL_TIMEOUT_MS)]), ...(authorizeAndDisclose ? { authorizeAndDisclose } : {}), ...(onRoleError ? { onRoleError } : {}) }),
         signal, this.d.memoryTimeoutMs ?? MEM_RECALL_TIMEOUT_MS,
       );
       // null=abort/timeout, droppedCount<=0=압축 미수행, recap 공백=주입할 요약 없음 → 모두 원본 유지.
@@ -306,11 +333,15 @@ export class ChatTurnHandler {
   }
 
   async onChatRequest(req: ChatRequest): Promise<void> {
+    // FR-CONV.6: filter before compaction, recall, surfacing and provider assembly.
+    req = { ...req, messages: req.messages.filter((m, i) => !m.appName ||
+      (!!req.appName && i === req.messages.length - 1 && m.role === "user" && m.appName === req.appName)) };
     if (this.turns.has(req.requestId)) {
       // 중복=requestId 고유성 불변식 위반(os §B.4.1). wire error emit 금지(기존 활성턴 종료 방지) — 진단 로그만.
       this.d.diag.log("duplicate requestId — 무시", req.requestId);
       return;
     }
+    this.memoryRoleErrors.delete(req.requestId);
     const t: Turn = { abort: new AbortController(), state: "streaming" };
     const avatar = req.sessionId?.startsWith("avatar-") === true;
     this.turns.set(req.requestId, t);
@@ -324,6 +355,11 @@ export class ChatTurnHandler {
     const activeConfig = req.provider ?? this.activeDefaultConfig;
     const costModel = activeConfig?.model ?? ""; // 미설정 = calculateCost("") = 0(크래시 아님)
     const costProvider = activeConfig?.provider; // 구독형(claude-code-cli) = $0 분기용(동일 model ID anthropic 과 구별).
+    const isNaiaGateway = costProvider === "nextain" || costProvider === "naia";
+    const gatewayPricingUrl = activeConfig?.labGatewayUrl ?? req.gatewayUrl;
+    const pricingReady = isNaiaGateway && this.d.ensureGatewayPricing
+      ? Promise.resolve().then(() => this.d.ensureGatewayPricing!(gatewayPricingUrl)).catch(() => 0)
+      : undefined;
     // terminal 래치(usage 중복 emit 원천 차단 — 두 종결 모두 이 헬퍼만 사용).
     const terminalFinish = () => { if (!sawTerminal) { emit({ kind: "usage", ...totalUsage, cost: calculateCost(costModel, totalUsage.inputTokens, totalUsage.outputTokens, costProvider), model: costModel }); emit({ kind: "finish" }); sawTerminal = true; t.state = "finished"; } };
     const terminalError = (message: string, code?: WireErrorCode) => {
@@ -342,18 +378,22 @@ export class ChatTurnHandler {
         ...activeConfig,
         ...(level !== undefined
           ? { thinkingLevel: level, enableThinking: level !== "off" }
-          : (req.enableThinking !== undefined ? { enableThinking: req.enableThinking } : {})),
+          : (req.enableThinking !== undefined ? { thinkingLevel: undefined, enableThinking: req.enableThinking } : {})),
         ...(this.d.credentials.get(activeConfig.provider) ?? {}),
       };
       type PlannedOperation = {
         workload: "main_llm" | "sub_llm" | "memory_llm" | "embedding" | "network_tool";
         provider: { provider: string; model: string };
+        expectedEndpoint?: string;
+        expectedRole?: "memory" | "main";
       };
       const authorizeOperations = async (
         operations: readonly PlannedOperation[],
         deny: (message: string, code?: WireErrorCode) => void = terminalError,
+        requestSignal?: AbortSignal,
       ): Promise<boolean> => {
-        if (signal.aborted) { deny("cancelled"); return false; }
+        const cancelled = () => signal.aborted || requestSignal?.aborted === true;
+        if (cancelled()) { if (signal.aborted) deny("cancelled"); return false; }
         if (!req.processing) return true;
         if (!this.d.processingGuard) {
           deny("processing policy guard is not configured", "PROCESSING_DESTINATION_UNKNOWN");
@@ -367,6 +407,8 @@ export class ChatTurnHandler {
           const inputs = operations.map((operation) => ({
               processingProfileRef,
               workload: operation.workload,
+              ...(operation.expectedEndpoint !== undefined ? { expectedEndpoint: operation.expectedEndpoint } : {}),
+              ...(operation.expectedRole ? { expectedRole: operation.expectedRole } : {}),
               provider: operation.provider,
               sessionId: req.sessionId ?? "default",
             }));
@@ -378,16 +420,19 @@ export class ChatTurnHandler {
           deny("processing destination could not be classified", "PROCESSING_DESTINATION_UNKNOWN");
           return false;
         }
+        if (cancelled()) { rollbackAuthorization(); return false; }
+        const disclosureSignal = requestSignal ? AbortSignal.any([signal, requestSignal]) : signal;
         const deliver = async (event: Parameters<AgentEgressPort["emit"]>[1]) => {
           try {
-            if (signal.aborted || !this.d.egress.emitCritical) return false;
+            if (cancelled() || !this.d.egress.emitCritical) return false;
             const sent = Promise.resolve(this.d.egress.emitCritical(req.requestId, event));
-            const accepted = await raceAbort(sent, signal, this.d.approvalTimeoutMs ?? 120_000);
-            return accepted === true && !signal.aborted;
+            const accepted = await raceAbort(sent, disclosureSignal, this.d.approvalTimeoutMs ?? 120_000);
+            return accepted === true && !cancelled();
           } catch { return false; }
         };
         const deliveryFailed = () => {
           rollbackAuthorization();
+          if (requestSignal?.aborted && !signal.aborted) return false;
           if (signal.aborted) deny("cancelled");
           else deny("processing disclosure delivery failed", "PROCESSING_DESTINATION_UNKNOWN");
           return false;
@@ -396,7 +441,7 @@ export class ChatTurnHandler {
         if (!blocked && !commitAuthorization()) {
           for (const disclosure of disclosures) {
             const accepted = await deliver({ kind: "processingDisclosure", ...disclosure, decision: "confirmation_required" });
-            if (!accepted || signal.aborted) return deliveryFailed();
+            if (!accepted || cancelled()) return deliveryFailed();
           }
           deny(
             "EXTERNAL_PROCESSING_CONFIRMATION_REQUIRED",
@@ -407,7 +452,7 @@ export class ChatTurnHandler {
         const deliveries = blocked ? [blocked] : disclosures;
         for (const disclosure of deliveries) {
           const accepted = await deliver({ kind: "processingDisclosure", ...disclosure });
-          if (!accepted || signal.aborted) return deliveryFailed();
+          if (!accepted || cancelled()) return deliveryFailed();
         }
         if (blocked) {
           const code = blocked.decision === "blocked"
@@ -418,12 +463,58 @@ export class ChatTurnHandler {
         }
         return true;
       };
-      const authorizeOperation = (
+      let memoryApprovalSequence = 0;
+      const authorizeOperation = async (
         workload: PlannedOperation["workload"],
         provider = { provider: activeConfig.provider, model: activeConfig.model },
-      ) => authorizeOperations([{ workload, provider }]);
+        expectedEndpoint?: string,
+        memoryTransmission = false,
+        requestSignal?: AbortSignal,
+        expectedRole?: "memory" | "main",
+      ) => {
+        if (memoryTransmission && !req.processing) {
+          // The configured loopback memory model stays on this device, like the
+          // main local conversation. Keep external/unknown destinations gated.
+          const destination = classifyProcessingEndpoint(expectedEndpoint);
+          if (destination.ok && destination.destination === "local_device") return true;
+          const toolCallId = `memory-processing-${++memoryApprovalSequence}`;
+          const approvalSignal = AbortSignal.any([signal, requestSignal ?? AbortSignal.timeout(this.d.memoryTimeoutMs ?? MEM_SAVE_TIMEOUT_MS)]);
+          const { promise, dispose } = this.d.approval.prepareDecision(req.requestId, toolCallId, { signal: approvalSignal });
+          void promise.catch(() => {});
+          try {
+            if (approvalSignal.aborted) return false;
+            let endpointIdentity = expectedEndpoint ?? "";
+            if (endpointIdentity) {
+              try {
+                const parsed = new URL(endpointIdentity);
+                parsed.hash = "";
+                endpointIdentity = parsed.toString().replace(/\/+$/, "");
+              } catch { return false; }
+            }
+            const identity = new TextEncoder().encode(JSON.stringify([provider.provider, provider.model, endpointIdentity]));
+            const digest = await globalThis.crypto.subtle.digest("SHA-256", identity);
+            const suffix = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+            if (approvalSignal.aborted || sawTerminal) return false;
+            this.d.egress.emit(req.requestId, { kind: "approvalRequest", toolCallId, toolName: `memory_model_${suffix}`, tier: "2", args: { provider: provider.provider, model: provider.model }, description: "Approve memory model processing" });
+            return await promise === "approve" && !approvalSignal.aborted;
+          } catch { return false; } finally { dispose(); }
+        }
+        return authorizeOperations([{ workload, provider, ...(expectedEndpoint !== undefined ? { expectedEndpoint } : {}), ...(expectedRole ? { expectedRole } : {}) }], terminalError, requestSignal);
+      };
       // UC-compaction(FR-COMPACT): assemble 전 예산 압박이면 head 를 memory 가 요약(recap)해 교체(정보보존).
       // 미주입/임계이하/실패 = 원본(budgeted-conversation 이 최종 드롭 가드). recap 은 아래 systemPrompt 에 주입.
+      const observeMemoryFailure = (operation: "extraction" | "compaction") => (error: unknown) => {
+        if (this.turns.get(req.requestId) !== t) return;
+        const errors = this.memoryRoleErrors.get(req.requestId) ?? [];
+        if (!this.memoryRoleErrors.has(req.requestId) && this.memoryRoleErrors.size >= 32) {
+          this.memoryRoleErrors.delete(this.memoryRoleErrors.keys().next().value!);
+        }
+        if (errors.length < 4) errors.push({ operation, error });
+        this.memoryRoleErrors.set(req.requestId, errors);
+        if (operation === "extraction") emit({ kind: "logEntry", level: "warn", message: "MEMORY_EXTRACTION_FAILED: 사실 추출 실패, 대화 원문은 보존됩니다" });
+        const status = error && typeof error === "object" && "status" in error && typeof error.status === "number" ? error.status : undefined;
+        this.d.diag.log("memory model attempt failed", status === undefined ? { reason: "request_failed" } : { reason: "http_error", status });
+      };
       const social = !avatar && socialTurn(req, providerConfig.provider);
       let reportedModel = "";
       const modelEvent = (model: string, source: "configured" | "reported") => {
@@ -438,7 +529,7 @@ export class ChatTurnHandler {
       if (social) req = socialContext(req);
       const compacted = await this.maybeCompact(req, signal, this.d.compaction
         ? () => authorizeOperation("memory_llm", { provider: "naia-memory", model: "compaction" })
-        : undefined);
+        : undefined, ({ provider, model, endpoint, role, signal: requestSignal }) => authorizeOperation("memory_llm", { provider, model }, endpoint || undefined, true, requestSignal, role), observeMemoryFailure("compaction"));
       if (compacted.processingDenied) return;
       signal.throwIfAborted();
       const { messages: preMessages, recap: compactionRecap, droppedCount: compactedCount } = compacted;
@@ -515,6 +606,7 @@ export class ChatTurnHandler {
         this.d.toolExecutor &&
         privatePersistenceAllowed &&
         !req.processing &&
+        !this.d.trustedToolsOnly &&
         !(req.disabledSkills ?? []).includes("skill_memory_save") &&
         !externalTools.some((s) => s.name === "skill_memory_save")
       ) {
@@ -670,7 +762,11 @@ export class ChatTurnHandler {
               ? ""
               : assistantMemoryParts.join("\n");
             const assistantMemoryText = stripAssistantMemoryTags(rawAssistantMemoryText);
-            const ok = await raceTimeout(this.d.memory.save(lastUserText, assistantMemoryText), saveTimeoutMs);
+            const ok = await raceTimeout(this.d.memory.save(lastUserText, assistantMemoryText, {
+              signal: AbortSignal.any([signal, AbortSignal.timeout(saveTimeoutMs)]),
+              onRoleError: observeMemoryFailure("extraction"),
+              authorizeAndDisclose: ({ provider, model, endpoint, role, signal: requestSignal }) => authorizeOperation("memory_llm", { provider, model }, endpoint || undefined, true, requestSignal, role),
+            }), saveTimeoutMs);
             if (!ok) {
               this.safeDiag("memory save 시간초과(턴 유지)");
               emit({ kind: "logEntry", level: "warn", message: "자동 기억 저장 시간초과" });
@@ -703,13 +799,14 @@ export class ChatTurnHandler {
         if (privatePersistenceAllowed && this.d.conversationLog && currentUserMsg) {
           let recorded = false;
           try {
-            recorded = (await this.d.conversationLog.append({ sessionId: req.sessionId ?? "default", userText: lastUserText, assistantText: assistantTurnParts.join("\n") })) !== false;
+            recorded = (await this.d.conversationLog.append({ sessionId: req.sessionId ?? "default", userText: lastUserText, assistantText: assistantTurnParts.join("\n"), ...(req.appName ? { appName: req.appName } : {}) })) !== false;
           } catch { /* Treat a throwing writer like a failed append. Do not replay a partial write. */ }
           if (!recorded) {
             this.safeDiag("transcript append 실패(턴 유지)");
             emit({ kind: "logEntry", level: "warn", message: "대화 기록을 저장하지 못했습니다. 필요한 답변을 복사해 두세요." });
           }
         }
+        if (pricingReady) await raceTimeout(pricingReady, 5000);
         turnCommitted = true;
         terminalFinish();
       };
@@ -1039,6 +1136,7 @@ export class ChatTurnHandler {
         }
       : undefined;
     const stream = provider.chat(cfg, messages, {
+      requestId,
       onNativeAction: () => { nativeToolUsed = true; },
       onProgress: (message) => emit({kind:"logEntry",level:"task",message}),
       ...(systemPrompt !== undefined ? { systemPrompt } : {}),
@@ -1047,6 +1145,13 @@ export class ChatTurnHandler {
       ...(!toolsEnabled ? { toolsEnabled: false } : {}),
       ...(avatarModel ? { avatarWorker: true, onModel: avatarModel } : {}),
       ...(toolsEnabled && !avatarModel && executeTool ? { executeTool } : {}),
+      onOllamaThinkingUnsupported: (host, model) => {
+        nativeEmit({
+          kind: "logEntry",
+          level: "ollama_thinking_unsupported",
+          message: JSON.stringify({ host, model }),
+        });
+      },
     });
     const it = stream[Symbol.asyncIterator]();
     const closeIt = () => { try { void Promise.resolve(it.return?.()).catch(() => {}); } catch { /* return() 동기 throw 격리(R9) */ } };

@@ -234,7 +234,11 @@ export class GnmBust {
 				: 0.023 * Math.sin(s * 0.88) + 0.095 * a.think - 0.052 * a.happy,
 		);
 		this.root.position.y = reduced || full ? 0 : 0.019 * Math.sin(s * 1.62);
-		if (full) this.figure?.pose(s, this.jaw, reduced);
+		if (full && this.figure) {
+			this.figure.pose(s, this.jaw, reduced);
+			this.head.rotation.y += this.figure.gaze;
+			this.head.rotation.z += this.figure.tilt;
+		}
 		if (this.secondary) {
 			const angle = this.head.rotation;
 			angle.x *= 0.39;

@@ -67,6 +67,35 @@ fn append(p:&Path, expected:u64, record:&Value)->Result<(),String>{
     bytes.push(b'\n');
     f.write_all(&bytes).and_then(|_|f.sync_data()).map_err(|_|"save".into())
 }
+// A single bounded file, published only after a completed local save. Never
+// follow paths from the UI or accept the destination from a mobile client.
+#[tauri::command]
+pub async fn publish_house(snapshot: Value, adk: String) -> Result<(),String> {
+    let _guard=SERIAL.lock().map_err(|_|"busy")?;
+    let home=crate::current_adk_path()?;
+    let base=Path::new(&home);
+    let dir=base.join("naia-settings");
+    if base!=Path::new(&adk) || !safe_dir(base) || !safe_dir(&dir) {return Err("workspace".into())}
+    let id=|s:&Value| s.as_str().is_some_and(|s| !s.is_empty() && s.len()<=48 &&
+        s.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'-' || b==b'_'));
+    let members=snapshot["members"].as_array().ok_or("roster")?;
+    let room=&snapshot["room"];
+    let items=room["items"].as_array().ok_or("layout")?;
+    if members.len()>4 || !members.iter().all(id) || items.len()>28 ||
+        !matches!(room["light"].as_str(),Some("day"|"dusk"|"night")) {return Err("layout".into())}
+    let cleaned=items.iter().enumerate().map(|(slot,i)| {
+        if !id(&i["kind"]) || !["x","y","scale"].iter().all(|k|i[*k].as_f64().is_some_and(|n|(0.0..=150.0).contains(&n))) {
+            return Err("furniture")
+        }
+        Ok(json!({"kind":i["kind"],"slot":slot,"x":i["x"],"y":i["y"],"scale":i["scale"],"unlit":i["unlit"]==true}))
+    }).collect::<Result<Vec<Value>,&str>>()?;
+    let value=json!({"v":1,"members":members,"limit":4,"room":{
+        "light":room["light"],"followClock":room["followClock"]==true,"items":cleaned}});
+    let mut temp=tempfile::NamedTempFile::new_in(&dir).map_err(|_|"layout")?;
+    serde_json::to_writer(temp.as_file_mut(),&value).map_err(|_|"layout")?;
+    temp.persist(dir.join("house.json")).map_err(|_|"publish")?;
+    Ok(())
+}
 // The phone selects a catalog id only. Resolve it inside this ADK, never via a
 // browser-supplied path. Leave the request on disk until the UI has persisted it.
 #[tauri::command]

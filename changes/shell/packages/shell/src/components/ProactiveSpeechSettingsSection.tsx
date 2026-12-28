@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { useEffect, useState } from "react";
 import { t } from "../lib/i18n";
 import {
@@ -6,6 +6,7 @@ import {
 	normalizeProactiveSpeechSettings,
 	withRadioDjDefaults,
 } from "../lib/proactive-speech-settings";
+import { isWebMode } from "../lib/web-runtime/web-assets";
 
 type ProactiveSettingsMode = "all" | "dj" | "exhibition";
 
@@ -41,6 +42,7 @@ export function RadioDjSettingsCard(props: {
 				className="skill-card-header radio-dj-skill-card-header"
 				aria-expanded={expanded}
 				aria-controls={detailId}
+				data-usage-event="proactive-speech-settings-section.toggle-expanded-1.click"
 				onClick={toggleExpanded}
 			>
 				<div className="skill-card-info">
@@ -102,6 +104,7 @@ export function ProactiveSpeechSettingsSection(props: {
 				<select
 					data-testid="proactive-speech-profile"
 					value={draft.profile}
+					data-usage-event="proactive-speech-settings-section.select-2.select"
 					onChange={(event) =>
 						update({
 							profile: event.target.value as ProactiveSpeechSettings["profile"],
@@ -109,13 +112,13 @@ export function ProactiveSpeechSettingsSection(props: {
 					}
 				>
 					<option value="disabled">{t("settings.proactiveDisabled")}</option>
-					{props.mode !== "dj" && <option value="personal_checkin">개인 안부 · 음악 없이 먼저 말하기</option>}
+					{!isWebMode() && props.mode !== "dj" && <option value="personal_checkin">개인 안부 · 음악 없이 먼저 말하기</option>}
 					{props.mode !== "exhibition" && (
 						<option value="personal_radio_dj">
 							{t("settings.proactiveDj")}
 						</option>
 					)}
-					{props.mode !== "dj" && (
+					{props.mode !== "dj" && !isWebMode() && (
 						<option value="exhibition_intro">
 							{t("settings.proactiveExhibition")}
 						</option>
@@ -172,6 +175,7 @@ export function ProactiveSpeechSettingsSection(props: {
 							data-testid="proactive-bgm-autoplay"
 							type="checkbox"
 							checked={draft.bgmAutoPlay === true}
+							data-usage-event="proactive-speech-settings-section.input-3.select"
 							onChange={(event) => update({ bgmAutoPlay: event.target.checked })}
 						/>
 						{t("settings.proactiveBgm")}
@@ -181,6 +185,7 @@ export function ProactiveSpeechSettingsSection(props: {
 							data-testid="proactive-weather-consent"
 							type="checkbox"
 							checked={draft.weatherConsented === true}
+							data-usage-event="proactive-speech-settings-section.input-4.select"
 							onChange={(event) =>
 								update({
 									weatherConsented: event.target.checked,
@@ -219,7 +224,7 @@ export function ProactiveSpeechSettingsSection(props: {
 					</label>
 				</>
 			)}
-			{props.mode !== "dj" && draft.profile !== "personal_checkin" && (
+			{!isWebMode() && props.mode !== "dj" && draft.profile !== "personal_checkin" && (
 				<label>
 					{t("settings.proactiveScope")}
 					<input
@@ -232,6 +237,7 @@ export function ProactiveSpeechSettingsSection(props: {
 			<button
 				type="button"
 				data-testid="proactive-settings-save"
+				data-usage-event="proactive-speech-settings-section.set-save-failed-5.click"
 				onClick={async () => {
 					setSaveFailed(false);
 					let normalized = normalizeProactiveSpeechSettings(draft);

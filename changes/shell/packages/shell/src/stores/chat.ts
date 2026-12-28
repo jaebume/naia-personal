@@ -1,6 +1,12 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
+import { resolveKioskEvidenceFiles } from "../components/chat-presentation";
+import { isKioskLocalAnswerEnabled } from "../lib/config-seed";
+import { isNaiaAccountProvider } from "../lib/credits";
+import { newConversationGreeting } from "../lib/persona-fields";
+import { loadConfig } from "../lib/config";
+import { isKioskDemo } from "../lib/kiosk-demo/flag";
 import { Logger } from "../lib/logger";
 import type {
 	ChatMessage,
@@ -10,12 +16,20 @@ import type {
 } from "../lib/types";
 import { useAppStore } from "./app";
 
+function naiaPortion(
+	cost: { provider: string; cost: number } | undefined,
+): number {
+	return cost && isNaiaAccountProvider(cost.provider) ? cost.cost : 0;
+}
+
 function requestBrowserVisibilitySync() {
 	window.dispatchEvent(new Event("naia-browser-visibility-sync"));
 }
 
 export interface PendingApproval {
 	requestId: string;
+	/** Owning turn (SSE requestId). Used to dismiss stale cards on turn end. */
+	turnRequestId?: string;
 	toolCallId: string;
 	toolName: string;
 	args: Record<string, unknown>;
@@ -23,17 +37,32 @@ export interface PendingApproval {
 	description: string;
 }
 
+export interface SessionOverlay {
+	messages: ChatMessage[];
+	totalCost: number;
+	totalCostNaia: number;
+	deleted?: boolean;
+}
+
 interface ChatState {
 	sessionId: string | null;
 	/** Local session ID for offline history persistence (agent-side save). */
 	localSessionId: string;
+	sessionOverlays: Record<string, SessionOverlay>;
 	messages: ChatMessage[];
 	isStreaming: boolean;
+	characterTransitionPending: boolean;
 	streamingContent: string;
+	streamingAppName?: string;
+	streamingEvidenceFiles?: string[];
+	/** A tool event occurred; separate the next visible text round once. */
+	streamingToolBoundaryPending: boolean;
 	streamingThinking: string;
 	streamingToolCalls: ToolCall[];
 	provider: ProviderId;
 	totalSessionCost: number;
+	/** Portion of `totalSessionCost` (USD estimate) incurred on the Naia account (#727). */
+	totalSessionCostNaia: number;
 	sessionCostEntries: CostEntry[];
 	pendingApproval: PendingApproval | null;
 	messageQueue: string[];
@@ -43,11 +72,30 @@ interface ChatState {
 	setMessages: (messages: ChatMessage[]) => void;
 	addMessage: (
 		msg: Pick<ChatMessage, "role" | "content"> &
-			Partial<Pick<ChatMessage, "cost" | "failure" | "proactive">>,
+			Partial<
+				Pick<
+					ChatMessage,
+					| "cost"
+					| "failure"
+					| "appName"
+					| "toolCalls"
+					| "evidenceFiles"
+					| "localAnswer"
+					| "proactive"
+				>
+			>,
 	) => void;
+	recordVoiceCostSummary: (
+		targetLocalSessionId: string,
+		msg: Pick<ChatMessage, "role" | "content"> &
+			Partial<Pick<ChatMessage, "cost" | "failure">>,
+	) => void;
+	deleteSessionOverlay: (key: string) => void;
 	updateLastMessage: (role: ChatMessage["role"], content: string) => void;
-	startStreaming: () => void;
+	startStreaming: (appName?: string) => void;
+	setStreamingEvidenceFiles: (files: string[] | undefined) => void;
 	appendStreamChunk: (text: string) => void;
+	markStreamingToolBoundary: () => void;
 	appendThinkingChunk: (text: string) => void;
 	addStreamingToolUse: (
 		toolCallId: string,
@@ -64,9 +112,12 @@ interface ChatState {
 	/** Add a cost entry not attached to any message (e.g. STT). Shown in CostDashboard breakdown. */
 	addSessionCostEntry: (entry: CostEntry) => void;
 	setProvider: (provider: ProviderId) => void;
+	/** Entries queued behind the head (`pendingApproval`, shown in PermissionModal). */
+	pendingApprovalQueue: PendingApproval[];
 	setPendingApproval: (approval: PendingApproval) => void;
 	clearPendingApproval: () => void;
-	newConversation: () => void;
+	dismissTurnApprovals: (turnRequestId: string) => void;
+	newConversation: (greeting?: string | null) => void;
 	enqueueMessage: (text: string) => void;
 	dequeueMessage: () => string | undefined;
 }
@@ -75,8 +126,9 @@ interface ChatState {
 export const CHAT_LOCAL_SESSION_KEY = "naia-chat-session-id";
 
 export function getStoredLocalSessionId(): string | null {
-	if (typeof sessionStorage === "undefined") return null;
+	// Reading `sessionStorage` itself throws in opaque-origin (sandboxed) frames.
 	try {
+		if (typeof sessionStorage === "undefined") return null;
 		const val = sessionStorage.getItem(CHAT_LOCAL_SESSION_KEY);
 		return val && val.trim() ? val.trim() : null;
 	} catch {
@@ -85,15 +137,15 @@ export function getStoredLocalSessionId(): string | null {
 }
 
 export function setStoredLocalSessionId(id: string): void {
-	if (typeof sessionStorage === "undefined") return;
 	try {
+		if (typeof sessionStorage === "undefined") return;
 		sessionStorage.setItem(CHAT_LOCAL_SESSION_KEY, id);
 	} catch {}
 }
 
 export function clearStoredLocalSessionId(): void {
-	if (typeof sessionStorage === "undefined") return;
 	try {
+		if (typeof sessionStorage === "undefined") return;
 		sessionStorage.removeItem(CHAT_LOCAL_SESSION_KEY);
 	} catch {}
 }
@@ -116,21 +168,65 @@ function getInitialLocalSessionId(): string {
 	return fresh;
 }
 
+/**
+ * History rows the shell sends with a chat turn (chat-stream-join 2026-10-27).
+ *
+ * Failure notices (`#572` retry affordances) and blank assistant rows (error
+ * path / voice `recordEmpty`) are UI state, not conversation: sending them as
+ * empty assistant turns hands the model a truncated/broken context, which is
+ * what makes it re-introduce itself or continue mid-sentence after a retry.
+ *
+ * The failed attempt's user row and any partial assistant rows before the
+ * failure notice go with it. Replaying either the question or a mid-sentence
+ * fragment can duplicate or continue the failed turn (2026-10-27). Displayed
+ * messages are untouched.
+ */
+export function toSendHistory(
+	messages: readonly ChatMessage[],
+): { role: "user" | "assistant"; content: string }[] {
+	const failedTurnRows = new Set<number>();
+	for (let failureIndex = 0; failureIndex < messages.length; failureIndex++) {
+		if (!messages[failureIndex].failure) continue;
+		// A failed turn can have partial assistant rows (with tool-call metadata)
+		// between its user row and failure notice. Walk back to that user and
+		// exclude the whole failed turn while retaining earlier completed turns.
+		for (let i = failureIndex - 1; i >= 0; i--) {
+			if (messages[i].role === "user") {
+				failedTurnRows.add(i);
+				break;
+			}
+			if (messages[i].role === "assistant") failedTurnRows.add(i);
+		}
+	}
+	return messages
+		.filter((m, i) => {
+			if (m.role !== "user" && m.role !== "assistant") return false;
+			if (m.failure || m.appName || failedTurnRows.has(i)) return false;
+			return m.content.trim() !== "";
+		})
+		.map((m) => ({ role: m.role, content: m.content }));
+}
+
 // Read this before getInitialLocalSessionId writes the fresh session key.
 export const freshLaunch = getStoredLocalSessionId() === null;
 export const useChatStore = create<ChatState>()((set, get) => ({
 	sessionId: null,
 	localSessionId: getInitialLocalSessionId(),
+	sessionOverlays: {},
 	messages: [],
 	isStreaming: false,
+	characterTransitionPending: false,
 	streamingContent: "",
+	streamingToolBoundaryPending: false,
 	streamingThinking: "",
 	streamingToolCalls: [],
 	// FR-LLM-LOGOUT.2: 초기 제공자는 비어 있다. 설정이 제공자를 정한다.
 	provider: "",
 	totalSessionCost: 0,
+	totalSessionCostNaia: 0,
 	sessionCostEntries: [],
 	pendingApproval: null,
+	pendingApprovalQueue: [],
 	messageQueue: [],
 
 	setSessionId: (id) => set({ sessionId: id }),
@@ -139,7 +235,32 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 		set({ localSessionId: id });
 	},
 
-	setMessages: (messages) => set({ messages }),
+	setMessages: (messages) =>
+		set((s) => {
+			const overlay = s.sessionOverlays[s.localSessionId];
+			const baseCost = messages.reduce(
+				(sum, m) => sum + (m.cost?.cost ?? 0),
+				0,
+			);
+			const baseNaia = messages.reduce(
+				(sum, m) => sum + naiaPortion(m.cost),
+				0,
+			);
+			if (overlay && !overlay.deleted && overlay.messages.length > 0) {
+				const existingIds = new Set(messages.map((m) => m.id));
+				const extra = overlay.messages.filter((m) => !existingIds.has(m.id));
+				return {
+					messages: [...messages, ...extra],
+					totalSessionCost: baseCost + overlay.totalCost,
+					totalSessionCostNaia: baseNaia + overlay.totalCostNaia,
+				};
+			}
+			return {
+				messages,
+				totalSessionCost: baseCost,
+				totalSessionCostNaia: baseNaia,
+			};
+		}),
 
 	addMessage: (msg) =>
 		set((s) => ({
@@ -148,7 +269,61 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 				{ ...msg, id: generateId(), timestamp: Date.now() },
 			],
 			totalSessionCost: s.totalSessionCost + (msg.cost?.cost ?? 0),
+			totalSessionCostNaia: s.totalSessionCostNaia + naiaPortion(msg.cost),
 		})),
+
+	recordVoiceCostSummary: (targetLocalSessionId, msg) =>
+		set((s) => {
+			if (s.sessionOverlays[targetLocalSessionId]?.deleted) {
+				return s;
+			}
+			const newMsg: ChatMessage = {
+				...msg,
+				id: generateId(),
+				timestamp: Date.now(),
+			};
+			const costDelta = msg.cost?.cost ?? 0;
+			const naiaDelta = naiaPortion(msg.cost);
+
+			const prevOverlay = s.sessionOverlays[targetLocalSessionId] ?? {
+				messages: [],
+				totalCost: 0,
+				totalCostNaia: 0,
+			};
+			const nextOverlay: SessionOverlay = {
+				messages: [...prevOverlay.messages, newMsg],
+				totalCost: prevOverlay.totalCost + costDelta,
+				totalCostNaia: prevOverlay.totalCostNaia + naiaDelta,
+			};
+
+			const sessionOverlays = {
+				...s.sessionOverlays,
+				[targetLocalSessionId]: nextOverlay,
+			};
+
+			if (s.localSessionId === targetLocalSessionId) {
+				return {
+					sessionOverlays,
+					messages: [...s.messages, newMsg],
+					totalSessionCost: s.totalSessionCost + costDelta,
+					totalSessionCostNaia: s.totalSessionCostNaia + naiaDelta,
+				};
+			}
+
+			return { sessionOverlays };
+		}),
+
+	deleteSessionOverlay: (key) =>
+		set((s) => {
+			const overlays = { ...s.sessionOverlays };
+			overlays[key] = {
+				messages: [],
+				totalCost: 0,
+				totalCostNaia: 0,
+				deleted: true,
+			};
+			return { sessionOverlays: overlays };
+		}),
 
 	updateLastMessage: (role, content) =>
 		set((s) => {
@@ -168,16 +343,36 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 			};
 		}),
 
-	startStreaming: () =>
+	startStreaming: (appName) =>
 		set({
+			streamingAppName: appName,
+			streamingEvidenceFiles: undefined,
 			isStreaming: true,
 			streamingContent: "",
+			streamingToolBoundaryPending: false,
 			streamingThinking: "",
 			streamingToolCalls: [],
 		}),
 
-	appendStreamChunk: (text) =>
-		set((s) => ({ streamingContent: s.streamingContent + text })),
+	setStreamingEvidenceFiles: (files) => set({ streamingEvidenceFiles: files }),
+
+	appendStreamChunk: (text) => {
+		if (!text) return;
+		set((s) => {
+			const addRoundBoundary =
+				s.streamingToolBoundaryPending &&
+				s.streamingContent.length > 0 &&
+				!s.streamingContent.endsWith("\n");
+			return {
+				streamingContent:
+					s.streamingContent + (addRoundBoundary ? "\n\n" : "") + text,
+				streamingToolBoundaryPending: false,
+			};
+		});
+	},
+
+	markStreamingToolBoundary: () =>
+		set((s) => (s.isStreaming ? { streamingToolBoundaryPending: true } : s)),
 
 	appendThinkingChunk: (text) =>
 		set((s) => ({ streamingThinking: s.streamingThinking + text })),
@@ -185,9 +380,12 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 	addStreamingToolUse: (toolCallId, toolName, args) =>
 		set((s) => {
 			if (s.streamingToolCalls.some((tc) => tc.toolCallId === toolCallId)) {
-				return s;
+				return s.streamingToolBoundaryPending
+					? s
+					: { ...s, streamingToolBoundaryPending: true };
 			}
 			return {
+				streamingToolBoundaryPending: true,
 				streamingToolCalls: [
 					...s.streamingToolCalls,
 					{ toolCallId, toolName, args, status: "running" as const },
@@ -204,9 +402,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 				Logger.warn("ChatStore", "tool_result for unknown toolCallId", {
 					toolCallId,
 				});
-				return s;
+				return { ...s, streamingToolBoundaryPending: true };
 			}
 			return {
+				streamingToolBoundaryPending: true,
 				streamingToolCalls: s.streamingToolCalls.map((tc) =>
 					tc.toolCallId === toolCallId
 						? {
@@ -223,6 +422,8 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 		const {
 			isStreaming,
 			streamingContent,
+			streamingAppName,
+			streamingEvidenceFiles,
 			streamingThinking,
 			streamingToolCalls,
 			pendingApproval,
@@ -234,21 +435,46 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 		}
 		const toolCalls =
 			streamingToolCalls.length > 0 ? streamingToolCalls : undefined;
+		const resolvedEvidenceFiles =
+			streamingEvidenceFiles && streamingEvidenceFiles.length > 0
+				? streamingEvidenceFiles
+				: isKioskDemo() && streamingContent.trim()
+					? resolveKioskEvidenceFiles({
+							id: "",
+							role: "assistant",
+							content: streamingContent,
+							timestamp: 0,
+							toolCalls,
+						})
+					: undefined;
 		set((s) => ({
 			isStreaming: false,
 			streamingContent: "",
+			streamingAppName: undefined,
+			streamingEvidenceFiles: undefined,
+			streamingToolBoundaryPending: false,
 			streamingThinking: "",
 			streamingToolCalls: [],
 			pendingApproval: null,
+			pendingApprovalQueue: [],
 			messages: [
 				...s.messages,
 				{
 					id: generateId(),
 					role: "assistant" as const,
 					content: streamingContent,
+					appName: streamingAppName,
+					evidenceFiles:
+						resolvedEvidenceFiles && resolvedEvidenceFiles.length > 0
+							? resolvedEvidenceFiles
+							: undefined,
 					thinking: streamingThinking || undefined,
 					timestamp: Date.now(),
 					toolCalls,
+					localAnswer:
+						s.provider === "webllm" || isKioskLocalAnswerEnabled()
+							? true
+							: undefined,
 				},
 			],
 		}));
@@ -284,6 +510,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 			return {
 				messages,
 				totalSessionCost: s.totalSessionCost + entry.cost,
+				totalSessionCostNaia: s.totalSessionCostNaia + naiaPortion(entry),
 			};
 		}),
 
@@ -303,6 +530,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 			return {
 				sessionCostEntries,
 				totalSessionCost: s.totalSessionCost + entry.cost,
+				totalSessionCostNaia: s.totalSessionCostNaia + naiaPortion(entry),
 			};
 		}),
 
@@ -313,7 +541,26 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 		if (useAppStore.getState().activeApp === "browser") {
 			invoke("browser_wv_hide").catch(() => {});
 		}
-		set({ pendingApproval: approval });
+		const { pendingApproval: head, pendingApprovalQueue: queue } = get();
+		if (!head) {
+			set({ pendingApproval: approval, pendingApprovalQueue: queue });
+			return;
+		}
+		// Same tool call re-announced: refresh the entry in place instead of
+		// duplicating it. Otherwise keep FIFO order behind the head (r4).
+		const replaceInQueue = (list: PendingApproval[]): PendingApproval[] =>
+			list.map((entry) =>
+				entry.toolCallId === approval.toolCallId ? approval : entry,
+			);
+		if (head.toolCallId === approval.toolCallId) {
+			set({ pendingApproval: approval, pendingApprovalQueue: queue });
+			return;
+		}
+		if (queue.some((entry) => entry.toolCallId === approval.toolCallId)) {
+			set({ pendingApproval: head, pendingApprovalQueue: replaceInQueue(queue) });
+			return;
+		}
+		set({ pendingApproval: head, pendingApprovalQueue: [...queue, approval] });
 	},
 
 	clearPendingApproval: () => {
@@ -324,10 +571,25 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 		) {
 			requestBrowserVisibilitySync();
 		}
-		set({ pendingApproval: null });
+		const [next, ...rest] = get().pendingApprovalQueue;
+		set({ pendingApproval: next ?? null, pendingApprovalQueue: rest });
 	},
 
-	newConversation: () => {
+	dismissTurnApprovals: (turnRequestId) => {
+		const { pendingApproval: head, pendingApprovalQueue: queue } = get();
+		const kept = queue.filter(
+			(entry) => entry.turnRequestId !== turnRequestId,
+		);
+		if (head && head.turnRequestId === turnRequestId) {
+			set({ pendingApproval: kept[0] ?? null, pendingApprovalQueue: kept.slice(1) });
+			return;
+		}
+		if (kept.length !== queue.length) {
+			set({ pendingApproval: head, pendingApprovalQueue: kept });
+		}
+	},
+
+	newConversation: (greeting = newConversationGreeting(loadConfig())) => {
 		// If approval was pending and browser is active, re-show WebView2 before clearing
 		if (
 			get().pendingApproval &&
@@ -340,20 +602,37 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 		set({
 			sessionId: null,
 			localSessionId: nextSessionId,
-			messages: [],
+			messages: greeting
+				? [
+						{
+							id: crypto.randomUUID(),
+							role: "assistant",
+							content: greeting,
+							timestamp: Date.now(),
+						},
+					]
+				: [],
 			isStreaming: false,
 			streamingContent: "",
+			streamingToolBoundaryPending: false,
 			streamingThinking: "",
 			streamingToolCalls: [],
 			totalSessionCost: 0,
+			totalSessionCostNaia: 0,
 			sessionCostEntries: [],
 			pendingApproval: null,
+			pendingApprovalQueue: [],
 			messageQueue: [],
 		});
 	},
 
 	enqueueMessage: (text) =>
-		set((s) => ({ messageQueue: [...s.messageQueue, text] })),
+		set((s) =>
+			// 직전에 쌓인 글과 같으면 연타로 보고 버린다.
+			s.messageQueue[s.messageQueue.length - 1] === text
+				? s
+				: { messageQueue: [...s.messageQueue, text] },
+		),
 
 	dequeueMessage: () => {
 		const { messageQueue } = get();

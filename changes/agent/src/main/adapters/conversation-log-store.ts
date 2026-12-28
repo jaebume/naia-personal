@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // adapters/conversation-log-store — ConversationLogPort 파일영속 구현(FR-CONV.1/5).
 // `{conversationsDir}/{sessionId}.jsonl` 에 append(1줄 = 1메시지 JSONL). append-only(crash-safe, 버퍼링 없음 = close 불요).
 // ⚠️ 코어 순수 — node:fs 직접 import 안 함. FsLike + join 주입(entry 가 node:fs/path, 테스트는 fake). file-memo-store 패턴.
@@ -35,8 +35,8 @@ export function sessionFileName(sessionId: string): string {
 }
 
 /** 한 메시지 → JSONL 한 줄. modality/audioRef 필드는 Phase1 미포함(text) — reader 가 optional 로 관용(FR-CONV.5 forward-compat). */
-function messageLine(role: "user" | "assistant", content: string, timestamp: number): string {
-  return `${JSON.stringify({ role, content, timestamp })}\n`;
+function messageLine(role: "user" | "assistant", content: string, timestamp: number, appName?: string): string {
+  return `${JSON.stringify({ role, content, timestamp, ...(appName ? { appName } : {}) })}\n`;
 }
 
 export function makeFileConversationLog(d: ConversationLogDeps): ConversationLogPort {
@@ -49,7 +49,7 @@ export function makeFileConversationLog(d: ConversationLogDeps): ConversationLog
         const ts = now();
         const file = d.join(d.conversationsDir, sessionFileName(turn.sessionId));
         // user → assistant 순(naia-memory.encode 와 동일 provenance). 한 번의 append 로 두 줄(부분쓰기 노출 최소).
-        d.fs.appendFileSync(file, messageLine("user", turn.userText, ts) + messageLine("assistant", turn.assistantText, ts));
+        d.fs.appendFileSync(file, messageLine("user", turn.userText, ts, turn.appName) + messageLine("assistant", turn.assistantText, ts, turn.appName));
       } catch {
         return false;
       }

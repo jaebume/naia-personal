@@ -1,28 +1,45 @@
 import * as T from "three";
 import { gown, wardrobe } from "./gnm-cloth";
-import { makeLegs } from "./gnm-footwear";
-import { mantleFor, pendant, sash, talisman } from "./gnm-regalia";
+import { ground, makeLegs } from "./gnm-footwear";
+import { mantleFor, pendant, sash } from "./gnm-regalia";
 import { makeSleeves } from "./gnm-sleeves";
 
 // The original busts have no skeleton below the collar. Fit the new body
 // to their chin origin. X is left/right on screen, Y up and +Z forward.
-const profiles: Record<string, [number, number, number]> = {
-	Moonwhite: [1.13, 1.04, 2.42],
-	PlumBlossom: [1.13, 1.04, 2.42],
-	Starfall: [1.13, 1.04, 2.42],
-	Moonbrush3D: [0.85, 1.07, 1.56],
-	LunarCards3D: [0.94, 1.11, 2.48],
-	RoseArc3D: [0.87, 1.07, 2.48],
-	ScarletReaper3D: [0.7, 1.16, 2.48],
-	SnowDrum3D: [1.1, 1.09, 2.48],
+// The crown is the top of the skull under the hair. Only the camera needs
+// the crest (ponytail, ears or headdress). Never include it in head length.
+const profiles: Record<string, [chin: number, crown: number, crest: number]> = {
+	Moonwhite: [1.13, 1.74, 2.42],
+	PlumBlossom: [1.13, 1.74, 2.42],
+	Starfall: [1.13, 1.74, 2.42],
+	Moonbrush3D: [0.85, 1.48, 1.56],
+	LunarCards3D: [0.94, 1.98, 2.48],
+	RoseArc3D: [0.87, 1.86, 2.48],
+	ScarletReaper3D: [0.7, 1.86, 2.48],
+	SnowDrum3D: [1.1, 1.65, 2.48],
 };
 
 const { smoothstep, lerp } = T.MathUtils;
+// Lean from the waist, turn the shoulders and counterbalance with the chin.
+// The face still owns its gaze, speech and expression channels.
+const stances: Record<
+	string,
+	[lean: number, turn: number, gaze: number, tilt: number]
+> = {
+	Moonbrush3D: [0.08, -0.11, 0.2, -0.095],
+	Moonwhite: [-0.042, 0.075, 0.12, 0.025],
+	PlumBlossom: [0.092, 0.13, -0.09, -0.12],
+	Starfall: [-0.088, -0.16, 0.04, 0.07],
+	LunarCards3D: [0.114, 0.22, 0.27, -0.117],
+	RoseArc3D: [-0.13, 0.09, -0.13, 0.119],
+	ScarletReaper3D: [0.093, -0.07, 0.18, -0.059],
+	SnowDrum3D: [0.14, 0.055, -0.12, 0.134],
+};
 const shape = [
-	[-0.8, 0.32, 0.25],
-	[0, 0.32, 0.3],
-	[0.28, 0.34, 0.326],
-	[0.43, 0.45, 0.36],
+	[-0.8, 0.21, 0.17],
+	[0, 0.218, 0.19],
+	[0.28, 0.24, 0.224],
+	[0.43, 0.39, 0.32],
 	[0.57, 0.79, 0.4],
 	[0.72, 1.05, 0.45],
 	[0.93, 1.1, 0.52],
@@ -88,7 +105,7 @@ function tunic(src: T.Mesh, chin: number, back: boolean, model: string) {
 		const radius = section(depth, 2) * Math.sqrt(Math.max(0, 1 - a * a));
 		const z =
 			(back ? -radius : radius) + 0.075 * (1 - smoothstep(depth, 0.22, 0.82));
-		pos.setXYZ(i, x, -depth, z);
+		pos.setXYZ(i, x, depth < 0 ? -depth * 0.38 : -depth, z);
 		if (!back) {
 			const uv = geometry.getAttribute("uv");
 			const cx =
@@ -153,9 +170,9 @@ function tresses(src: T.Mesh, chin: number, model: string) {
 					(0.7 + 0.3 * Math.cos(u * Math.PI));
 			a.setXYZ(
 				i,
-				lerp(x, side * rx, mix),
-				lerp(y, lowY, mix),
-				z - 0.28 * mix - 0.13 * tip,
+				lerp(x, side * (rx + 0.44 * v), mix),
+				lerp(y, lowY - 1.29 * v, mix),
+				z - 0.55 * mix - 0.13 * tip,
 			);
 			if (scarlet && d > -0.63) {
 				const gather = smoothstep(d, -0.63, -0.19);
@@ -190,11 +207,11 @@ function tresses(src: T.Mesh, chin: number, model: string) {
 			a.setXYZ(
 				i,
 				lerp(
-					x + 0.4 * drop + 0.14 * Math.sin(d * 4) * drop,
-					-1.76 + 0.24 * Math.cos(d * 3),
+					x + 0.14 * drop + 0.31 * Math.sin(d * 4) * drop,
+					-2.45 + 0.24 * Math.cos(d * 3),
 					tail,
 				),
-				y - drop * (0.91 - 0.3 * Math.cos(3 * x)),
+				y - drop * (2.16 - 0.3 * Math.cos(3 * x)),
 				z - 0.41 * drop,
 			);
 		}
@@ -206,11 +223,18 @@ function tresses(src: T.Mesh, chin: number, model: string) {
 }
 
 export function frameFor(id: string, aspect: number) {
-	const [chin, scale, crest] = profiles[id];
-	const top = (chin + crest) * scale + 0.23;
-	const width = id === "PlumBlossom" ? 8.73 : 7.94;
-	const span = Math.max(top + 9.64, width / Math.max(0.01, aspect));
-	return { span, center: span / 2 - 9.51, scale, chin };
+	const [chin, crown, crest] = profiles[id];
+	const scale = -ground / (7 * (chin + crown));
+	const top = (chin + crest) * scale + 0.24;
+	const width =
+		id === "SnowDrum3D" || id === "Moonwhite"
+			? 9.02
+			: id === "PlumBlossom"
+				? 8.73
+				: 8.21;
+	const bottom = ground - 0.21;
+	const span = Math.max(top - bottom, width / Math.max(0.01, aspect));
+	return { span, center: span / 2 + bottom, scale, chin };
 }
 
 export function makeFigure(scene: T.Group, model: string) {
@@ -262,12 +286,10 @@ export function makeFigure(scene: T.Group, model: string) {
 	if (longHair) head.add(longHair);
 	const clothes = gown(dye);
 	const arms = makeSleeves(model);
+	arms.root.scale.set(0.95, 1.09, 1);
 	const belt = sash(dye);
 	const knot = pendant(dye);
-	const charm = talisman(dye);
-	const hand = arms.root.getObjectByName("Offering");
-	if (!hand) throw new Error("Missing hand attachment");
-	hand.add(charm);
+	const [lean, turn, gaze, tilt] = stances[model];
 	const feet = makeLegs(model);
 	for (const part of original.children) {
 		if (!(part instanceof T.Mesh)) continue;
@@ -282,8 +304,8 @@ export function makeFigure(scene: T.Group, model: string) {
 				const shrink = smoothstep(h, 0.41, 1.56);
 				position.setXYZ(
 					i,
-					x * (1 - 0.48 * shrink),
-					h <= 0 ? -h : -h * 1.55,
+					x * (1 - 0.48 * shrink) * lerp(0.65, 1, smoothstep(h, 0.08, 0.6)),
+					h <= 0 ? -h * 0.32 : -h * 1.55,
 					position.getZ(i) * (1 - 0.33 * shrink),
 				);
 			}
@@ -319,19 +341,16 @@ export function makeFigure(scene: T.Group, model: string) {
 		const phase = reduced ? 0 : t;
 		const breath = Math.sin(phase * 1.59);
 		const sway = Math.sin(phase * 0.96);
-		bodice.position.y = 0.015 * breath;
-		bodice.rotation.z = 0.008 * sway;
-		head?.position.set(-0.018 * sway, chin * scale + 0.017 * breath, -0.055);
+		const roll = lean + 0.009 * sway;
+		const neck = -2.45 * Math.sin(roll);
+		const lift = 2.45 * (Math.cos(roll) - 1) + 0.015 * breath;
+		bodice.position.set(neck, lift, 0);
+		bodice.rotation.set(0, turn, roll, "ZXY");
+		head?.position.set(neck - 0.018 * sway, chin * scale + lift, -0.055);
 		arms.pose(phase, jaw, reduced);
 		clothes.rotation.y = 0.024 * sway;
 		flow.rotation.y = 0.024 * Math.sin(phase * 1.24);
 		knot.rotation.z = 0.037 * Math.sin(phase * 1.96) + 0.019 * sway;
-		charm.position.set(0, 0.917 + 0.066 * breath, 0.03);
-		charm.rotation.set(
-			0.072 * sway,
-			0.26 * Math.sin(phase * 0.91),
-			0.07 * breath,
-		);
 	}
-	return { root, show, pose };
+	return { root, show, pose, gaze, tilt };
 }

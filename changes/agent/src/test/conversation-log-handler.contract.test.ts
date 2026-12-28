@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // conversation-log ↔ ChatTurnHandler 통합(FR-CONV.1) — handler 가 turn-finish 에 conversationLog.append 를 호출하나 +
 // sessionId fallback + **no-throw 격리**(append throw 해도 turn finish) + 미주입 무회귀.
 import { describe, it, expect } from "vitest";
@@ -64,4 +64,21 @@ describe("ChatTurnHandler × ConversationLogPort (FR-CONV.1)", () => {
     await new ChatTurnHandler(deps).onChatRequest(req());
     expect(emits.map((e) => e.kind)).toEqual(["text", "usage", "finish"]);
   });
+});
+
+
+it("FR-CONV.6 tags app turn and excludes restored app rows before assembly", async () => {
+  const appended: ConversationTurnRecord[] = [];
+  const { deps } = harness({ async append(t) { appended.push(t); } });
+  const seen: unknown[] = [];
+  const handler = new ChatTurnHandler({ ...deps, conversation: { assemble(r) { seen.push(r.messages); return { messages: r.messages }; } } });
+  await handler.onChatRequest(req({ appName: "character", messages: [{ role: "user", content: "app input", appName: "character" }] }));
+  expect(appended[0].appName).toBe("character");
+  const restored = JSON.parse(JSON.stringify([
+    { role: "user", content: "app input", appName: "character" },
+    { role: "assistant", content: appended[0].assistantText, appName: "character" },
+    { role: "user", content: "normal" },
+  ]));
+  await new ChatTurnHandler({ ...deps, conversation: { assemble(r) { seen.push(r.messages); return { messages: r.messages }; } } }).onChatRequest(req({ messages: restored }));
+  expect(seen[1]).toEqual([{ role: "user", content: "normal" }]);
 });

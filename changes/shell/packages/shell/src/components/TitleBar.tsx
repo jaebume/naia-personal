@@ -1,6 +1,11 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef } from "react";
+import { t } from "../lib/i18n";
+import {
+	formatPrimaryShortcut,
+	shortcutPlatform,
+} from "../lib/platform-shortcuts";
 
 interface TitleBarProps {
 	appVisible: boolean;
@@ -24,6 +29,10 @@ export function TitleBar({
 	houseDecorIssue = false,
 }: TitleBarProps) {
 	const appWindow = getCurrentWindow();
+	const platform = shortcutPlatform();
+	const isMac = platform === "macos";
+	const toggleShortcut = formatPrimaryShortcut("B", platform);
+	const displayTitle = title.trim() || "Naia";
 	const houseButton = useRef<HTMLButtonElement>(null);
 	const wasOpen = useRef(houseOpen);
 	useEffect(() => {
@@ -51,17 +60,14 @@ export function TitleBar({
 		appWindow.startDragging();
 	}
 
-	return (
-		<div className="titlebar" onMouseDown={handleDragStart}>
-			<div
-				className="titlebar-brand"
-				aria-label={`Naia - ${title.trim() || "Naia"}`}
-			>
-				<img className="titlebar-logo" src="/brand/naia-logo.png" alt="" />
-				<span className="titlebar-label">{title.trim() || "Naia"}</span>
-			</div>
-			<div className="titlebar-buttons">
-				{onHouse && (
+	const brand = (
+		<div className="titlebar-brand" aria-label={`Naia - ${displayTitle}`}>
+			<img className="titlebar-logo" src="/brand/naia-logo.png" alt="" />
+			<span className="titlebar-label">{displayTitle}</span>
+		</div>
+	);
+
+	const houseToggle = onHouse && (
 					<button
 						type="button"
 						className="titlebar-btn"
@@ -96,61 +102,122 @@ export function TitleBar({
 							<output style={{ color: "#ffd38a" }}>· 배치 미저장</output>
 						)}
 					</button>
+	);
+	const toggleVerb = appVisible ? t("hardkoG1a.titleBar.hideChat") : t("hardkoG1a.titleBar.showChat");
+	const toggleBtn = (
+		<button
+			type="button"
+			className="titlebar-btn"
+			data-usage-event="title-bar.on-toggle-app-1.click"
+			onClick={onToggleApp}
+			title={`${toggleVerb} (${toggleShortcut})`}
+		>
+			<svg
+				aria-hidden="true"
+				width="14"
+				height="14"
+				viewBox="0 0 14 14"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.5"
+			>
+				<rect x="1" y="1" width="12" height="12" rx="1.5" />
+				{appVisible ? (
+					<line x1="6" y1="1" x2="6" y2="13" />
+				) : (
+					<line x1="6" y1="1" x2="6" y2="13" strokeDasharray="2 2" />
 				)}
-				<button
-					type="button"
-					className="titlebar-btn"
-					onClick={onToggleApp}
-					title={appVisible ? "채팅 숨기기 (Ctrl+B)" : "채팅 보이기 (Ctrl+B)"}
-				>
-					<svg
-						aria-hidden="true"
-						width="14"
-						height="14"
-						viewBox="0 0 14 14"
-						fill="none"
-						stroke="currentColor"
-						strokeWidth="1.5"
+			</svg>
+		</button>
+	);
+
+	const minimizeBtn = (
+		<button
+			type="button"
+			className={
+				isMac
+					? "titlebar-btn titlebar-btn-traffic titlebar-btn-traffic--minimize"
+					: "titlebar-btn"
+			}
+			data-macos-traffic={isMac ? "minimize" : undefined}
+			data-usage-event="title-bar.button-2.click"
+			onClick={() => appWindow.minimize()}
+			title={t("hardkoG1a.titleBar.minimize")}
+		>
+			&#8211;
+		</button>
+	);
+
+	const maximizeBtn = (
+		<button
+			type="button"
+			className={
+				isMac
+					? "titlebar-btn titlebar-btn-traffic titlebar-btn-traffic--maximize"
+					: "titlebar-btn"
+			}
+			data-macos-traffic={isMac ? "maximize" : undefined}
+			data-usage-event="title-bar.button-3.click"
+			onClick={async () => {
+				if (await appWindow.isMaximized()) {
+					appWindow.unmaximize();
+				} else {
+					appWindow.maximize();
+				}
+			}}
+			title={t("hardkoG1a.titleBar.maximize")}
+		>
+			&#9633;
+		</button>
+	);
+
+	const closeBtn = (
+		<button
+			type="button"
+			className={
+				isMac
+					? "titlebar-btn titlebar-btn-traffic titlebar-btn-traffic--close"
+					: "titlebar-btn titlebar-btn-close"
+			}
+			data-macos-traffic={isMac ? "close" : undefined}
+			data-usage-event="title-bar.button-4.click"
+			onClick={() => appWindow.close()}
+			title={t("hardkoG1a.close")}
+		>
+			&#10005;
+		</button>
+	);
+
+	return (
+		<div
+			className={isMac ? "titlebar titlebar--macos" : "titlebar"}
+			data-titlebar-platform={platform}
+			onMouseDown={handleDragStart}
+		>
+			{isMac ? (
+				<>
+					<div
+						className="titlebar-buttons titlebar-traffic-lights"
+						data-macos-window-controls="true"
 					>
-						<rect x="1" y="1" width="12" height="12" rx="1.5" />
-						{appVisible ? (
-							<line x1="6" y1="1" x2="6" y2="13" />
-						) : (
-							<line x1="6" y1="1" x2="6" y2="13" strokeDasharray="2 2" />
-						)}
-					</svg>
-				</button>
-				<button
-					type="button"
-					className="titlebar-btn"
-					onClick={() => appWindow.minimize()}
-					title="최소화"
-				>
-					&#8211;
-				</button>
-				<button
-					type="button"
-					className="titlebar-btn"
-					onClick={async () => {
-						if (await appWindow.isMaximized()) {
-							appWindow.unmaximize();
-						} else {
-							appWindow.maximize();
-						}
-					}}
-					title="최대화"
-				>
-					&#9633;
-				</button>
-				<button
-					type="button"
-					className="titlebar-btn titlebar-btn-close"
-					onClick={() => appWindow.close()}
-					title="닫기"
-				>
-					&#10005;
-				</button>
-			</div>
+						{closeBtn}
+						{minimizeBtn}
+						{maximizeBtn}
+					</div>
+					{brand}
+					<div className="titlebar-buttons">{houseToggle}{toggleBtn}</div>
+				</>
+			) : (
+				<>
+					{brand}
+					<div className="titlebar-buttons">
+						{houseToggle}{toggleBtn}
+						{minimizeBtn}
+						{maximizeBtn}
+						{closeBtn}
+					</div>
+				</>
+			)}
 		</div>
 	);
 }

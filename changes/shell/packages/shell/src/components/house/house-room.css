@@ -238,6 +238,14 @@
 	inset: 0;
 	filter: drop-shadow(2px 4px 3px #341d1740);
 }
+/* Portrait web mode sizes the single main avatar against the viewport.
+   A seated character always belongs to its own cell, even in a narrow window. */
+.house-room .house-seat .house-character canvas[data-video-avatar-prebaked] {
+	inset: 0 !important;
+	translate: none !important;
+	width: 100% !important;
+	height: 100% !important;
+}
 .house-character [data-video-avatar-status] {
 	position: absolute;
 	inset: 50% auto auto 50%;

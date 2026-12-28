@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-27 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // composition root — UC1 agent(brain) 와이어링 (계약 §B.5). 단일 root.
 import { ChatTurnHandler, type HandlerDeps } from "../app/chat-turn-handler.js";
 import type { SpeechProfileRuntime } from "../app/speech-profile-runtime.js";
@@ -6,6 +6,7 @@ import { makeFakeProvider } from "../adapters/fake-provider.js";
 import { makeInMemoryApproval } from "../adapters/approval.js";
 import { makeStderrDiagnostic } from "../adapters/diagnostic.js";
 import { makeBudgetedConversation } from "../adapters/budgeted-conversation.js";
+import { ensureGatewayPricing } from "../adapters/gateway-pricing.js";
 import { makeMemorySkillsExecutor } from "../adapters/memory-skill.js";
 import { makeCompositeToolExecutor } from "../adapters/composite-tool-executor.js";
 import type {
@@ -40,6 +41,7 @@ export function wireAgentUC1(opts?: {
   conversation?: ConversationPort;
   credentials?: CredentialPort;
   approval?: ApprovalPort;
+  axExecutor?: ToolExecutorPort; // trusted AX broker; replaces every raw executor after composition
   toolExecutor?: ToolExecutorPort; // UC5 — 미주입 = 도구 없음(UC1 순수 채팅)
   memory?: MemoryPort;             // UC-memory — 미주입 = 기존 동작(무회귀)
   surfacer?: SurfacingPort;        // #692 — 미주입 = 기존 동작
@@ -68,7 +70,9 @@ export function wireAgentUC1(opts?: {
       toolExecutor = toolExecutor ? makeCompositeToolExecutor([toolExecutor, memExec]) : memExec;
     }
   }
+  if (opts?.axExecutor) toolExecutor = opts.axExecutor;
   const deps: HandlerDeps = {
+    ...(opts?.axExecutor ? { trustedToolsOnly: true } : {}),
     provider: opts?.provider ?? makeFakeProvider(),
     ...(opts?.resolver ? { resolver: opts.resolver } : {}),
     ...(opts?.processingGuard ? { processingGuard: opts.processingGuard } : {}),
@@ -87,6 +91,7 @@ export function wireAgentUC1(opts?: {
     ...(opts?.workspaceContext ? { workspaceContext: opts.workspaceContext } : {}),
     ...(opts?.memoryTimeoutMs !== undefined ? { memoryTimeoutMs: opts.memoryTimeoutMs } : {}),
     ...(opts?.defaultConfig ? { defaultConfig: opts.defaultConfig } : {}),
+    ensureGatewayPricing,
     egress: opts?.egress ?? { emit: () => {} }, // transport=gRPC: egress 는 grpc adapter 주입(stdio 제거). 미주입=no-op(헤드리스).
     diag,
   };

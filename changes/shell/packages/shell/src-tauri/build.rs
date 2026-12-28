@@ -1,5 +1,45 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+fn ensure_ffmpeg_sidecar_for_tauri_build() {
+    use std::{env, fs, path::PathBuf};
+    println!("cargo:rerun-if-env-changed=NAIA_FFMPEG_SIDECAR_SOURCE");
+    let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") else {
+        return;
+    };
+    let Ok(target) = env::var("TARGET") else {
+        return;
+    };
+    let ext = if target.contains("windows") {
+        ".exe"
+    } else {
+        ""
+    };
+    let binaries_dir = PathBuf::from(manifest_dir).join("binaries");
+    let target_sidecar = binaries_dir.join(format!("ffmpeg-{target}{ext}"));
+    if target_sidecar.is_file() {
+        return;
+    }
+    let _ = fs::create_dir_all(&binaries_dir);
+    if let Ok(src) = env::var("NAIA_FFMPEG_SIDECAR_SOURCE") {
+        let src_path = PathBuf::from(src.trim());
+        if src_path.is_file() {
+            let _ = fs::copy(&src_path, &target_sidecar);
+            return;
+        }
+    }
+    let _ = fs::write(&target_sidecar, b"#!naia-ffmpeg-dev-placeholder\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(&target_sidecar) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = fs::set_permissions(&target_sidecar, perms);
+        }
+    }
+}
+
 fn main() {
+    ensure_ffmpeg_sidecar_for_tauri_build();
     tauri_build::build();
 
     // os <-> agent gRPC client codegen. The proto must come from the
@@ -9,12 +49,22 @@ fn main() {
         env,
         path::{Path, PathBuf},
     };
-    // ⚠️ agent-pairing.json 과 같은 값이어야 한다. 두 곳에 따로 적혀 있으므로
-    //    src/test/agent-pairing-drift.contract.test.ts 가 둘이 갈라지는 것을 막는다.
-    const REQUIRED_AGENT_COMMIT: &str = "53f0d887132cb31df2ea079a236945e10912a7f1";
-    const REQUIRED_PROTO_SHA256: &str =
-        "71e4cb6b3d19f9df08c88e6225babc11e30fe445723badd440decdb2a33e6f42";
+    // The manifest is the shared source for native code generation and CI.
+    let manifest_path =
+        PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../agent-pairing.json");
+    println!("cargo:rerun-if-changed={}", manifest_path.display());
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).expect("read agent-pairing.json"))
+            .expect("parse agent-pairing.json");
+    let required_agent_commit = manifest["agentCommit"]
+        .as_str()
+        .expect("agentCommit missing");
+    let required_proto_sha256 = manifest["protoSha256"]
+        .as_str()
+        .expect("protoSha256 missing");
     const REQUIRED_PROTO_MARKERS: &[&str] = &[
+        "optional string app_name = 16;",
+        "optional string app_name = 5;",
         "repeated AttachmentRef attachments = 4;",
         "message AttachmentRef",
         "optional ChannelContext channel = 11;",
@@ -123,20 +173,42 @@ fn main() {
         }
     }
 
+    println!("cargo:rerun-if-env-changed=NAIA_BUILD_CHANNEL");
+    println!("cargo:rerun-if-env-changed=NAIA_WEB_AGENT_DIR");
     println!("cargo:rerun-if-env-changed=NAIA_AGENT_PROTO_DIR");
     println!("cargo:rerun-if-env-changed=NAIA_AGENT_SCRIPT");
-    let agent_script = PathBuf::from(env::var("NAIA_AGENT_SCRIPT").expect(
-        "NAIA_AGENT_SCRIPT must point to the paired naia-agent scripts/builds/agent-stdio-entry.mjs",
-    ));
-    if !agent_script.is_file() {
-        panic!(
-            "NAIA_AGENT_SCRIPT not found at {} (set it to the paired agent-stdio-entry.mjs)",
-            agent_script.display()
-        );
+    let is_mas_channel = env::var("NAIA_BUILD_CHANNEL").as_deref() == Ok("mas");
+    let agent_script: Option<PathBuf> = match env::var("NAIA_AGENT_SCRIPT") {
+        Ok(val) if !val.trim().is_empty() => Some(PathBuf::from(val)),
+        _ if is_mas_channel => None,
+        _ => panic!(
+            "NAIA_AGENT_SCRIPT must point to the paired naia-agent scripts/builds/agent-stdio-entry.mjs"
+        ),
+    };
+    if let Some(ref script) = agent_script {
+        if !script.is_file() {
+            panic!(
+                "NAIA_AGENT_SCRIPT not found at {} (set it to the paired agent-stdio-entry.mjs)",
+                script.display()
+            );
+        }
     }
-    let proto_dir = PathBuf::from(env::var("NAIA_AGENT_PROTO_DIR").expect(
-        "NAIA_AGENT_PROTO_DIR must point to the paired naia-agent/src/main/adapters/grpc directory",
-    ));
+    let proto_dir = match env::var("NAIA_AGENT_PROTO_DIR") {
+        Ok(val) if !val.trim().is_empty() => PathBuf::from(val),
+        _ if is_mas_channel => {
+            if let Ok(web_agent_dir) = env::var("NAIA_WEB_AGENT_DIR") {
+                PathBuf::from(web_agent_dir).join("src/main/adapters/grpc")
+            } else {
+                PathBuf::from(
+                    env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by Cargo"),
+                )
+                .join("../../../naia-agent/src/main/adapters/grpc")
+            }
+        }
+        _ => panic!(
+            "NAIA_AGENT_PROTO_DIR must point to the paired naia-agent/src/main/adapters/grpc directory"
+        ),
+    };
     let proto = proto_dir.join("naia_agent.proto");
     if !proto.is_file() {
         panic!(
@@ -151,7 +223,7 @@ fn main() {
     for marker in REQUIRED_PROTO_MARKERS {
         if !proto_text.contains(marker) {
             panic!(
-                "naia_agent.proto is missing UC-WIRE-V1 marker `{marker}`; use the exact paired naia-agent checkout {REQUIRED_AGENT_COMMIT}"
+                "naia_agent.proto is missing UC-WIRE-V1 marker `{marker}`; use the exact paired naia-agent checkout {required_agent_commit}"
             );
         }
     }
@@ -161,35 +233,53 @@ fn main() {
         "{:x}",
         Sha256::digest(proto_text.replace("\r\n", "\n").as_bytes())
     );
-    if proto_sha256 != REQUIRED_PROTO_SHA256 {
+    if proto_sha256 != required_proto_sha256 {
         panic!(
-            "NAIA_AGENT_PROTO_DIR must point to the paired naia_agent.proto SHA256 {REQUIRED_PROTO_SHA256}; got {proto_sha256}"
+            "NAIA_AGENT_PROTO_DIR must point to the paired naia_agent.proto SHA256 {required_proto_sha256}; got {proto_sha256}"
         );
     }
     let proto_root = git_root_for_path(&proto_dir);
-    let script_root = git_root_for_path(&agent_script);
-    if proto_root != script_root {
-        panic!(
-            "NAIA_AGENT_SCRIPT and NAIA_AGENT_PROTO_DIR must come from the same checkout: {script_root} != {proto_root}"
-        );
-    }
     let proto_root_path = PathBuf::from(&proto_root);
     let expected_agent_script = proto_root_path.join("scripts/builds/agent-stdio-entry.mjs");
-    let paired_agent_script = canonical_string(&expected_agent_script);
-    register_paired_checkout_rerun_inputs(&proto_root_path, &proto, &expected_agent_script);
-    if canonical_string(&agent_script) != paired_agent_script {
-        panic!(
-            "NAIA_AGENT_SCRIPT must be scripts/builds/agent-stdio-entry.mjs from the paired checkout; got {}",
-            agent_script.display()
+    if let Some(ref script) = agent_script {
+        let script_root = git_root_for_path(script);
+        if proto_root != script_root {
+            panic!(
+                "NAIA_AGENT_SCRIPT and NAIA_AGENT_PROTO_DIR must come from the same checkout: {script_root} != {proto_root}"
+            );
+        }
+        let paired_agent_script = canonical_string(&expected_agent_script);
+        register_paired_checkout_rerun_inputs(&proto_root_path, &proto, &expected_agent_script);
+        if canonical_string(script) != paired_agent_script {
+            panic!(
+                "NAIA_AGENT_SCRIPT must be scripts/builds/agent-stdio-entry.mjs from the paired checkout; got {}",
+                script.display()
+            );
+        }
+        let paired_agent_script_sha256 = format!(
+            "{:x}",
+            Sha256::digest(
+                std::fs::read(&expected_agent_script)
+                    .expect("failed to read paired agent entrypoint for hashing")
+            )
         );
-    }
-    let paired_agent_script_sha256 = format!(
-        "{:x}",
-        Sha256::digest(
-            std::fs::read(&expected_agent_script)
-                .expect("failed to read paired agent entrypoint for hashing")
+        let agent_script_dirty = git_output(
+            &proto_root_path,
+            &[
+                "status",
+                "--porcelain",
+                "--",
+                "scripts/builds/agent-stdio-entry.mjs",
+            ],
         )
-    );
+        .map_or(true, |output| !output.is_empty());
+        if agent_script_dirty {
+            panic!("NAIA_AGENT_SCRIPT paired agent-stdio-entry.mjs must be clean");
+        }
+        println!("cargo:rustc-env=NAIA_AGENT_PAIRED_SCRIPT={paired_agent_script}");
+        println!("cargo:rustc-env=NAIA_AGENT_PAIRED_SCRIPT_SHA256={paired_agent_script_sha256}");
+        println!("cargo:warning=NAIA_AGENT_SCRIPT_DIRTY={agent_script_dirty}");
+    }
     let expected_proto_dir = proto_root_path.join("src/main/adapters/grpc");
     if canonical_string(&proto_dir) != canonical_string(&expected_proto_dir) {
         panic!(
@@ -199,9 +289,9 @@ fn main() {
     }
     let agent_commit = git_output(&proto_root_path, &["rev-parse", "HEAD"])
         .unwrap_or_else(|| "uncommitted-worktree".to_string());
-    if agent_commit != REQUIRED_AGENT_COMMIT {
+    if agent_commit != required_agent_commit {
         panic!(
-            "NAIA_AGENT_PROTO_DIR must point to exact paired naia-agent commit {REQUIRED_AGENT_COMMIT}; got {agent_commit}"
+            "NAIA_AGENT_PROTO_DIR must point to exact paired naia-agent commit {required_agent_commit}; got {agent_commit}"
         );
     }
     let proto_dirty = git_output(
@@ -216,19 +306,6 @@ fn main() {
     .map_or(true, |output| !output.is_empty());
     if proto_dirty {
         panic!("NAIA_AGENT_PROTO_DIR paired naia_agent.proto must be clean");
-    }
-    let agent_script_dirty = git_output(
-        &proto_root_path,
-        &[
-            "status",
-            "--porcelain",
-            "--",
-            "scripts/builds/agent-stdio-entry.mjs",
-        ],
-    )
-    .map_or(true, |output| !output.is_empty());
-    if agent_script_dirty {
-        panic!("NAIA_AGENT_SCRIPT paired agent-stdio-entry.mjs must be clean");
     }
     // Twin of the JS isCleanCheckout guards in stage-runtime.mjs /
     // tauri-with-mode.mjs: ignore request-contract crash-recovery leases under
@@ -250,15 +327,12 @@ fn main() {
         panic!("paired naia-agent checkout must be clean");
     }
     println!("cargo:rustc-env=NAIA_AGENT_PAIRED_ROOT={proto_root}");
-    println!("cargo:rustc-env=NAIA_AGENT_PAIRED_SCRIPT={paired_agent_script}");
-    println!("cargo:rustc-env=NAIA_AGENT_REQUIRED_COMMIT={REQUIRED_AGENT_COMMIT}");
+    println!("cargo:rustc-env=NAIA_AGENT_REQUIRED_COMMIT={required_agent_commit}");
     println!("cargo:rustc-env=NAIA_AGENT_PAIRED_PROTO_SHA256={proto_sha256}");
-    println!("cargo:rustc-env=NAIA_AGENT_PAIRED_SCRIPT_SHA256={paired_agent_script_sha256}");
-    println!("cargo:warning=NAIA_AGENT_REQUIRED_COMMIT={REQUIRED_AGENT_COMMIT}");
+    println!("cargo:warning=NAIA_AGENT_REQUIRED_COMMIT={required_agent_commit}");
     println!("cargo:warning=NAIA_AGENT_PAIRED_COMMIT={agent_commit}");
     println!("cargo:warning=NAIA_AGENT_PROTO_SHA256={proto_sha256}");
     println!("cargo:warning=NAIA_AGENT_PAIRED_DIRTY={proto_dirty}");
-    println!("cargo:warning=NAIA_AGENT_SCRIPT_DIRTY={agent_script_dirty}");
     println!("cargo:warning=NAIA_AGENT_CHECKOUT_DIRTY={checkout_dirty}");
     std::env::set_var(
         "PROTOC",
@@ -279,13 +353,36 @@ fn main() {
     #[cfg(target_os = "macos")]
     println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path");
 
-    // Windows MSVC reserves only a 1 MiB main-thread stack by default, and the
-    // synchronous Tauri startup init (setup hook, agent wiring) overflows it
-    // with STATUS_STACK_OVERFLOW (0xC00000FD). Rust's spawned worker threads
-    // already default to a larger stack; reserve a matching 16 MiB for the main
-    // thread so the GUI event loop starts on the main thread as Tauri expects.
-    #[cfg(all(target_os = "windows", target_env = "msvc"))]
-    println!("cargo:rustc-link-arg=/STACK:16777216");
-    #[cfg(all(target_os = "windows", target_env = "gnu"))]
-    println!("cargo:rustc-link-arg=-Wl,--stack,16777216");
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_os == "windows" && target_env == "msvc" {
+        // Windows MSVC reserves only a 1 MiB main-thread stack by default, and
+        // the synchronous Tauri startup init (setup hook, agent wiring)
+        // overflows it with STATUS_STACK_OVERFLOW (0xC00000FD). Rust's spawned
+        // worker threads already default to a larger stack; reserve a matching
+        // 16 MiB for the main thread so the GUI event loop starts on the main
+        // thread as Tauri expects.
+        println!("cargo:rustc-link-arg=/STACK:16777216");
+
+        println!("cargo:rerun-if-env-changed=NAIA_EMBED_TEST_MANIFEST");
+        if env::var("NAIA_EMBED_TEST_MANIFEST").as_deref() == Ok("1") {
+            // Tauri's library test binary needs the Common Controls v6
+            // activation context for comctl32 imports such as TaskDialogIndirect.
+            // Cargo's test-specific linker flag excludes lib unit-test targets,
+            // so scope these general linker flags to the explicit test-gate env.
+            let test_manifest = PathBuf::from(
+                env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by Cargo"),
+            )
+            .join("windows/test-manifest.xml");
+            println!("cargo:rerun-if-changed={}", test_manifest.display());
+            println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+            println!(
+                "cargo:rustc-link-arg=/MANIFESTINPUT:{}",
+                test_manifest.display()
+            );
+        }
+    }
+    if target_os == "windows" && target_env == "gnu" {
+        println!("cargo:rustc-link-arg=-Wl,--stack,16777216");
+    }
 }

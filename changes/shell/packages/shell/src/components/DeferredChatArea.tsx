@@ -1,6 +1,7 @@
-// Naia Personal · Modified 2026-12-27 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import {
 	type ComponentType,
+	type ReactNode,
 	Suspense,
 	lazy,
 	useEffect,
@@ -24,6 +25,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 
 type ChatProps = {
 	variant?: ChatVariant;
+	headerControls?: ReactNode;
 	panelVisible?: boolean;
 	onRetain?: (keep: boolean) => void;
 };
@@ -65,6 +67,7 @@ function LoadedChatArea({
 
 export function DeferredChatArea({
 	variant,
+	headerControls,
 	panelVisible,
 	onRetain,
 	load = defaultLoader,
@@ -114,7 +117,11 @@ export function DeferredChatArea({
 			fallback={
 				<div role="alert">
 					<p>{t("chat.error")}</p>
-					<button type="button" onClick={retry}>
+					<button
+						type="button"
+						data-usage-event="deferred-chat-area.button-1.click"
+						onClick={retry}
+					>
 						{t("common.retry")}
 					</button>
 				</div>
@@ -123,7 +130,13 @@ export function DeferredChatArea({
 			<Suspense
 				fallback={<output aria-live="polite">{t("progress.loading")}</output>}
 			>
-				<LoadedChatArea Chat={Chat} variant={variant} panelVisible={panelVisible} onRetain={onRetain} />
+				<LoadedChatArea
+					Chat={Chat}
+					variant={variant}
+					headerControls={headerControls}
+					panelVisible={panelVisible}
+					onRetain={onRetain}
+				/>
 			</Suspense>
 		</ErrorBoundary>
 	);

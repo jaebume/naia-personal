@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // UC1 agent(brain) 계약 테스트 (P02). fake ProviderPort → ChatTurnHandler → egress 캡처.
 import { describe, it, expect } from "vitest";
 import { mapProviderChunk, isTerminalEmit, parseInlineImageDataUri, threadToolRound, type AgentEmit, type ChatRequest } from "../main/domain/chat.js";

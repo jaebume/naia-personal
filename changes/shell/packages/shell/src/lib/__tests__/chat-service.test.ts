@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mock Tauri APIs
@@ -116,6 +116,43 @@ describe("chat-service", () => {
 		);
 		expect(textCalls).toHaveLength(1);
 		expect(textCalls[0][0].text).toBe("Hello");
+	});
+
+	it("forwards the Rust-selected Ollama context through the chat request", async () => {
+		const { sendChatMessage } = await import("../chat-service");
+		mockListen.mockImplementation(
+			async (_event: string, handler: (event: { payload: string }) => void) => {
+				setTimeout(() => {
+					handler({
+						payload: JSON.stringify({
+							type: "finish",
+							requestId: "req-qwen-ctx",
+						}),
+					});
+				}, 5);
+				return mockUnlisten;
+			},
+		);
+
+		await sendChatMessage({
+			message: "hello local model",
+			provider: {
+				provider: "ollama",
+				model: "huihui_ai/qwen3.5-abliterated:4B",
+				apiKey: "",
+				ollamaHost: "http://localhost:11434",
+				ollamaNumCtx: 8192,
+			},
+			history: [],
+			onChunk: () => {},
+			requestId: "req-qwen-ctx",
+		});
+
+		const call = mockInvoke.mock.calls.find(
+			(entry) => entry[0] === "send_to_agent_command",
+		);
+		const request = JSON.parse((call?.[1] as { message: string }).message);
+		expect(request.provider.ollamaNumCtx).toBe(8192);
 	});
 
 	it("cancelChat invokes cancel_stream command", async () => {
@@ -242,12 +279,14 @@ describe("chat-service", () => {
 			onChunk: vi.fn(),
 			requestId: "wire-r1",
 			sessionId: "s1",
+			appName: "달빛 카페",
 			channel: { kind: "shell" },
 			grounding: { policy: "required", knowledgeScope: "workshop" },
 			providerSession: { mode: "resume", providerSessionRef: "opaque-ref" },
 			processing: { processingProfileRef: "profile-local-cloud-001" },
 		});
 		const parsed = JSON.parse(mockInvoke.mock.calls[0][1].message);
+		expect(parsed.appName).toBe("달빛 카페");
 		expect(parsed.messages[0].attachments[0].localRef).toBe("img_1");
 		expect(parsed.channel).toEqual({ kind: "shell" });
 		expect(parsed.grounding).toEqual({
@@ -787,10 +826,16 @@ describe("chat-service", () => {
 			const { sendChatMessage } = await import("../chat-service");
 
 			mockListen.mockImplementation(
-				async (_event: string, handler: (event: { payload: string }) => void) => {
+				async (
+					_event: string,
+					handler: (event: { payload: string }) => void,
+				) => {
 					setTimeout(() => {
 						handler({
-							payload: JSON.stringify({ type: "finish", requestId: "req-think-1" }),
+							payload: JSON.stringify({
+								type: "finish",
+								requestId: "req-think-1",
+							}),
 						});
 					}, 5);
 					return mockUnlisten;
@@ -840,6 +885,48 @@ describe("chat-service", () => {
 			expect(payloadOff.enableThinking).toBe(false);
 		});
 
+		it("옛 경로에서 max thinking level 을 그대로 전달한다 (webgpu gpt-6-luna)", async () => {
+			vi.stubEnv("VITE_NAIA_NEW_CORE", "");
+			const { sendChatMessage } = await import("../chat-service");
+
+			mockListen.mockImplementation(
+				async (
+					_event: string,
+					handler: (event: { payload: string }) => void,
+				) => {
+					setTimeout(() => {
+						handler({
+							payload: JSON.stringify({
+								type: "finish",
+								requestId: "req-think-max",
+							}),
+						});
+					}, 5);
+					return mockUnlisten;
+				},
+			);
+
+			await sendChatMessage({
+				message: "test max",
+				provider: { provider: "nextain", model: "gpt-6-luna", apiKey: "k" },
+				history: [],
+				onChunk: () => {},
+				requestId: "req-think-max",
+				thinking: { level: "max" },
+				enableThinking: true,
+			});
+
+			const call = mockInvoke.mock.calls.find(
+				(c) => c[0] === "send_to_agent_command",
+			);
+			expect(call).toBeDefined();
+			const payload = JSON.parse(
+				(call?.[1] as { message: string }).message,
+			);
+			expect(payload.thinking).toEqual({ level: "max" });
+			expect(payload.enableThinking).toBe(true);
+		});
+
 		it("새 코어(isNewCore) 분기에서 thinking 과 enableThinking 을 전달한다", async () => {
 			vi.stubEnv("VITE_NAIA_NEW_CORE", "1");
 			const { sendChatMessage } = await import("../chat-service");
@@ -864,4 +951,3 @@ describe("chat-service", () => {
 		});
 	});
 });
-

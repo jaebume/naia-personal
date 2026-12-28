@@ -197,6 +197,8 @@ export function sash(p: Wardrobe) {
 				6,
 			);
 		}
+		if (p.model !== "Moonwhite" && p.model !== "Moonbrush3D" && !p.snow)
+			continue;
 		// Hairpin-shaped bow loops
 		const angle = dir * -0.97;
 		f.bulb([dir * 0.45, -2.54, 0.663], p.sash, 0.175, 0.446, 0.084, angle, 12);
@@ -211,8 +213,52 @@ export function sash(p: Wardrobe) {
 			11,
 		);
 	}
-	f.flower(0, -2.56, 0.83, 0.303, g, p.sash, p.red ? 8 : 6);
-	f.bulb([0, -2.56, 0.92], p.snow ? "ff533e" : p.light, 0.086, 0.116, 0.063);
+	if (p.model === "LunarCards3D") {
+		f.ring(0.28, -2.78, 0.86, 0.244, g, 0.04);
+		for (let k = 0; k < 7; k++) {
+			const q = k / 6;
+			f.bulb(
+				[
+					-0.69 + 1.38 * q,
+					-2.42 + 0.09 * Math.sin(TAU * q),
+					0.84 - 0.54 * (q - 0.5) ** 2,
+				],
+				g,
+				0.075,
+				0.117,
+				0.042,
+			);
+		}
+		f.star(0.28, -2.77, 0.89, 0.204, "fff8d8");
+	} else if (p.model === "Starfall") {
+		f.ring(0, -2.62, 0.86, 0.304, g, 0.026);
+		f.star(0, -2.62, 0.866, 0.398, "cceafd");
+	} else if (p.model === "ScarletReaper3D") {
+		for (let k = -2; k <= 2; k++)
+			f.bulb(
+				[k * 0.295, -2.67 + 0.08 * k * k, 0.84 - 0.035 * k * k],
+				g,
+				0.132,
+				0.206,
+				0.047,
+				k * -0.26,
+			);
+		f.bulb([0, -2.66, 0.888], "bf1237", 0.112, 0.186, 0.081);
+	} else if (p.model === "RoseArc3D" || p.model === "PlumBlossom") {
+		for (let k = -1; k <= 1; k++)
+			f.flower(
+				-0.32 + 0.31 * k,
+				-2.68 - 0.127 * k,
+				0.836 - 0.084 * k * k,
+				0.31 - 0.099 * k * k,
+				p.model === "RoseArc3D" ? "bf153f" : p.light,
+				p.ink,
+				8,
+			);
+	} else {
+		f.flower(0, -2.56, 0.83, 0.303, g, p.sash, 6);
+		f.bulb([0, -2.56, 0.92], p.snow ? "ff533e" : p.light, 0.086, 0.116, 0.063);
+	}
 	return f.mesh("Gilded sash");
 }
 
@@ -256,142 +302,12 @@ export function pendant(p: Wardrobe) {
 	f.bulb([0, -1.2, 0.518], p.gold, 0.076, 0.122, 0.075);
 	const charm = f.mesh("Norigae");
 	charm.position.set(0, -2.67, 0.76);
+	if (p.model === "LunarCards3D" || p.model === "PlumBlossom") {
+		charm.position.x = -0.57;
+		charm.scale.set(0.55, 1.14, 1.04);
+	} else if (p.red || p.snow) charm.scale.set(0.55, 0.31, 0.6);
+	else if (p.model === "Starfall") charm.scale.set(0.68, 0.85, 1);
 	return charm;
-}
-
-export function talisman(p: Wardrobe) {
-	const f = new Forge();
-	const g = p.gold;
-	if (p.model === "LunarCards3D") {
-		for (const sign of [-1, 0, 1]) {
-			const a = -0.29 * sign;
-			const origin = sign * 0.423;
-			function pt(x: number, y: number, z = 0): XYZ {
-				return [
-					origin + x * cos(a) - y * sin(a),
-					0.17 * (1 - Math.abs(sign)) + y * cos(a) + x * sin(a),
-					z - 0.06 * Math.abs(sign),
-				];
-			}
-			f.sheet(12, 18, (u, v) => [
-				pt(0.363 * (u - 0.5), 0.616 * (v - 0.5)),
-				color(!u || u === 1 || !v || v === 1 ? g : p.silk).multiplyScalar(
-					0.64 + 0.52 * v,
-				),
-			]);
-			const [x, y, z] = pt(0, 0, 0.027);
-			f.star(x, y, z, 0.128, g);
-			f.ring(x, y, z, 0.126, g, 0.009);
-			for (const k of [-1, 1]) f.bulb(pt(0, k * 0.22, 0.018), g, 0.023);
-		}
-	} else if (p.model === "SnowDrum3D") {
-		// Painted hourglass drum, taut crossed cords and two mallets.
-		const rim = 0.49;
-		f.sheet(36, 19, (u, v) => {
-			const r = 0.208 + 0.156 * cos(PI * v) ** 2;
-			return [
-				[(v - 0.5) * 2 * rim, r * cos(u * TAU), r * sin(u * TAU)],
-				color(v === 1 || v === 0 ? g : "bc2844").multiplyScalar(
-					0.84 + 0.23 * cos(u * TAU),
-				),
-			];
-		});
-		for (const sign of [-1, 1]) {
-			f.bulb([sign * rim, 0, 0], p.pearl, 0.042, 0.382, 0.38, 0, 16);
-			f.lace(
-				(t) => [sign * 0.58 * (1 - t), 0.48 + t * 0.19, -0.11],
-				g,
-				0.026,
-				4,
-				0.84,
-			);
-			for (let i = 0; i < 5; i++)
-				f.lace(
-					(t) => [
-						sign * rim * t,
-						0.366 * cos(((i + sign * t * 0.5) * TAU) / 5),
-						0.369 * sin(((i + sign * t * 0.5) * TAU) / 5),
-					],
-					"ffe7bb",
-					0.013,
-					5,
-				);
-		}
-	} else if (p.model === "RoseArc3D" || p.model === "PlumBlossom") {
-		for (let i = 0; i < 3; i++) {
-			const x = sin((i * TAU) / 3) * 0.262;
-			const y = cos((i * TAU) / 3) * 0.238;
-			f.bulb(
-				[x * 1.52, y * 1.25, -0.104],
-				p.red ? "472c42" : "639180",
-				0.13,
-				0.26,
-				0.05,
-				(-i * TAU) / 3 - 0.72,
-			);
-			f.flower(x, y, 0, 0.244, p.red ? "990f38" : "e56787", g, 8);
-			f.flower(x, y, 0.046, 0.158, p.red ? "e8355a" : "ffb3bf", "ffd06d", 5);
-		}
-	} else if (p.model === "Starfall" || p.model === "ScarletReaper3D") {
-		f.ring(0, 0, 0, 0.44, g);
-		f.ring(0, 0, 0, 0.36, g, 0.01);
-		f.lace(
-			(t) => [
-				0.515 * cos(t * TAU),
-				0.183 * sin(t * TAU) + 0.204 * cos(t * TAU),
-				0.32 * sin(t * TAU),
-			],
-			g,
-			0.012,
-			38,
-		);
-		f.star(0, 0, 0, 0.36, p.pearl);
-		f.star(0, 0, 0.01, 0.24, g);
-		f.bulb([0, 0, 0.04], p.light, 0.083, 0.14, 0.08);
-	} else {
-		const line = (v: number): XYZ => [
-			-0.196 + v * 0.382,
-			-0.475 + v * 1.06,
-			0.01,
-		];
-		f.lace(line, p.ink, 0.048, 8, 0.75);
-		for (const t of [0.02, 0.08, 0.72, 0.83, 0.89, 0.95])
-			f.bulb(line(t), g, 0.064, 0.041, 0.064, -0.347);
-		f.bulb([0.176, 0.544, 0.025], g, 0.086, 0.126, 0.086, -0.347);
-		f.lace(
-			(v) => [0.19 + 0.197 * v + 0.03 * sin(PI * v), 0.583 + 0.473 * v, 0.01],
-			p.pearl,
-			0.098,
-			14,
-			0.06,
-		);
-		f.lace(
-			(v) => [0.327 + 0.063 * v, 0.858 + 0.201 * v, 0.009],
-			p.ink,
-			0.043,
-			6,
-			0.1,
-		);
-		f.lace(
-			(t) => [0.382 - 0.61 * t + 0.28 * sin(t * TAU), 1.07 - 0.773 * t, -0.06],
-			p.light,
-			0.014,
-			31,
-			1.76,
-		);
-	}
-	for (let i = 0; i < 11; i++) {
-		const a = (i * TAU) / 11;
-		const r = 0.591 + 0.08 * sin(4 * a);
-		f.star(
-			cos(a) * r,
-			sin(a) * 0.52,
-			0,
-			0.032 + 0.05 * (i % 3 === 0 ? 1 : 0),
-			i % 2 ? g : p.pearl,
-		);
-	}
-	return f.mesh("Offering charm");
 }
 
 // Additional sculpted pieces behind the shoulders. Every strip follows an
@@ -460,20 +376,21 @@ export function mantleFor(p: Wardrobe) {
 					});
 				}
 			}
-		} else {
+		} else if (p.model !== "RoseArc3D" && p.model !== "LunarCards3D") {
 			// A long over-robe flies away from the back of the waist. The curved
 			// piping and motifs follow its edge even at an oblique camera angle.
 			const red = p.red;
-			const bias = blossoms ? 1.3 : p.stars ? 0.57 : 0.85;
+			const bias = blossoms ? 1.02 : p.stars ? 0.19 : red ? 0.07 : 0.6;
 			const panel = (u: number, v: number): XYZ => {
 				const opening = sin(PI * v);
 				const out =
 					0.65 + 1.43 * v + opening * (bias + 0.5 * u) + 0.16 * sin(9 * v + u);
 				const flare = (0.27 + v * 0.58) * u;
 				return [
-					s * (out + flare - 0.12 * v * v),
+					s * (out + flare - 0.12 * v * v) +
+						(p.stars ? 0.45 : blossoms ? -0.31 : 0) * v,
 					-1.47 -
-						(red ? 5.63 : 5.86) * v +
+						(red ? 6.7 : blossoms ? 4.1 : p.stars ? 7.35 : 5.86) * v +
 						0.42 * u * sin(2.7 * v) +
 						s * 0.42 * opening +
 						u * 0.36,
@@ -501,6 +418,65 @@ export function mantleFor(p: Wardrobe) {
 						5,
 					);
 			}
+		}
+		if (p.model === "LunarCards3D" || p.model === "RoseArc3D") {
+			// Cascading locks are swept round the outside of the fortune
+			// teller's shoulder. The rose dancer's ribbons trail the spin.
+			const rose = p.model === "RoseArc3D";
+			if (!rose || s > 0)
+				for (let j = 0; j < 5; j++) {
+					const wave = j * 0.65;
+					f.sheet(11, 32, (u, v) => {
+						const a = u * TAU;
+						const bend = Math.sin(v * Math.PI);
+						const thick = (0.12 + 0.025 * j) * Math.max(0, bend) ** 0.62;
+						const x = rose
+							? 0.39 + v * 2.73 + 0.16 * j * bend
+							: 0.36 +
+								1.47 * v +
+								0.51 * bend +
+								0.21 * Math.sin(v * 13 + wave) +
+								0.1 * j;
+						const y = rose
+							? 1.05 -
+								v * (2.83 + 0.15 * j) +
+								0.51 * Math.sin(v * 7 + wave) * bend
+							: 0.84 - v * (5.21 + j * 0.53) + 0.13 * Math.cos(v * 8);
+						return [
+							[
+								s * x + thick * Math.cos(a),
+								y + thick * Math.sin(a) * 0.6,
+								-1.18 -
+									0.09 * j +
+									0.25 * Math.cos(v * 12 + wave) +
+									thick * Math.sin(a),
+							],
+							color(rose ? "887792" : "221631").lerp(
+								color(rose ? "fae4eb" : "82549a"),
+								0.36 +
+									0.13 * Math.sin(a * 11 + v * 7) +
+									0.23 * Math.cos(a + v * 5),
+							),
+						];
+					});
+				}
+			if (rose)
+				for (let k = 0; k < 9; k++) {
+					const v = k / 8;
+					f.bulb(
+						[
+							s *
+								(2.22 + 1.04 * Math.sin(Math.PI * v) + 0.13 * Math.cos(28 * v)),
+							-1.18 - 5.44 * v + 0.1 * s,
+							0.6 * Math.sin(v * 10),
+						],
+						k % 2 ? "a80b3a" : "e53251",
+						0.044,
+						0.112,
+						0.03,
+						s * (v * 7 + 0.51),
+					);
+				}
 		}
 		if (p.model === "LunarCards3D" || p.red || p.snow) {
 			const dark = p.snow

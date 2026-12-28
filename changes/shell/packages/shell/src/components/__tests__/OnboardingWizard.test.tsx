@@ -1,4 +1,5 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+import { useChatStore } from "../../stores/chat";
 import { invoke } from "@tauri-apps/api/core";
 import {
 	act,
@@ -10,6 +11,11 @@ import {
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("../../lib/llm/registry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/llm/registry")>()),
+	fetchGatewayModelCatalog: vi.fn().mockResolvedValue(null),
+}));
+
 const eventListeners = vi.hoisted(
 	() => new Map<string, (event: { payload: any }) => void>(),
 );
@@ -18,13 +24,19 @@ const secureStore = vi.hoisted(() => ({
 	set: vi.fn().mockResolvedValue(undefined),
 	delete: vi.fn().mockResolvedValue(undefined),
 }));
+const coreOnboarding = vi.hoisted(() => ({
+	enabled: false,
+	completeWith: vi.fn().mockResolvedValue(undefined),
+}));
 
 // Mock Tauri invoke
 const loggedOutMocks = vi.hoisted(() => ({
 	resolveLoggedOutLlm: vi.fn(async () => ({ provider: "", model: "" })),
 }));
 vi.mock("../../lib/llm/logged-out-default", async (importOriginal) => ({
-	...(await importOriginal<typeof import("../../lib/llm/logged-out-default")>()),
+	...(await importOriginal<
+		typeof import("../../lib/llm/logged-out-default")
+	>()),
 	resolveLoggedOutLlm: loggedOutMocks.resolveLoggedOutLlm,
 }));
 
@@ -87,7 +99,7 @@ vi.mock("../../lib/chat-service", () => ({
 	sendAuthUpdate: vi.fn().mockResolvedValue(undefined),
 	sendAuthUpdateStrict: vi.fn().mockResolvedValue(undefined),
 	reloadAgentSettings: vi.fn().mockResolvedValue(undefined),
-	isNewCore: () => false, // 기본 old 경로(비파괴 graft) — new-core graft 검증은 onboarding-core.test.ts
+	isNewCore: () => coreOnboarding.enabled,
 }));
 vi.mock("../../lib/onboarding-core", () => ({
 	completeOnboardingNewCore: vi.fn().mockResolvedValue(undefined),
@@ -97,7 +109,7 @@ vi.mock("../../lib/onboarding-core", () => ({
 		submit: vi.fn().mockResolvedValue({ step: "welcome" }),
 		onNaiaAuthCallback: vi.fn().mockResolvedValue({ step: "provider" }),
 		currentStep: () => "welcome",
-		completeWith: vi.fn().mockResolvedValue(undefined),
+		completeWith: coreOnboarding.completeWith,
 	})),
 }));
 
@@ -107,14 +119,11 @@ vi.mock("../../lib/i18n", async (importOriginal) => {
 	return { ...actual, getLocale: () => "ko" as any };
 });
 
-// Mock VrmPreview (Three.js doesn't work in jsdom)
-vi.mock("../VrmPreview", () => ({
-	VrmPreview: ({ modelPath }: { modelPath: string }) => (
-		<div data-testid="vrm-preview" data-model={modelPath} />
-	),
-}));
-
 import { useAppStore } from "../../stores/app";
+import { fetchGatewayModelCatalog } from "../../lib/llm/registry";
+import { readConfiguredLlmRoles } from "../../lib/llm/roles";
+import { activateNaiaLlm } from "../../lib/chat-service";
+import { setWebAssetsModeForTests } from "../../lib/web-runtime/web-assets";
 import { OnboardingWizard } from "../OnboardingWizard";
 
 // Step order (without Naia key): agentName → userName → speechStyle → character → background → provider → complete
@@ -126,9 +135,116 @@ describe("OnboardingWizard", () => {
 
 	beforeEach(() => {
 		vi.useFakeTimers();
+		vi.mocked(fetchGatewayModelCatalog).mockResolvedValue(null);
+	});
+
+	it.each([
+		["Luna", ["deepseek-v4.1-flash", "gpt-6-luna"], "gpt-6-luna", "high", "gpt-6-luna", { provider: "nextain", model: "deepseek-v4.1-flash", webAutoDefaultModel: true }],
+		["Terra", ["gpt-6.1-terra", "solar-pro4", "gpt-5.6-luna"], "gpt-6.1-terra", "xhigh", "gpt-5.6-luna", null],
+		["Solar", ["solar-pro4", "gpt-5.6-luna"], "solar-pro4", undefined, "gpt-5.6-luna", null],
+	] as const)("IT-SM-05 first login selects %s from mocked catalog", async (_label, ids, main, thinking, small, seed) => {
+		vi.mocked(fetchGatewayModelCatalog).mockResolvedValue(ids.map(id => ({ id, provider: "azure", price: { input: 1, output: 1 } })));
+		if (seed) localStorage.setItem("naia-config", JSON.stringify(seed));
+		localStorage.setItem("naia-adk-path", "/adk-test");
+		renderAtAgentName();
+		await act(async () => { await Promise.resolve(); });
+		advanceFromAgentNameToProvider();
+		const loginButton = screen.getAllByRole("button").find(button => button.textContent?.includes("Naia"));
+		fireEvent.click(loginButton!);
+		act(() => { eventListeners.get("naia_auth_complete")?.({ payload: { naiaKey: "test-key", naiaUserId: "test-user" } }); });
+		await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+		clickNextByClass();
+		fireEvent.click(screen.getByRole("button", { name: /시작하기|Get Started/ }));
+		await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+		const config = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(config.model).toBe(main);
+		expect(config.llmRoles.main.thinkingLevel).toBe(thinking);
+		expect(config.llmRoles.sub).toMatchObject({ model: small, thinkingLevel: "low" });
+		expect(activateNaiaLlm).toHaveBeenCalledWith("test-key", "nextain", main);
+	});
+
+	it.each([
+		["existing selection", { provider: "nextain", model: "chosen", apiKey: "" }, "chosen"],
+		["failed catalog", null, "gpt-6-luna"],
+	])("IT-SM-05 preserves %s", async (_label, existing, expected) => {
+		localStorage.setItem("naia-adk-path", "/adk-test");
+		if (existing) localStorage.setItem("naia-config", JSON.stringify(existing));
+		renderAtAgentName();
+		await act(async () => { await Promise.resolve(); });
+		advanceFromAgentNameToProvider();
+		const loginButton = screen.getAllByRole("button").find(button => button.textContent?.includes("Naia"));
+		fireEvent.click(loginButton!);
+		act(() => { eventListeners.get("naia_auth_complete")?.({ payload: { naiaKey: "test-key", naiaUserId: "test-user" } }); });
+		await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+		clickNextByClass();
+		fireEvent.click(screen.getByRole("button", { name: /시작하기|Get Started/ }));
+		await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+		const config = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(config.model).toBe(expected);
+		expect(config.llmRoles.sub).toEqual({ inherit: "main" });
+	});
+
+	it("IT-SM-05 keeps the cloud roles when a browser completes onboarding after OAuth", async () => {
+		setWebAssetsModeForTests(true);
+		coreOnboarding.enabled = true;
+		vi.stubGlobal("fetch", vi.fn(async (input: string) =>
+			input.endsWith("/v1/models")
+				? new Response(null, { status: 503 })
+				: new Response(JSON.stringify({ credits: 10 })),
+		));
+		localStorage.setItem("naia-adk-path", "opfs://naia-adk");
+		localStorage.setItem("naia-remote-key", "fixture-oauth-session-key");
+		const llmRoles = {
+			main: { provider: "nextain", model: "gpt-6-luna", thinkingLevel: "high" },
+			sub: { provider: "nextain", model: "gpt-6-luna", thinkingLevel: "low" },
+		};
+		localStorage.setItem("naia-config", JSON.stringify({
+			provider: "nextain",
+			model: "gpt-6-luna",
+			llmRoles,
+		}));
+		renderAtAgentName();
+		await act(async () => { await Promise.resolve(); });
+		advanceFromAgentNameToProvider();
+		clickNextByClass();
+		clickNextByClass();
+		fireEvent.click(screen.getByRole("button", { name: /시작하기|Get Started/ }));
+		await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+		const stored = JSON.parse(localStorage.getItem("naia-config") ?? "{}");
+		expect(stored).toMatchObject({
+			provider: "nextain",
+			model: "gpt-6-luna",
+			llmRoles,
+			onboardingComplete: true,
+		});
+		expect(coreOnboarding.completeWith).not.toHaveBeenCalled();
+		await act(async () => { vi.advanceTimersByTime(1200); });
+		expect(onComplete).toHaveBeenCalledOnce();
+	});
+
+	it("IT-SM-14 first onboarding retains legacy memory when Luna is available", async () => {
+		vi.mocked(fetchGatewayModelCatalog).mockResolvedValue([{ id: "gpt-5.6-luna", provider: "azure", price: { input: 1, output: 1 } }]);
+		localStorage.setItem("naia-adk-path", "/adk-test");
+		localStorage.setItem("naia-config", JSON.stringify({ provider: "nextain", model: "chosen-main", apiKey: "", memoryLlmProvider: "ollama", memoryLlmModel: "old-memory", memoryLlmBaseUrl: "http://localhost:11434", memoryLlmCredentialRef: "memory-ref" }));
+		renderAtAgentName();
+		await act(async () => { await Promise.resolve(); });
+		advanceFromAgentNameToProvider();
+		const loginButton = screen.getAllByRole("button").find(button => button.textContent?.includes("Naia"));
+		fireEvent.click(loginButton!);
+		act(() => { eventListeners.get("naia_auth_complete")?.({ payload: { naiaKey: "test-key", naiaUserId: "test-user" } }); });
+		await act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+		clickNextByClass();
+		fireEvent.click(screen.getByRole("button", { name: /시작하기|Get Started/ }));
+		await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
+		const config = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(readConfiguredLlmRoles(config).sub).toEqual({ inherit: "memory" });
+		expect(config).toMatchObject({ memoryLlmProvider: "ollama", memoryLlmModel: "old-memory", memoryLlmBaseUrl: "http://localhost:11434", memoryLlmCredentialRef: "memory-ref" });
 	});
 
 	afterEach(() => {
+		coreOnboarding.enabled = false;
+		coreOnboarding.completeWith.mockClear();
+		setWebAssetsModeForTests(null);
 		vi.unstubAllGlobals();
 		vi.runAllTimers();
 		vi.useRealTimers();
@@ -212,6 +328,24 @@ describe("OnboardingWizard", () => {
 			screen.getByPlaceholderText(/Enter a name|이름을 입력하세요/),
 		).toBeDefined();
 	});
+
+	it.each(["", "   "])(
+		"uses a complete speech-style sentence without a user name: %j",
+		(user) => {
+			renderAtAgentName();
+			fireEvent.click(screen.getByRole("button", { name: /다음|Next/ }));
+			flush();
+			fireEvent.change(
+				screen.getByPlaceholderText(/Enter a name|이름을 입력하세요/),
+				{ target: { value: user } },
+			);
+			fireEvent.click(screen.getByRole("button", { name: /다음|Next/ }));
+			flush();
+			expect(useChatStore.getState().messages.at(-1)?.content).toBe(
+				"What speaking style would you prefer? Pick whichever feels comfortable 😊",
+			);
+		},
+	);
 
 	it("progresses through steps: agentName → userName → speechStyle → character → background → provider", () => {
 		renderAtAgentName();
@@ -648,9 +782,7 @@ describe("OnboardingWizard", () => {
 			await Promise.resolve();
 		});
 
-		fireEvent.click(
-			screen.getByRole("button", { name: /Turn on host voice/ }),
-		);
+		fireEvent.click(screen.getByRole("button", { name: /Turn on host voice/ }));
 		await act(async () => {
 			await Promise.resolve();
 			await Promise.resolve();
@@ -662,7 +794,9 @@ describe("OnboardingWizard", () => {
 				expectedLoaderProfile: "windows_trt_6g",
 				gpuIndex: null,
 			});
-			expect(screen.getByText(/installation failed|설치에 실패했습니다/i)).toBeDefined();
+			expect(
+				screen.getByText(/installation failed|설치에 실패했습니다/i),
+			).toBeDefined();
 		});
 		expect(localStorage.getItem("naia-remote-key")).toBeNull();
 		expect(localStorage.getItem("naia-remote-user-id")).toBe("member-1");
@@ -670,7 +804,9 @@ describe("OnboardingWizard", () => {
 			"secure_store_delete",
 			expect.objectContaining({ name: "naiaKey" }),
 		);
-		expect(screen.getByRole("button", { name: /Turn on host voice/ })).toBeDefined();
+		expect(
+			screen.getByRole("button", { name: /Turn on host voice/ }),
+		).toBeDefined();
 	});
 
 	it("Next button is always enabled (agentName is optional)", () => {
@@ -691,6 +827,8 @@ describe("OnboardingWizard", () => {
 	});
 
 	it("complete step calls onComplete and saves config", async () => {
+		// App's clean first-run hydration seeds the detected locale for the wizard.
+		localStorage.setItem("naia-config", JSON.stringify({ locale: "en" }));
 		renderAtAgentName();
 
 		// agentName
@@ -749,6 +887,7 @@ describe("OnboardingWizard", () => {
 		expect(config.userName).toBe("Alex");
 		expect(config.agentName).toBe("Mochi");
 		expect(config.onboardingComplete).toBe(true);
+		expect(config.locale).toBe("en");
 		expect(config.persona).toContain("Mochi");
 	});
 
@@ -946,5 +1085,92 @@ describe("OnboardingWizard", () => {
 			// onComplete 자체는 "시작하기" 버튼에서 호출되므로 listener 만으로는
 			// 부르지 않음 (별 step 진행). 여기서는 localStorage 저장까지만 검증.
 		});
+	});
+
+	it("publishes full VRM modelPath on selection, preserves VRM when re-entering character step, and persists VRM on completion", async () => {
+		const { invoke } = await import("@tauri-apps/api/core");
+		const previewEvents: Array<{
+			provider?: string;
+			model?: string;
+			modelPath?: string;
+		}> = [];
+		const onPreview = (e: Event) => {
+			previewEvents.push((e as CustomEvent).detail);
+		};
+		window.addEventListener("naia-avatar-preview", onPreview);
+		localStorage.setItem("naia-adk-path", "D:\\alpha-adk");
+		(invoke as ReturnType<typeof vi.fn>).mockImplementation(
+			(cmd: string, args?: { subdir?: string }) => {
+				if (cmd === "detect_gpu_vram") return Promise.resolve(8);
+				if (cmd === "list_naia_assets") {
+					if (args?.subdir === "vrm-files") {
+						return Promise.resolve([
+							"03-OL_Woman.vrm",
+							"01-Sendagaya-Shino-uniform.vrm",
+						]);
+					}
+					if (args?.subdir === "nva-files") {
+						return Promise.resolve(["naia"]);
+					}
+					return Promise.resolve([]);
+				}
+				return defaultInvoke(cmd);
+			},
+		);
+
+		renderAtAgentName();
+		await act(async () => {
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		// agentName -> userName -> speechStyle -> character
+		fireEvent.click(screen.getByRole("button", { name: /다음|Next/ }));
+		flush();
+		fireEvent.click(screen.getByRole("button", { name: /다음|Next/ }));
+		flush();
+		fireEvent.click(screen.getByRole("button", { name: /다음|Next/ }));
+		flush();
+
+		const vrmCard = screen.getByRole("button", { name: /03-OL_Woman/ });
+		fireEvent.click(vrmCard);
+		expect(vrmCard.className).toContain("selected");
+		expect(previewEvents.at(-1)).toEqual({
+			provider: "vrm",
+			model: "03-OL_Woman.vrm",
+			modelPath: "D:\\alpha-adk\\naia-settings\\vrm-files\\03-OL_Woman.vrm",
+		});
+
+		// Navigate forward to background, then back to character — VRM must remain selected and not emit NVA
+		const countBeforeNav = previewEvents.length;
+		clickNextByClass();
+		fireEvent.click(screen.getByRole("button", { name: /이전|Back/ }));
+		flush();
+		const afterReenter = previewEvents.slice(countBeforeNav);
+		expect(
+			afterReenter.some((ev) => ev.provider === "naia-video-avatar"),
+		).toBe(false);
+		expect(
+			screen.getByRole("button", { name: /03-OL_Woman/ }).className,
+		).toContain("selected");
+
+		// Complete onboarding and verify persisted config
+		clickNextByClass(); // -> background
+		clickNextByClass(); // -> provider
+		fireEvent.click(screen.getByText(/Set up later/));
+		flush();
+		clickNextByClass(); // -> complete (from voice)
+		fireEvent.click(
+			screen.getByRole("button", { name: /시작하기|Get Started/ }),
+		);
+		await act(async () => {
+			await Promise.resolve();
+		});
+
+		const config = JSON.parse(localStorage.getItem("naia-config") || "{}");
+		expect(config.avatarProvider).toBe("vrm");
+		expect(config.vrmModel).toBe(
+			"D:\\alpha-adk\\naia-settings\\vrm-files\\03-OL_Woman.vrm",
+		);
+		window.removeEventListener("naia-avatar-preview", onPreview);
 	});
 });

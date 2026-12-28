@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // adapters/grpc/grpc-codec — proto(naia_agent.proto) ↔ domain 순수 매핑.
 // stdio 의 protocol.ts(decodeRequest/encodeEmit) 와 동형 — transport 만 다름(직교). gRPC 의존 없음(순수, 테스트 가능).
 // proto 메시지는 @grpc/proto-loader 가 런타임 로드하는 plain object → 여기서 도메인 타입으로 변환.
@@ -10,8 +10,10 @@ import { unpackChatAttachment } from "../../domain/chat.js";
 export interface PbChatRequest {
   requestId: string;
   sessionId?: string;
+  appName?: string;
   messages: {
     role: string;
+    appName?: string;
     content: string;
     toolCallId?: string;
     attachments?: {
@@ -56,6 +58,7 @@ export function chatRequestToDomain(p: PbChatRequest): Extract<AgentRequest, { k
   const messages: ChatMessage[] = (p.messages ?? []).map((m) => unpackChatAttachment({
     role: (VALID_ROLES.has(m.role) ? m.role : "user") as ChatMessage["role"],
     content: String(m.content ?? ""),
+    ...(m.appName ? { appName: String(m.appName) } : {}),
     ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}),
     ...(m.attachments !== undefined ? { attachments: m.attachments } : {}),
   }));
@@ -63,6 +66,7 @@ export function chatRequestToDomain(p: PbChatRequest): Extract<AgentRequest, { k
     kind: "chat",
     requestId: String(p.requestId ?? ""),
     messages,
+    ...(p.appName ? { appName: String(p.appName) } : {}),
     ...(p.sessionId !== undefined ? { sessionId: String(p.sessionId) } : {}),
     ...(p.systemPrompt !== undefined ? { systemPrompt: p.systemPrompt } : {}),
     ...(p.environmentSegmentsJson ? { environmentSegments: decodeEnvironmentSegments(parseJsonSafe(p.environmentSegmentsJson)) } : {}),
@@ -196,5 +200,6 @@ function decodeThinkingLevel(raw: unknown): ThinkingLevel | undefined {
   if (raw === 1 || raw === "THINKING_LEVEL_OFF") return "off";
   if (raw === 2 || raw === "THINKING_LEVEL_LOW") return "low";
   if (raw === 3 || raw === "THINKING_LEVEL_HIGH") return "high";
+  if (raw === 4 || raw === "THINKING_LEVEL_XHIGH") return "xhigh";
   return undefined;
 }

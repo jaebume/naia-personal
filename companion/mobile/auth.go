@@ -323,7 +323,8 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "다시 연결하세요.")
 		return
 	}
-	if r.URL.Path != "/poll" && r.URL.Path != "/approvals" && r.URL.Path != "/portrait" && r.URL.Path != "/progress" && r.URL.Path != "/bgm-stop" {
+	if r.URL.Path != "/poll" && r.URL.Path != "/approvals" && r.URL.Path != "/portrait" && r.URL.Path != "/progress" && r.URL.Path != "/bgm-stop" &&
+		r.URL.Path != "/house" && r.URL.Path != "/house-portrait" {
 		g.idle = time.Now().Add(15 * time.Minute)
 	}
 	session := g.session
@@ -344,6 +345,10 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer stop()
 	if r.URL.Path == "/progress" || r.URL.Path == "/interrupt" {
 		g.progress(w, r, session)
+		return
+	}
+	if r.URL.Path == "/house" || r.URL.Path == "/house-portrait" {
+		houseHTTP(w, r.WithContext(ctx))
 		return
 	}
 	g.handleWork(w, r.WithContext(ctx), session)

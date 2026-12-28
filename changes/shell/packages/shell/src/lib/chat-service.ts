@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-27 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // ── new-naia 이식 코어 결선 (UC1 텍스트 대화) ──
 // VITE_NAIA_NEW_CORE=1 일 때 sendChatMessage/cancelChat 가 새 core(hexagonal os core)를 경유.
 // 미설정 시 기존 경로 그대로(voice/tts/gateway 등 보존) — 비파괴·지속가능.
@@ -10,6 +10,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { NaiaTool } from "./app-registry";
 import { Logger } from "./logger";
+import { isMasWebCore, isWebMode, usesWebAgentCore } from "./web-runtime/web-assets";
+import { getWebChatEngine } from "./web-runtime/web-engine-select";
 import { monitorTask, stopping } from "./task-progress";
 import { filterModelFacingTools } from "./model-facing-tools";
 import type {
@@ -18,29 +20,105 @@ import type {
 	ProviderConfig,
 } from "./types";
 
+export function usesBridgeChatCore(): boolean {
+	return (
+		isMasWebCore() || (!isWebMode() && getWebChatEngine() === "local-bridge")
+	);
+}
+
 // 빌드타임 env(prod/dev) OR 런타임 window 플래그(E2E 가 addInitScript 로 주입). ⚠️ *호출 시점*에
 // 평가(함수) — 모듈-const 스냅샷은 import 후 주입된 플래그를 놓침(codex 2-clean 지적). 둘 다 없으면 기존 경로.
 export function isNewCore(): boolean {
 	return (
+		usesWebAgentCore() ||
+		usesBridgeChatCore() ||
 		import.meta.env?.VITE_NAIA_NEW_CORE === "1" ||
 		(typeof window !== "undefined" &&
 			(window as { __NAIA_NEW_CORE__?: boolean }).__NAIA_NEW_CORE__ === true)
 	);
 }
+async function masSendAgentLine(line: string): Promise<void> {
+	const { getAgentBridge } = await import("./web-runtime/agent-bridge");
+	getAgentBridge().sendLine(line);
+}
+
+async function masAgentInvoke(
+	cmd: string,
+	args?: Record<string, unknown>,
+): Promise<unknown> {
+	switch (cmd) {
+		case "send_to_agent_command": {
+			const message = typeof args?.message === "string" ? args.message : "";
+			if (!message) return null;
+			await masSendAgentLine(message);
+			return null;
+		}
+		case "cancel_stream": {
+			const requestId =
+				typeof args?.requestId === "string" ? args.requestId : undefined;
+			await masSendAgentLine(
+				JSON.stringify({ type: "cancel_stream", requestId }),
+			);
+			return null;
+		}
+		default:
+			throw new Error(`Unsupported bridge chat invoke command: ${cmd}`);
+	}
+}
+
+async function listenMasWebEvent<T = unknown>(
+	eventName: string,
+	cb: (event: { payload: T }) => void,
+): Promise<() => void> {
+	const {
+		handleEventListen,
+		registerCallback,
+		unregisterCallback,
+		unregisterEventListener,
+	} = await import("./web-runtime/event-bus");
+	const handlerId = registerCallback((data: unknown) => {
+		const ev = data as { payload: T };
+		cb({ payload: ev?.payload });
+	});
+	const eventId = handleEventListen({
+		event: eventName,
+		handler: handlerId,
+	});
+	return () => {
+		unregisterEventListener(eventName, eventId);
+		unregisterCallback(handlerId);
+	};
+}
+
+async function listenAgentResponse<T = string>(
+	cb: (event: { payload: T }) => void,
+): Promise<() => void> {
+	if (usesBridgeChatCore()) {
+		return listenMasWebEvent<T>("agent_response", cb);
+	}
+	return listen<T>("agent_response", cb);
+}
+
 let _coreChat: ReturnType<typeof makeShellChatService> | null = null;
+let _coreChatBridge: boolean | null = null;
 function coreChat() {
-	if (!_coreChat)
+	const useBridge = usesBridgeChatCore();
+	if (!_coreChat || _coreChatBridge !== useBridge) {
+		_coreChatBridge = useBridge;
 		_coreChat = makeShellChatService({
 			// ⚠️ @tauri listen 은 콜백에 Event 객체({event,payload})를 준다. 새 core transport(LiveTransportDeps)
 			// 는 인자를 payload 로 간주 → 여기서 .payload 를 풀어 넘긴다(안 풀면 agent_response 가 unknown 으로
 			// 드롭돼 스트리밍이 영원히 ▌ 에 멈춤 — UC1 E2E 가 잡은 실 버그). invoke 는 시그니처 동일이라 그대로.
 			live: {
-				invoke,
+				invoke: useBridge ? masAgentInvoke : invoke,
 				listen: (event, cb) =>
-					listen(event, (e) => cb((e as { payload: unknown }).payload)),
+					useBridge
+						? listenMasWebEvent(event, (e) => cb(e.payload))
+						: listen(event, (e) => cb((e as { payload: unknown }).payload)),
 			},
 			clientId: "shell",
 		});
+	}
 	return _coreChat;
 }
 
@@ -65,6 +143,10 @@ async function safeSendToAgent(
 	adkPath?: string | null,
 ): Promise<boolean> {
 	try {
+		if (usesBridgeChatCore()) {
+			await masSendAgentLine(JSON.stringify(message));
+			return true;
+		}
 		const args: { message: string; adkPath?: string | null } = {
 			message: JSON.stringify(message),
 		};
@@ -89,6 +171,7 @@ interface SendChatOptions {
 	requestId: string;
 	/** Local session ID — agent uses this to persist the conversation locally. */
 	sessionId?: string;
+	appName?: string;
 	ttsVoice?: string;
 	ttsEngine?: "auto" | "gateway" | "google";
 	ttsProvider?: "google" | "edge" | "openai" | "elevenlabs" | "nextain";
@@ -102,7 +185,7 @@ interface SendChatOptions {
 	enableTools?: boolean;
 	/** Enable thinking/reasoning output from models that support it. */
 	enableThinking?: boolean;
-	thinking?: { level: "off" | "low" | "high" };
+	thinking?: { level: "off" | "low" | "high" | "xhigh" | "max" };
 	gatewayUrl?: string;
 	disabledSkills?: string[];
 	/** Enabled coding CLI names from the Skills tab (#605). */
@@ -237,11 +320,39 @@ export async function sendApprovalResponse(
 }
 
 const RESPONSE_TIMEOUT_MS = 120_000; // Safety: clean up listener if no finish/error
+export const DEFAULT_NEXTAIN_CONTEXT_WINDOW = 128_000;
+
+export {
+	type StreamDeltaBatch,
+	type StreamDeltaBatcher,
+	type StreamDeltaBatcherOptions,
+	createStreamDeltaBatcher,
+} from "./stream-delta-batcher";
+
+function resolveProviderWithContextWindow(
+	provider: ProviderConfig,
+): ProviderConfig {
+	if (
+		provider.provider === "nextain" &&
+		!(
+			typeof provider.contextWindow === "number" &&
+			Number.isFinite(provider.contextWindow) &&
+			provider.contextWindow > 0
+		)
+	) {
+		return {
+			...provider,
+			contextWindow: DEFAULT_NEXTAIN_CONTEXT_WINDOW,
+		};
+	}
+	return provider;
+}
 
 export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 	if (opts.signal?.aborted) return;
 	// Room conversations are independently monitored. Never replace the main chat's single task.
 	const room = opts.sessionId?.startsWith("avatar-") === true;
+	const resolvedProvider = resolveProviderWithContextWindow(opts.provider);
 	// new-naia 코어 경유(UC1 텍스트). voice/tts/route 는 미지원(UC2 후속) — 기존 경로가 담당.
 	if (!room && isNewCore()) {
 		return coreChat().sendChatMessage({
@@ -249,11 +360,12 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 			...(opts.attachments !== undefined
 				? { attachments: opts.attachments }
 				: {}),
-			provider: opts.provider,
+			provider: resolvedProvider,
 			history: opts.history,
 			onChunk: opts.onChunk as (c: Record<string, unknown>) => void,
 			requestId: opts.requestId,
 			...(opts.sessionId !== undefined ? { sessionId: opts.sessionId } : {}),
+			...(opts.appName !== undefined ? { appName: opts.appName } : {}),
 			...(opts.systemPrompt !== undefined
 				? { systemPrompt: opts.systemPrompt }
 				: {}),
@@ -288,11 +400,11 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 	const {
 		message,
 		attachments,
-		provider,
 		history,
 		onChunk,
 		requestId,
 		sessionId,
+		appName,
 		ttsVoice,
 		ttsEngine,
 		ttsProvider,
@@ -313,12 +425,14 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 	} = opts;
 
 	// Sanitize provider — strip credential fields. They flow via creds_update.
-	const { apiKey: _apiKey, naiaKey: _naiaKey, ...providerSafe } = provider;
+	const { apiKey: _apiKey, naiaKey: _naiaKey, ...providerSafe } =
+		resolvedProvider;
 
 	const request = {
 		type: "chat_request",
 		requestId,
 		...(sessionId && { sessionId }),
+		...(appName !== undefined ? { appName } : {}),
 		provider: providerSafe,
 		messages: [
 			...history,
@@ -362,7 +476,7 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 		}
 		onChunk(chunk);
 	};
-	const unlisten = await listen<string>("agent_response", (event) => {
+	const unlisten = await listenAgentResponse<string>((event) => {
 		try {
 			const raw =
 				typeof event.payload === "string"
@@ -392,9 +506,13 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 	// UI 안내 하도록 fail 시 throw 유지 — safeSendToAgent 사용 X. Logger.warn
 	// 은 helper 가 처리하지 않고 caller 의 catch 가 surface.
 	try {
-		await invoke("send_to_agent_command", {
-			message: JSON.stringify(request),
-		});
+		if (usesBridgeChatCore()) {
+			await masSendAgentLine(JSON.stringify(request));
+		} else {
+			await invoke("send_to_agent_command", {
+				message: JSON.stringify(request),
+			});
+		}
 	} catch (err) {
 		monitor?.({type:"error",requestId,message:"전송 실패"});
 		opts.signal?.removeEventListener("abort", unlisten);
@@ -449,7 +567,7 @@ export async function configureSpeechProfile(input: {
 			resolve(ok);
 		};
 		const timeout = setTimeout(() => finish(false), 5_000);
-		unlisten = await listen<string>("agent_response", (event) => {
+		unlisten = await listenAgentResponse<string>((event) => {
 			try {
 				const raw =
 					typeof event.payload === "string"
@@ -495,7 +613,7 @@ export async function yieldSpeechActivity(
 		};
 		let unlisten: (() => void) | undefined;
 		const timeout = setTimeout(() => finish(), 5_000);
-		unlisten = await listen<string>("agent_response", (event) => {
+		unlisten = await listenAgentResponse<string>((event) => {
 			try {
 				const raw =
 					typeof event.payload === "string"
@@ -541,6 +659,18 @@ export async function stopSpeechActivity(
 	);
 }
 
+let currentSpeechActivityId: string | undefined;
+
+export function setCurrentSpeechActivityId(
+	activityId: string | null | undefined,
+): void {
+	currentSpeechActivityId = activityId?.trim() || undefined;
+}
+
+export function getCurrentSpeechActivityId(): string | undefined {
+	return currentSpeechActivityId;
+}
+
 export type SpeechActivityControl =
 	| "music_only"
 	| "talk_less"
@@ -550,7 +680,8 @@ export type SpeechActivityControl =
 	| "quiet"
 	| "resume"
 	| "restart"
-	| "stop";
+	| "stop"
+	| `bgm_event:${string}`;
 
 export async function controlSpeechActivity(
 	action: SpeechActivityControl,
@@ -583,6 +714,12 @@ export async function cancelChat(requestId: string): Promise<void> {
 	}
 	// cancel_stream 은 별 Tauri command — fire-and-forget swallow.
 	try {
+		if (usesBridgeChatCore()) {
+			await masSendAgentLine(
+				JSON.stringify({ type: "cancel_stream", requestId }),
+			);
+			return;
+		}
 		await invoke("cancel_stream", { requestId });
 	} catch (err) {
 		Logger.warn(
@@ -683,7 +820,7 @@ export async function directToolCall(opts: {
 		},
 	);
 
-	const unlisten = await listen<string>("agent_response", (event) => {
+	const unlisten = await listenAgentResponse<string>((event) => {
 		try {
 			const raw =
 				typeof event.payload === "string"
@@ -798,7 +935,7 @@ export async function fetchAgentSkills(
 		rejectPromise = reject;
 	});
 
-	const unlisten = await listen<string>("agent_response", (event) => {
+	const unlisten = await listenAgentResponse<string>((event) => {
 		try {
 			const raw =
 				typeof event.payload === "string"
@@ -860,19 +997,26 @@ async function sendAppSkillsMessage(
 	awaitAck: boolean,
 	timeoutMs: number,
 ): Promise<boolean> {
-	if (!awaitAck) return safeSendToAgent(message, opName);
+	if (!awaitAck || usesBridgeChatCore()) return safeSendToAgent(message, opName);
 
 	const requestId = `${opName}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 	let settle!: (ok: boolean) => void;
 	const promise = new Promise<boolean>((resolve) => {
 		settle = resolve;
 	});
-	const unlisten = await listen<string>("agent_response", (event) => {
+	const unlisten = await listenAgentResponse<string>((event) => {
 		try {
 			const raw =
-				typeof event.payload === "string" ? event.payload : JSON.stringify(event.payload);
-			const chunk = JSON.parse(raw) as { type?: string; requestId?: string; ok?: boolean };
-			if (chunk?.type !== "app_skills_result" || chunk.requestId !== requestId) return;
+				typeof event.payload === "string"
+					? event.payload
+					: JSON.stringify(event.payload);
+			const chunk = JSON.parse(raw) as {
+				type?: string;
+				requestId?: string;
+				ok?: boolean;
+			};
+			if (chunk?.type !== "app_skills_result" || chunk.requestId !== requestId)
+				return;
 			settle(chunk.ok === true);
 		} catch {
 			// 형태가 어긋난 응답은 이 대기의 것이 아니다.
@@ -1003,6 +1147,12 @@ export async function sendAuthUpdateStrict(
 		await coreChat().sendCredsUpdate({ provider: "nextain", naiaKey, adkPath });
 		return;
 	}
+	if (isMasWebCore()) {
+		await masSendAgentLine(
+			JSON.stringify({ type: "creds_update", provider: "nextain", naiaKey }),
+		);
+		return;
+	}
 	const args: { message: string; adkPath?: string | null } = {
 		message: JSON.stringify({ type: "auth_update", naiaKey }),
 	};
@@ -1012,6 +1162,13 @@ export async function sendAuthUpdateStrict(
 
 /** Reload persisted settings in the live Agent; failures are caller-visible. */
 export async function reloadAgentSettings(): Promise<void> {
+	if (isMasWebCore()) {
+		const { syncMasAdkSnapshotToWorker } = await import(
+			"./web-runtime/agent-bridge"
+		);
+		await syncMasAdkSnapshotToWorker().catch(() => null);
+		return;
+	}
 	// reload_settings is a gRPC lifecycle RPC, not an AgentRequest wire message.
 	// Sending it through send_to_agent_command is silently ignored by the paired
 	// agent decoder, leaving the clean-install process on its pre-login config
@@ -1033,6 +1190,28 @@ export async function activateNaiaLlm(
 	expectedProvider: string,
 	expectedModel: string,
 ): Promise<NaiaLlmActivation> {
+	if (isMasWebCore()) {
+		const trimmedKey = naiaKey.trim();
+		if (!trimmedKey) {
+			const err = new Error(
+				"PROVIDER_LOGIN_REQUIRED: Naia account authentication required",
+			) as Error & { code?: string };
+			err.code = "PROVIDER_LOGIN_REQUIRED";
+			throw err;
+		}
+		await sendAuthUpdateStrict(trimmedKey);
+		const { syncMasAdkSnapshotToWorker } = await import(
+			"./web-runtime/agent-bridge"
+		);
+		await syncMasAdkSnapshotToWorker().catch(() => null);
+		return {
+			available: true,
+			loaded: true,
+			provider: expectedProvider,
+			model: expectedModel,
+			llm: "naia",
+		};
+	}
 	const result = await invoke<NaiaLlmActivation>("activate_naia_llm", {
 		naiaKey,
 		expectedProvider,

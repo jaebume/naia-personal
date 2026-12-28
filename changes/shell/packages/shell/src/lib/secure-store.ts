@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 /**
  * Secure key-value store backed by the selected ADK's native store.
  * Used for sensitive data (API keys, tokens).
@@ -7,8 +7,43 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { load } from "@tauri-apps/plugin-store";
+import { isKioskDemo } from "./kiosk-demo/flag";
+import { isWebMode } from "./web-runtime/web-assets";
 
 const ADK_PATH_KEY = "naia-adk-path";
+const WEB_SECRETS_STORAGE_KEY = "naia-web-secrets";
+// Web auth imports the ADK store, which itself needs this module. Check the
+// shared storage contract at compile time without loading auth on desktop.
+const WEB_REMOTE_KEY_STORAGE_KEY: typeof import("./web-runtime/web-auth").WEB_REMOTE_KEY_STORAGE_KEY =
+	"naia-remote-key";
+
+function isWebSecureStorePath(expectedStorePath: string): boolean {
+	return isWebMode() || expectedStorePath.startsWith("opfs://");
+}
+
+function readWebSecretsMap(): Record<string, string> {
+	if (typeof localStorage === "undefined") return {};
+	try {
+		const raw = localStorage.getItem(WEB_SECRETS_STORAGE_KEY);
+		if (!raw) return {};
+		const parsed: unknown = JSON.parse(raw);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			return parsed as Record<string, string>;
+		}
+	} catch {
+		// ignore malformed storage
+	}
+	return {};
+}
+
+function writeWebSecretsMap(next: Record<string, string>): void {
+	if (typeof localStorage === "undefined") return;
+	try {
+		localStorage.setItem(WEB_SECRETS_STORAGE_KEY, JSON.stringify(next));
+	} catch {
+		// ignore quota errors
+	}
+}
 /** Receipt kept in the pre-ADK app-data store, never in localStorage. */
 const FIRST_ADK_BINDING_RECEIPT_KEY = "__naia_secure_store_first_adk";
 const PRIVATE_DATA_DIR = "data-private";
@@ -55,7 +90,27 @@ function requireSecureStorePath(): string {
 async function nativeSecureStoreGet(
 	name: string,
 	expectedStorePath: string,
+	allowLegacyConfig: boolean,
 ): Promise<string | null> {
+	if (isWebSecureStorePath(expectedStorePath)) {
+		if (typeof localStorage === "undefined") return null;
+		if (name === "naiaKey") {
+			return localStorage.getItem(WEB_REMOTE_KEY_STORAGE_KEY) || null;
+		}
+		const map = readWebSecretsMap();
+		if (map[name]) return map[name];
+		// A migration must never verify its write by reading its own source.
+		if (!allowLegacyConfig) return null;
+		try {
+			const cfg = JSON.parse(localStorage.getItem("naia-config") || "{}");
+			if (cfg && typeof cfg[name] === "string" && cfg[name]) {
+				return cfg[name];
+			}
+		} catch {
+			// ignore malformed config
+		}
+		return null;
+	}
 	return (
 		(await invoke<string | null>("secure_store_get", {
 			name,
@@ -69,6 +124,19 @@ async function nativeSecureStoreSet(
 	value: string,
 	expectedStorePath: string,
 ): Promise<void> {
+	if (isWebSecureStorePath(expectedStorePath)) {
+		if (typeof localStorage === "undefined") return;
+		if (name === "naiaKey") {
+			if (value) {
+				localStorage.setItem(WEB_REMOTE_KEY_STORAGE_KEY, value);
+			}
+			return;
+		}
+		const map = readWebSecretsMap();
+		map[name] = value;
+		writeWebSecretsMap(map);
+		return;
+	}
 	await invoke<void>("secure_store_set", {
 		name,
 		value,
@@ -80,6 +148,21 @@ async function nativeSecureStoreDelete(
 	name: string,
 	expectedStorePath: string,
 ): Promise<void> {
+	if (isWebSecureStorePath(expectedStorePath)) {
+		if (typeof localStorage === "undefined") return;
+		if (name === "naiaKey") {
+			if (!isKioskDemo()) {
+				localStorage.removeItem(WEB_REMOTE_KEY_STORAGE_KEY);
+			}
+			return;
+		}
+		const map = readWebSecretsMap();
+		if (name in map) {
+			delete map[name];
+			writeWebSecretsMap(map);
+		}
+		return;
+	}
 	await invoke<void>("secure_store_delete", {
 		name,
 		expectedStorePath,
@@ -169,8 +252,9 @@ export async function getSecretKey(name: string): Promise<string | null> {
 export async function getSecretKeyAtPath(
 	name: string,
 	path: string,
+	options?: { allowLegacyConfig?: boolean },
 ): Promise<string | null> {
-	return nativeSecureStoreGet(name, path);
+	return nativeSecureStoreGet(name, path, options?.allowLegacyConfig ?? true);
 }
 
 export async function deleteSecretKey(name: string): Promise<void> {
@@ -196,6 +280,7 @@ export const SECRET_KEYS = [
 	"memoryLlmApiKey",
 	"memoryEmbeddingApiKey",
 	"qdrantApiKey",
+	"broadcastStreamKey",
 	"slackWebhookUrl",
 	"googleChatWebhookUrl",
 ] as const;

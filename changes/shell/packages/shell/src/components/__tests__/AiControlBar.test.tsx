@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // @vitest-environment jsdom
 import {
 	act,
@@ -29,11 +29,23 @@ vi.mock("../../lib/config", async () => {
 });
 
 vi.mock("../../lib/adk-store", () => ({
+	getAdkPath: () => null,
 	writeNaiaUiConfig: (...args: unknown[]) => mockWriteNaiaUiConfig(...args),
 }));
 
+import {
+	clearCameraActions,
+	registerCameraActions,
+} from "../../lib/avatar/camera-actions";
 import { useAppStore } from "../../stores/app";
+import { useCascadeAvatarStore } from "../../stores/cascade-avatar";
+import { setBroadcastBridgeSnapshot } from "../../lib/broadcast-audio-bridge";
 import { AiControlBar } from "../AiControlBar";
+import * as secureStore from "../../lib/secure-store";
+import {
+	hydrateUiPreferences,
+	resetUiPreferencesForTests,
+} from "../../lib/ui-preferences";
 
 const baseConfig = {
 	provider: "nextain" as const,
@@ -45,13 +57,134 @@ const baseConfig = {
 
 describe("AiControlBar proactive cost control", () => {
 	beforeEach(() => {
-		useAppStore.setState({ ttsEnabled: true });
+		resetUiPreferencesForTests();
+		useAppStore.setState({ ttsEnabled: true, aiInterferenceEnabled: true });
+		useCascadeAvatarStore.getState().setRenderer(null);
+		clearCameraActions();
 		mockWriteNaiaUiConfig.mockResolvedValue(true);
 	});
 
 	afterEach(() => {
 		cleanup();
+		useCascadeAvatarStore.getState().setRenderer(null);
+		clearCameraActions();
 		vi.clearAllMocks();
+	});
+
+	it("keeps zoom controls in the avatar overlay and excludes NVA gestures", async () => {
+		const zoom = vi.fn();
+		const save = vi.fn();
+		const playAction = vi.fn().mockResolvedValue(true);
+		registerCameraActions({
+			zoom,
+			save,
+			getGestureActions: () => [{ key: "wave", label: "Wave" }],
+			playAction,
+		});
+		useCascadeAvatarStore.getState().setRenderer({} as never);
+		mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+
+		render(<AiControlBar />);
+		fireEvent.click(screen.getByRole("button", { name: "Avatar controls" }));
+		const zoomIn = screen.getByRole("button", { name: "Zoom in" });
+		const zoomOut = screen.getByRole("button", { name: "Zoom out" });
+		fireEvent.click(zoomIn);
+		fireEvent.click(zoomOut);
+		expect(zoom).toHaveBeenNthCalledWith(1, 0.1);
+		expect(zoom).toHaveBeenNthCalledWith(2, -0.1);
+		expect(save).toHaveBeenCalledTimes(2);
+		expect(screen.queryByRole("button", { name: "Wave" })).toBeNull();
+		expect(document.querySelector("[data-nva-gesture-key]")).toBeNull();
+		expect(playAction).not.toHaveBeenCalled();
+	});
+
+	it("does not duplicate active NVA gestures over the avatar", async () => {
+		registerCameraActions({
+			getGestureActions: () => [{ key: "wave", label: "Wave" }],
+		});
+		useCascadeAvatarStore.getState().setRenderer({} as never);
+		mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+
+		render(<AiControlBar />);
+
+		fireEvent.click(screen.getByRole("button", { name: "Avatar controls" }));
+		expect(screen.getByRole("button", { name: "Zoom in" })).toBeVisible();
+		expect(screen.queryByRole("group", { name: "Avatar gestures" })).toBeNull();
+		expect(document.querySelector("[data-nva-gesture-key]")).toBeNull();
+	});
+
+	it("folds avatar controls by default and restores the saved choice", async () => {
+		mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+		await hydrateUiPreferences(
+			{ uiPreferences: {} },
+			{ adkPath: "/fixture", canPersist: true },
+		);
+		const view = render(<AiControlBar />);
+		const toggle = screen.getByRole("button", { name: "Avatar controls" });
+		expect(toggle).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull();
+		fireEvent.click(toggle);
+		await waitFor(() =>
+			expect(mockWriteNaiaUiConfig).toHaveBeenCalledWith(
+				{ uiPreferences: { avatarControlsExpanded: true } },
+				"/fixture",
+			),
+		);
+		const controls = document.getElementById("avatar-camera-controls")!;
+		expect(
+			[...controls.querySelectorAll("button")].map((button) =>
+				button.getAttribute("aria-label"),
+			),
+		).toEqual([
+			"Drag to rotate avatar",
+			"Drag to pan avatar",
+			"Zoom in",
+			"Zoom out",
+			"Reset avatar view",
+		]);
+		view.unmount();
+		render(<AiControlBar />);
+		expect(
+			screen.getByRole("button", { name: "Avatar controls" }),
+		).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it("puts NVA zoom first without rotation, including after hydration", async () => {
+		mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+		await hydrateUiPreferences({
+			uiPreferences: { avatarControlsExpanded: true },
+		});
+		render(<AiControlBar isNva />);
+		const names = [
+			...document.querySelectorAll("#avatar-camera-controls button"),
+		].map((button) => button.getAttribute("aria-label"));
+		expect(names).toEqual([
+			"Zoom in",
+			"Zoom out",
+			"Drag to pan avatar",
+			"Reset avatar view",
+		]);
+	});
+
+	it("shows accessible AI and TTS icons with an off slash", () => {
+		mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+		render(<AiControlBar />);
+		for (const [on, off] of [
+			[
+				"Turn off AI interference (Ctrl+Alt+A)",
+				"Turn on AI interference (Ctrl+Alt+A)",
+			],
+			["Turn off TTS", "Turn on TTS"],
+		]) {
+			const button = screen.getByRole("button", { name: on });
+			expect(button).toHaveAttribute("title", on);
+			expect(button.querySelector("svg")).not.toBeNull();
+			expect(button.querySelector("[data-off-slash]")).toBeNull();
+			fireEvent.click(button);
+			const disabled = screen.getByRole("button", { name: off });
+			expect(disabled).toHaveAttribute("aria-pressed", "false");
+			expect(disabled.querySelector("[data-off-slash]")).not.toBeNull();
+		}
 	});
 
 	it("shows a blocked control when no profile is configured", async () => {
@@ -61,7 +194,7 @@ describe("AiControlBar proactive cost control", () => {
 		});
 		render(<AiControlBar />);
 		const button = await screen.findByRole("button", {
-			name: /requires a profile/i, // #510 — TTS 는 더 이상 게이트가 아니다
+			name: /Jina talks first. Not available/i, // #510 — TTS 는 더 이상 게이트가 아니다
 		});
 		expect(button).toHaveAttribute("data-proactive-state", "blocked");
 		expect(button).toHaveAttribute("aria-pressed", "false");
@@ -80,7 +213,7 @@ describe("AiControlBar proactive cost control", () => {
 		});
 		render(<AiControlBar />);
 		const button = await screen.findByRole("button", {
-			name: /Allow proactive speech/i,
+			name: /Turn on proactive speech/i,
 		});
 		// TTS 꺼짐은 발화만 생략(텍스트 도착) — 버튼을 잠그지 않는다.
 		expect(button).toHaveAttribute("data-proactive-state", "off");
@@ -90,7 +223,7 @@ describe("AiControlBar proactive cost control", () => {
 		mockPublicConfig.mockReturnValue(baseConfig);
 		render(<AiControlBar />);
 		const button = await screen.findByRole("button", {
-			name: /Allow proactive speech/i,
+			name: /Turn on proactive speech/i,
 		});
 		expect(button).toHaveAttribute("aria-pressed", "false");
 		expect(button).toHaveAttribute("data-proactive-state", "off");
@@ -109,7 +242,7 @@ describe("AiControlBar proactive cost control", () => {
 		});
 		render(<AiControlBar />);
 		const button = await screen.findByRole("button", {
-			name: /Allow proactive speech/i,
+			name: /Turn on proactive speech/i,
 		});
 		fireEvent.click(button);
 		await waitFor(() => expect(mockWriteNaiaUiConfig).toHaveBeenCalled());
@@ -124,7 +257,7 @@ describe("AiControlBar proactive cost control", () => {
 			proactiveSpeechPermitted: true,
 		});
 		render(<AiControlBar />);
-		await screen.findByRole("button", { name: /Stop proactive speech/i });
+		await screen.findByRole("button", { name: /Turn off proactive speech/i });
 		act(() =>
 			window.dispatchEvent(
 				new CustomEvent("naia-proactive-activity-state", {
@@ -133,7 +266,7 @@ describe("AiControlBar proactive cost control", () => {
 			),
 		);
 		expect(
-			screen.getByRole("button", { name: /Stop proactive speech/i }),
+			screen.getByRole("button", { name: /Turn off proactive speech/i }),
 		).toHaveAttribute("data-proactive-state", "active");
 	});
 
@@ -141,12 +274,184 @@ describe("AiControlBar proactive cost control", () => {
 		mockPublicConfig.mockReturnValue(baseConfig);
 		const states: boolean[] = [];
 		window.addEventListener("naia:tts-enabled-change", (event) => {
-			states.push(
-				(event as CustomEvent<{ enabled: boolean }>).detail.enabled,
-			);
+			states.push((event as CustomEvent<{ enabled: boolean }>).detail.enabled);
 		});
 		render(<AiControlBar />);
-		fireEvent.click(screen.getByRole("button", { name: "TTS" }));
+		fireEvent.click(screen.getByRole("button", { name: /TTS/i }));
 		expect(states).toEqual([false]);
+	});
+
+	it("renders AI, TTS, and Broadcast controls as icon buttons with accessible labels and distinct on/off SVG shapes", async () => {
+		useAppStore.setState({ aiInterferenceEnabled: true, ttsEnabled: true });
+		mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+		render(<AiControlBar />);
+
+		const aiBtn = screen.getByTestId("ai-bar-interference-btn");
+		const ttsBtn = screen.getByTestId("ai-bar-tts-btn");
+		const broadcastBtn = screen.getByTestId("ai-bar-broadcast-btn");
+		expect(broadcastBtn.querySelector("#broadcast-control-tooltip")).not.toBeNull();
+
+		expect(aiBtn).toHaveClass("bgm-ai-toggle--icon");
+		expect(ttsBtn).toHaveClass("bgm-ai-toggle--icon");
+		expect(broadcastBtn).toHaveClass("bgm-ai-toggle--icon");
+
+		expect(aiBtn.getAttribute("aria-label")).toBeTruthy();
+		expect(aiBtn.getAttribute("title")).toBe(aiBtn.getAttribute("aria-label"));
+		expect(ttsBtn.getAttribute("aria-label")).toBeTruthy();
+		expect(ttsBtn.getAttribute("title")).toBe(ttsBtn.getAttribute("aria-label"));
+		expect(broadcastBtn.getAttribute("aria-label")).toBeTruthy();
+		expect(broadcastBtn.getAttribute("title")).toBe(
+			broadcastBtn.getAttribute("aria-label"),
+		);
+
+		const ttsOnSvg = ttsBtn.querySelector("svg")?.innerHTML;
+		expect(ttsOnSvg).toBeTruthy();
+		fireEvent.click(ttsBtn);
+		const ttsOffSvg = ttsBtn.querySelector("svg")?.innerHTML;
+		expect(ttsOffSvg).not.toBe(ttsOnSvg);
+		expect(ttsBtn).toHaveAttribute("data-control-state", "off");
+	});
+
+	it("checks only the current desktop stream key and ignores a late workspace reply", async () => {
+		const store = vi.spyOn(secureStore, "getSecureStorePath").mockReturnValue("/fixture/a");
+		let finish!: (value: string) => void;
+		const stale = new Promise<string>((resolve) => { finish = resolve; });
+		const read = vi.spyOn(secureStore, "getSecretKeyAtPath")
+			.mockReturnValueOnce(stale)
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce("test-stream");
+		mockPublicConfig.mockReturnValue(baseConfig);
+		setBroadcastBridgeSnapshot({ state: "idle", hasStreamKey: false });
+		try {
+			render(<AiControlBar />);
+			const control = screen.getByTestId("ai-bar-broadcast-btn");
+			store.mockReturnValue("/fixture/b");
+			await act(async () => { window.dispatchEvent(new Event("naia-adk-path-changed")); });
+			await act(async () => { finish("old-stream"); await stale; });
+			expect(control).toBeDisabled();
+			await act(async () => { window.dispatchEvent(new Event("naia-config-changed")); });
+			expect(control).not.toBeDisabled();
+			expect(read.mock.calls).toEqual([
+				["broadcastStreamKey", "/fixture/a"],
+				["broadcastStreamKey", "/fixture/b"],
+				["broadcastStreamKey", "/fixture/b"],
+			]);
+			expect(mockLoadConfigWithSecrets).not.toHaveBeenCalled();
+		} finally {
+			cleanup();
+			store.mockRestore();
+			read.mockRestore();
+			setBroadcastBridgeSnapshot({ hasStreamKey: false });
+		}
+	});
+
+	it("renders the Broadcast button as an icon without a text label while keeping the accessible name, tooltip and disabled state", async () => {
+		mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+		setBroadcastBridgeSnapshot({
+			state: "idle",
+			elapsedSeconds: 0,
+			hasStreamKey: false,
+			lastError: null,
+		});
+		render(<AiControlBar />);
+
+		const broadcastBtn = screen.getByTestId("ai-bar-broadcast-btn");
+		expect(
+			broadcastBtn.querySelector("svg.bgm-ai-toggle__icon"),
+		).not.toBeNull();
+		expect(
+			broadcastBtn.querySelector("#broadcast-control-tooltip")?.textContent,
+		).toBe("Enter a stream key in Settings first");
+		expect(broadcastBtn.querySelector(".bgm-ai-toggle__elapsed")).toBeNull();
+		expect(broadcastBtn).toBeDisabled();
+		expect(broadcastBtn).toHaveAttribute(
+			"aria-label",
+			"Enter a stream key in Settings first",
+		);
+		expect(broadcastBtn).toHaveAttribute(
+			"title",
+			"Enter a stream key in Settings first",
+		);
+		expect(broadcastBtn).toHaveAttribute("aria-pressed", "false");
+
+		act(() => setBroadcastBridgeSnapshot({ state: "idle", hasStreamKey: true }));
+		expect(broadcastBtn).not.toBeDisabled();
+		expect(
+			broadcastBtn.querySelector("#broadcast-control-tooltip")?.textContent,
+		).toBe("Broadcast");
+		expect(broadcastBtn).toHaveAttribute("aria-label", "Broadcast");
+		expect(broadcastBtn).toHaveAttribute("title", "Broadcast");
+	});
+
+	it("keeps Broadcast live and disconnected states readable without the text label", async () => {
+		mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+		setBroadcastBridgeSnapshot({
+			state: "live",
+			elapsedSeconds: 65,
+			hasStreamKey: true,
+			lastError: null,
+		});
+		render(<AiControlBar />);
+
+		const broadcastBtn = screen.getByTestId("ai-bar-broadcast-btn");
+		expect(
+			broadcastBtn.querySelector("svg.bgm-ai-toggle__icon"),
+		).not.toBeNull();
+		expect(
+			broadcastBtn.querySelector(".bgm-ai-toggle__elapsed")?.textContent?.trim(),
+		).toBe("01:05");
+		expect(broadcastBtn).toHaveAttribute("aria-label", "Broadcast 01:05");
+		expect(broadcastBtn).toHaveAttribute("aria-pressed", "true");
+
+		act(() => setBroadcastBridgeSnapshot({ state: "disconnected" }));
+		expect(broadcastBtn.querySelector(".bgm-ai-toggle__elapsed")).toBeNull();
+		expect(broadcastBtn).toHaveAttribute(
+			"aria-label",
+			"Broadcast · Disconnected",
+		);
+		expect(broadcastBtn).toHaveAttribute(
+			"data-broadcast-state",
+			"disconnected",
+		);
+
+		act(() =>
+			setBroadcastBridgeSnapshot({
+				state: "idle",
+				elapsedSeconds: 0,
+				hasStreamKey: false,
+			}),
+		);
+	});
+
+	it("hides desktop-only Broadcast button in standard Web mode (non-kiosk)", async () => {
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "0");
+		try {
+			mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+			render(<AiControlBar />);
+			expect(screen.queryByTestId("ai-bar-broadcast-btn")).toBeNull();
+			expect(screen.getByTestId("ai-bar-interference-btn")).toBeInTheDocument();
+			expect(screen.getByTestId("ai-bar-tts-btn")).toBeInTheDocument();
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+
+	it("FR-WEB-KIOSK-FIX7B.7 hides Broadcast in kiosk demo mode while keeping AI interference, proactive, TTS and layout orientation toggle visible", async () => {
+		vi.stubEnv("MODE", "web");
+		vi.stubEnv("VITE_NAIA_KIOSK_DEMO", "1");
+		try {
+			mockLoadConfigWithSecrets.mockResolvedValue(baseConfig);
+			render(<AiControlBar />);
+
+			// 대표님 11/13 "버튼 4개로 해줘": AI참견·능동발화는 시연판에도 보인다.
+			expect(screen.getByTestId("ai-bar-interference-btn")).toBeInTheDocument();
+			expect(screen.getByTestId("ai-bar-proactive-btn")).toBeInTheDocument();
+			expect(screen.queryByTestId("ai-bar-broadcast-btn")).toBeNull();
+			expect(screen.getByTestId("ai-bar-tts-btn")).toBeInTheDocument();
+			expect(screen.getByTestId("layout-orientation-toggle")).toBeInTheDocument();
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 });

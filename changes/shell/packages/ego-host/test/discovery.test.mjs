@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // #582 S2b — 브라우저 후보 탐색 (계약 4.9 OS 행렬, 12절 Flatpak).
 // 세 OS 를 이 머신에서 검증한다: platform·env·fs 를 전부 주입한다.
 import assert from "node:assert/strict";

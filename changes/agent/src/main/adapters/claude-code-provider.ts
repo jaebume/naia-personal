@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-27 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0
 // adapters/claude-code-provider — 실 ProviderPort. **Claude Agent SDK**(@anthropic-ai/claude-agent-sdk `query()`).
 // `claude-code-cli` provider 전용 — 사용자의 **로컬 Claude Code 구독 인증**을 그대로 사용(apiKey 미주입, x-api-key 없음).
 //   → Anthropic Messages API(api.anthropic.com + ANTHROPIC_API_KEY)로 가지 않는다(그건 별 provider `anthropic`).

@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -80,6 +80,7 @@ import {
 	saveConfigSecure,
 } from "../config";
 import { deleteSecretKey, getSecretKey, SECRET_KEYS } from "../secure-store";
+import { applyNaiaSlotDefaults } from "../slots/model";
 
 const LEGACY_STORE_PATH = "secure-keys.dat";
 const adkStorePath = (root: string) =>
@@ -128,6 +129,20 @@ describe("ADK-backed credential persistence", () => {
 		expect(await getSecretKey("naiaKey")).toBe("owner-b");
 		expect(localStorage.getItem("naia-remote-key")).toBeNull();
 		expect(localStorage.getItem("naia-config")).not.toContain("owner-b");
+	});
+
+	it("keeps the web sign-in key and copies legacy fields before clearing an OPFS cache", async () => {
+		const workspaceRoot = "opfs://workspace";
+		localStorage.setItem("naia-adk-path", workspaceRoot);
+		localStorage.setItem("naia-remote-key", "synthetic-web-key");
+		localStorage.setItem(
+			"naia-config",
+			JSON.stringify({ ...baseConfig(), workspaceRoot, apiKey: "synthetic-web-api" }),
+		);
+		await migrateLabKeyToNaiaKey();
+		expect(localStorage.getItem("naia-remote-key")).toBe("synthetic-web-key");
+		expect(localStorage.getItem("naia-config")).not.toContain("synthetic-web-api");
+		expect(await getSecretKey("apiKey")).toBe("synthetic-web-api");
 	});
 
 	it("keeps the cache if the native store acknowledges a write but the readback is empty", async () => {
@@ -203,16 +218,22 @@ describe("ADK-backed credential persistence", () => {
 		);
 	});
 
-	it("restores a Naia-only config when the public cache is absent", async () => {
+	it("UT-SM-04 restores a Naia credential without inventing a model before catalog defaults", async () => {
 		const a = mockState.stateFor(adkStorePath("/adk-a"));
 		a.set("naiaKey", "adk-a-key");
 		localStorage.removeItem("naia-config");
 
-		await expect(loadConfigWithSecrets()).resolves.toMatchObject({
-			provider: "nextain",
-			model: "deepseek-v4-flash",
+		const restored = await loadConfigWithSecrets();
+		expect(restored).toMatchObject({
+			provider: "",
+			model: "",
 			naiaKey: "adk-a-key",
 		});
+		const withCatalog = applyNaiaSlotDefaults(restored!, [
+			{ id: "gpt-6.1-terra", label: "Terra", capabilities: ["llm"] },
+		]);
+		expect(withCatalog.llmRoles?.main).toMatchObject({ provider: "nextain", model: "gpt-6.1-terra", thinkingLevel: "xhigh" });
+		expect(withCatalog.naiaKey).toBe("adk-a-key");
 		expect(localStorage.getItem("naia-remote-key")).toBeNull();
 
 		localStorage.setItem("naia-adk-path", "/adk-b");

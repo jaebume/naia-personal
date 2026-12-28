@@ -1,6 +1,7 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 /** Locale-specific extensions applied after the common LLM-to-speech rules. */
 import { normalizeKoreanNumbers } from "./ko-number-reading";
+import { wordBoundaryForRemovedMarker } from "../text-boundary";
 
 export interface TtsTextRule {
 	readonly locale: "fallback" | "ko" | "en" | "ja" | "zh";
@@ -72,9 +73,27 @@ export const ttsTextFilter = Object.freeze({
 		const rule = resolveTtsTextRule(locale);
 		const structural = input
 			.replace(/```[\s\S]*?(?:```|$)/g, " ")
+			// 대답 속 근거/출처 줄(예: "근거: ...", "- 출처: ...")과 괄호 속 출처 표기를 발화에서 제외한다.
+			.replace(
+				/(^|\n)[ \t]*(?:[-+*•>]+[ \t]*)?[*_~`[(（]*[ \t]*(?:근거|출처)[ \t]*[*_~`]*[ \t]*[:：][^\n]*/g,
+				"$1",
+			)
+			.replace(
+				/([.!?。]\s+)[*_~`]*\s*(?:근거|출처)\s*[*_~`]*\s*[:：][^\n]*/g,
+				"$1",
+			)
+			.replace(
+				/[(（\[][^()（）\[\]\n]*(?:(?:근거|출처)\s*[:：\-—]|(?:[a-zA-Z0-9_./-]+\/)?[a-zA-Z0-9_-]+\.md\b)[^()（）\[\]\n]*[)）\]]/gi,
+				" ",
+			)
 			.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
 			.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-			.replace(/\[(?:HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL|THINK)]\s*/gi, "")
+			// Preserve newlines and restore a space if stripping this inline tag joins words.
+			.replace(
+				/\[(?:HAPPY|SAD|ANGRY|SURPRISED|NEUTRAL|THINK)][ \t]*/gi,
+				(match, offset: number, source: string) =>
+					wordBoundaryForRemovedMarker(source, offset, offset + match.length),
+			)
 			.replace(/`([^`]*)`/g, (_match, content: string) =>
 				rule.transformInlineCode(content),
 			)
@@ -82,6 +101,11 @@ export const ttsTextFilter = Object.freeze({
 				? /(?:https?:\/\/|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,}[/#?])[^\s<>()]*/gi
 				: /(?:https?:\/\/|www\.)[^\s<>()]+/gi, (url) =>
 				pulip ? spokenHost(url) : " ",
+			)
+			// knowledge/...md 및 *.md 파일 이름은 음성으로 읽지 않는다.
+			.replace(
+				/(?:opfs:\/\/[^\s)`'"\],;:]+\.md|(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_-]+\.md)(?=$|[^a-zA-Z0-9_.-])/gi,
+				" ",
 			)
 			.replace(/(^|\n)\s{0,3}(?:#{1,6}|>|[-+*])\s+/g, "$1");
 		// 숫자 읽기는 %·℃ 같은 기호 단위를 소비하므로 기호 제거보다 먼저 온다.
@@ -111,6 +135,7 @@ export const ttsTextFilter = Object.freeze({
 			.replace(pulip ? /[*_]/g : /[*_~]/g, "")
 			// 장식 문자를 걷어낸 뒤 남는 빈 괄호 잔재 (#540).
 			.replace(/[(（[]\s*[)）\]]/g, " ")
+			.replace(/\s+([.,!?。])/g, "$1")
 			.replace(/\s+/g, " ")
 			.trim();
 	},

@@ -1,15 +1,43 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { listen } from "@tauri-apps/api/event";
 import {
+	createYoutubeIframeBridgeHandshake,
 	decideIframeMessageSource,
 	diagnoseBgmObservationFailure,
 	emptyBgmObservationCounters,
+	extractMessageVideoId,
+	extractYoutubeIframeVideoId,
+	YOUTUBE_WIDGET_LISTENING_MESSAGE,
 } from "../lib/bgm-observation-diagnosis";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { listNaiaAssets, toLocalBlobUrl } from "../lib/adk-store";
+import {
+	importWebBgmMusic,
+	isWebBgmImportSupported,
+	removeWebBgmMusic,
+	WebBgmImportError,
+} from "../lib/web-runtime/web-bgm-music";
+import {
+	isMasWebCore,
+	isMobileWebRuntime,
+	isWebMode,
+	usesWebAgentCore,
+} from "../lib/web-runtime/web-assets";
+import { subscribeWebEvent } from "../lib/web-runtime/local-bridge-lifecycle";
+import { subscribeLocalBridgeWebFs } from "../lib/web-runtime/web-fs";
+import { computeBgmVoiceAction } from "../lib/voice-bgm-coordinator";
+import {
+	attachMediaElementToSharedContext,
+	isBroadcastActive,
+	useBroadcastBridge,
+} from "../lib/broadcast-audio-bridge";
 import { t } from "../lib/i18n";
 import { emitAiInterferenceEvent } from "../lib/ai-interference";
+import {
+	controlSpeechActivity,
+	getCurrentSpeechActivityId,
+} from "../lib/chat-service";
 import { loadConfig, saveConfig } from "../lib/config";
 import {
 	addTrackToPlaylist,
@@ -34,21 +62,36 @@ import {
 	type BgmPlaybackSnapshot,
 	type BgmPlaybackStatus,
 } from "../lib/bgm-playback";
+import { recordRadioDjLabEvent } from "../lib/radio-dj-lab-observer";
 import {
+	advanceBgmFallbackPlaybackId,
 	cancelRadioDjRecovery,
+	clearBgmFallbackCandidates,
 	continueRadioDjRecoveryAfterQueueAdvance,
 	getBgmRecentTracks,
+	popNextBgmFallbackCandidate,
 	recordBgmPlayedTrack,
 	recoverRadioDjPlayback,
+	registerBgmFallbackCandidates,
+	searchWebYoutubeCatalog,
+	WEB_YOUTUBE_CATALOG,
 } from "../lib/bgm-skill";
+import {
+	pickYoutubeStartTrack,
+	webCatalogStartTrack,
+	youtubeNeverStarted,
+} from "../lib/bgm-embed";
 import { Logger } from "../lib/logger";
+import { UI_FONT_SCALE_EVENT } from "../lib/ui-font-scale";
 import type { NaiaContextBridge } from "../lib/app-registry";
 import {
 	UI_PREFERENCE_KEYS,
 	patchUiPreferences,
+	useEffectiveLayoutOrientation,
 	useUiPreference,
 } from "../lib/ui-preferences";
-import { type BackgroundMediaType, useAvatarStore } from "../stores/avatar";
+import { useAvatarStore } from "../stores/avatar";
+import { useAppStore } from "../stores/app";
 
 // ── YouTube server ────────────────────────────────────────────────────────────
 
@@ -62,7 +105,53 @@ interface YtVideo {
 	channel: string;
 }
 
+const WEB_YT_SEARCH_TIMEOUT_MS = 8000;
+
 async function ytSearch(query: string): Promise<YtVideo[]> {
+	if (usesWebAgentCore()) {
+		const controller =
+			typeof AbortController === "function" ? new AbortController() : undefined;
+		const timer = controller
+			? setTimeout(() => controller.abort(), WEB_YT_SEARCH_TIMEOUT_MS)
+			: undefined;
+		try {
+			const searchBase = isMasWebCore()
+				? "https://www.naia.land/api/yt/search"
+				: "/api/yt/search";
+			const res = await fetch(
+				`${searchBase}?q=${encodeURIComponent(query)}&max=12`,
+				controller ? { signal: controller.signal } : undefined,
+			);
+			if (res.ok) {
+				const data = (await res.json().catch(() => null)) as {
+					results?: YtVideo[];
+				} | null;
+				if (Array.isArray(data?.results) && data.results.length > 0) {
+					return data.results.map((item) => ({
+						id: item.id,
+						title: item.title,
+						thumbnail:
+							item.thumbnail ??
+							`https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
+						duration: String(item.duration ?? ""),
+						channel: item.channel ?? "YouTube",
+					}));
+				}
+			}
+		} catch {
+			// Fall back to curated offline catalog on network error or timeout.
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
+		}
+		return searchWebYoutubeCatalog(query).map((item) => ({
+			id: item.id,
+			title: item.title,
+			thumbnail:
+				item.thumbnail ?? `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
+			duration: String(item.duration ?? ""),
+			channel: item.channel ?? "YouTube",
+		}));
+	}
 	const base = (await ensureBgmSidecar()) || bgmSidecarBaseUrl();
 	const res = await fetch(
 		`${base}/yt/search?q=${encodeURIComponent(query)}&max=12`,
@@ -252,15 +341,29 @@ function localLibraryTrack(path: string, title: string): BgmLibraryTrack {
 }
 
 const YT_APP_H_KEY = "yt-app-height";
+// YouTube IFrame 치명 onError: 프레임 확정 전이라도 현 세대 것이면 곧장 넘긴다.
+const FATAL_YOUTUBE_ERROR_CODES = new Set(["2", "5", "100", "101", "150"]);
 const YT_APP_H_DEFAULT = 360;
+/** R36: 웹판 "재생 중" 카드가 새 곡 시작 뒤 떠 있는 시간. */
+export const WEB_NOW_PLAYING_CARD_MS = 4_000;
 const YT_APP_H_MIN = 200;
+const DRAWER_HANDLE_DRAG_THRESHOLD_PX = 12;
+
+function maybeAttachLocalAudioToBroadcastContext(audio: HTMLAudioElement | null) {
+	if (!audio || isWebMode()) return;
+	attachMediaElementToSharedContext(audio);
+}
 const YT_APP_H_MAX = 700;
 // Marquee kicks in when track label exceeds this character count
 const MARQUEE_THRESHOLD = 22;
 const PLAYBACK_TIMEOUT_MS = 12_000;
 
 /** Native E2E uses a same-origin fixture; normal Shell runs always use YouTube. */
-function youtubeEmbedUrl(videoId: string, playbackId?: string): string {
+function youtubeEmbedUrl(
+	videoId: string,
+	playbackId?: string,
+	captions = false,
+): string {
 	const fixture = import.meta.env.VITE_NAIA_E2E_BGM_IFRAME_URL?.trim();
 	if (fixture) {
 		const url = new URL(fixture, window.location.origin);
@@ -270,7 +373,10 @@ function youtubeEmbedUrl(videoId: string, playbackId?: string): string {
 	}
 	return (
 		`https://www.youtube-nocookie.com/embed/${videoId}` +
-		`?autoplay=1&enablejsapi=1` +
+		`?autoplay=1&playsinline=1&enablejsapi=1` +
+		// Captions must be requested at load: a later loadModule("captions") is
+		// ignored until the player has started, so the toggle alone showed none.
+		`&cc_load_policy=${captions ? 1 : 0}` +
 		`&origin=${encodeURIComponent(window.location.origin)}` +
 		(playbackId ? `&naiaPlayback=${encodeURIComponent(playbackId)}` : "")
 	);
@@ -284,6 +390,30 @@ function loadAppHeight(): number {
 }
 
 export function BgmPlayer({ naia }: Props) {
+	const captionsEnabled =
+		useUiPreference<boolean>(UI_PREFERENCE_KEYS.youtubeCaptions, false) ===
+		true;
+	const captionsRef = useRef(captionsEnabled);
+	captionsRef.current = captionsEnabled;
+	function applyCaptions(enabled: boolean) {
+		const iframe = document.querySelector(
+			".app-bg-iframe",
+		) as HTMLIFrameElement | null;
+		if (!iframe?.contentWindow) return;
+		try {
+			const origin = new URL(iframe.src, window.location.href).origin;
+			iframe.contentWindow.postMessage(
+				JSON.stringify({
+					event: "command",
+					func: enabled ? "loadModule" : "unloadModule",
+					args: ["captions"],
+				}),
+				origin,
+			);
+		} catch {
+			Logger.warn("BgmPlayer", "Unable to apply captions to iframe");
+		}
+	}
 	const audioRef = useRef<HTMLAudioElement>(null);
 	const playerRef = useRef<HTMLDivElement>(null);
 	const [appPos, setAppPos] = useState<{
@@ -311,12 +441,12 @@ export function BgmPlayer({ naia }: Props) {
 
 	// ── Local BGM ─────────────────────────────────────────────────────────────
 	const setBgmTrackUrl = useAvatarStore((s) => s.setBgmTrackUrl);
+	const bgmVideoUrl = useAvatarStore((s) => s.bgmVideoUrl);
+	const setBgmVideoUrl = useAvatarStore((s) => s.setBgmVideoUrl);
 	const setBackgroundVideoUrl = useAvatarStore((s) => s.setBackgroundVideoUrl);
 	const setBackgroundMediaType = useAvatarStore(
 		(s) => s.setBackgroundMediaType,
 	);
-	const prevBgVideoRef = useRef<string>("");
-	const prevBgMediaRef = useRef<BackgroundMediaType>("");
 	const [localPaths, setLocalPaths] = useState<string[]>([]);
 	const [localNames, setLocalNames] = useState<string[]>([]);
 	const localPathsRef = useRef<string[]>([]);
@@ -340,7 +470,25 @@ export function BgmPlayer({ naia }: Props) {
 		(track: BgmLibraryTrack, index: number, playlistId: string) => void
 	>(() => {});
 
+	// R10: 웹판 로컬 탭은 브라우저 저장소에 올린 파일을 보여 준다. 올리거나
+	// 지우면 이 값을 올려 목록을 다시 읽는다.
+	const [localReload, setLocalReload] = useState(0);
+	useEffect(
+		() =>
+			// FS 전환(브릿지 연결·해제)에도 같은 저장소 목록을 다시 읽는다.
+			subscribeLocalBridgeWebFs(() => setLocalReload((n) => n + 1)),
+		[],
+	);
+	const [localImportBusy, setLocalImportBusy] = useState(false);
+	const [localImportMessage, setLocalImportMessage] = useState<{
+		text: string;
+		error: boolean;
+	} | null>(null);
+	const localFileInputRef = useRef<HTMLInputElement | null>(null);
+	const webLocalImport = usesWebAgentCore() && isWebBgmImportSupported();
+
 	useEffect(() => {
+		void localReload;
 		let disposed = false;
 		listNaiaAssets("bgm-musics").then((paths) => {
 			if (disposed) return;
@@ -360,13 +508,68 @@ export function BgmPlayer({ naia }: Props) {
 			disposed = true;
 			releaseLocalTrack();
 		};
-	}, [releaseLocalTrack]);
+	}, [releaseLocalTrack, localReload]);
+
+	const importLocalFiles = async (files: FileList | null) => {
+		const picked = files ? Array.from(files) : [];
+		if (picked.length === 0) return;
+		setLocalImportBusy(true);
+		setLocalImportMessage(null);
+		let added = 0;
+		let failure: WebBgmImportError["code"] | null = null;
+		for (const file of picked) {
+			try {
+				await importWebBgmMusic(file);
+				added += 1;
+			} catch (error) {
+				failure = error instanceof WebBgmImportError ? error.code : "write_failed";
+				Logger.warn("BgmPlayer", "web bgm import failed", { name: file.name, code: failure });
+			}
+		}
+		setLocalImportBusy(false);
+		if (added > 0) setLocalReload((n) => n + 1);
+		if (failure) {
+			const key =
+				failure === "not_audio"
+					? "bgm.webUploadNotAudio"
+					: failure === "too_large"
+						? "bgm.webUploadTooLarge"
+						: failure === "quota"
+							? "bgm.webUploadQuota"
+							: "bgm.webUploadFailed";
+			setLocalImportMessage({ text: t(key), error: true });
+		} else {
+			setLocalImportMessage({
+				text: t("bgm.webUploadDone").replace("{count}", String(added)),
+				error: false,
+			});
+		}
+	};
+
+	const removeLocalFile = async (path: string) => {
+		try {
+			await removeWebBgmMusic(path);
+		} catch (error) {
+			Logger.warn("BgmPlayer", "web bgm remove failed", { error: String(error) });
+			setLocalImportMessage({ text: t("bgm.webUploadFailed"), error: true });
+		}
+		setLocalReload((n) => n + 1);
+	};
 
 	// ── Playback state (restored from persisted config) ───────────────────────
 	const [source, setSource] = useState<Source>(
 		() => (loadConfig()?.bgmSource as Source | undefined) ?? "youtube",
 	);
 	const [playing, setPlaying] = useState(false); // never auto-play on restore
+	const setBgmPlaying = useAvatarStore((s) => s.setBgmPlaying);
+	const isAvatarSpeaking = useAvatarStore((s) => s.isSpeaking);
+	const wasAvatarSpeakingRef = useRef(isAvatarSpeaking);
+	const pausedForVoiceRef = useRef(false);
+	const duckedForVoiceRef = useRef(false);
+	useEffect(() => {
+		setBgmPlaying(playing ? source : "");
+		return () => setBgmPlaying("");
+	}, [playing, source, setBgmPlaying]);
 	const [volume, setVolume] = useState(() => loadConfig()?.bgmVolume ?? 0.3);
 	const [showYoutubeBackground, setShowYoutubeBackground] = useState(
 		() => loadConfig()?.bgmYoutubeBackgroundVideo ?? true,
@@ -385,16 +588,223 @@ export function BgmPlayer({ naia }: Props) {
 	const [queueVersion, setQueueVersion] = useState(0);
 	const playbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const manuallyStoppedPlaybackRef = useRef<string | null>(null);
+	const lastEndedPlaybackIdRef = useRef<string | null>(null);
+	const keyboardSeekTargetRef = useRef<{ time: number; expiresAt: number } | null>(null);
+	const lastErroredPlaybackIdRef = useRef<string | null>(null);
+	const failedVideoIdsRef = useRef<Set<string>>(new Set());
+	const observedIframeStateRef = useRef<{
+		playbackId: string | null;
+		confirmedVideoId: string | null;
+		hasPlayed: boolean;
+		lastMessageVideoId: string | null;
+		lastMismatchedVideoId: string | null;
+		lastCurrentTime: number | null;
+		lastDuration: number | null;
+		requerySentForPending: boolean;
+	}>({
+		playbackId: null,
+		confirmedVideoId: null,
+		hasPlayed: false,
+		lastMessageVideoId: null,
+		lastMismatchedVideoId: null,
+		lastCurrentTime: null,
+		lastDuration: null,
+		requerySentForPending: false,
+	});
+	const lastConfirmedPlayingTrackRef = useRef<{
+		videoId: string;
+		title: string;
+	} | null>(null);
+	const pendingNullTerminalRef = useRef<{
+		playbackId: string;
+		eventPlaybackId?: string;
+		kind: "error";
+		reason?: string;
+	} | null>(null);
 	const lastProgressObservationRef = useRef<{
 		playbackId?: string;
 		observedAt: number;
 	}>({ observedAt: 0 });
+	const youtubeHandshakeRef = useRef(
+		createYoutubeIframeBridgeHandshake((payload) => {
+			const iframe = document.querySelector(
+				".app-bg-iframe",
+			) as HTMLIFrameElement | null;
+			if (typeof iframe?.contentWindow?.postMessage !== "function") return false;
+			iframe.contentWindow.postMessage(payload, "*");
+			return true;
+		}),
+	);
+
+	function notifyRadioDjBgmEvent(payload: Record<string, unknown>): void {
+		const cfg = loadConfig();
+		if (
+			cfg?.proactiveSpeechProfile !== "personal_radio_dj" ||
+			cfg.proactiveSpeechPermitted !== true
+		) {
+			return;
+		}
+		const activityId = getCurrentSpeechActivityId();
+		const fullPayload = {
+			...(activityId ? { activityId } : {}),
+			...payload,
+		};
+		void controlSpeechActivity(
+			`bgm_event:${JSON.stringify(fullPayload)}`,
+			activityId,
+		);
+	}
 
 	// ── Unified app state ───────────────────────────────────────────────────
 	// appExpanded: the single app is open or closed
 	// appTab: which tab is currently shown in the app (independent of what's playing)
 	const [appExpanded, setAppExpanded] = useState(false);
+	useEffect(() => {
+		const handleBgmToggle = () => setAppExpanded((v) => !v);
+		window.addEventListener("naia:bgm-toggle", handleBgmToggle);
+		return () => {
+			window.removeEventListener("naia:bgm-toggle", handleBgmToggle);
+		};
+	}, []);
 	const [appTab, setAppTab] = useState<AppTab>("youtube");
+	const layoutOrientation = useEffectiveLayoutOrientation();
+	const [mobileAttr, setMobileAttr] = useState(
+		() =>
+			typeof document !== "undefined" &&
+			document.documentElement.dataset.naiaMobile === "true",
+	);
+	const [viewportHeight, setViewportHeight] = useState(() =>
+		typeof window !== "undefined" ? window.innerHeight : 844,
+	);
+	useEffect(() => {
+		const syncMobileAttr = () => {
+			setMobileAttr(document.documentElement.dataset.naiaMobile === "true");
+			setViewportHeight(window.innerHeight);
+		};
+		syncMobileAttr();
+		window.addEventListener("resize", syncMobileAttr);
+		window.addEventListener("orientationchange", syncMobileAttr);
+		return () => {
+			window.removeEventListener("resize", syncMobileAttr);
+			window.removeEventListener("orientationchange", syncMobileAttr);
+		};
+	}, []);
+	const isMobileOrPortrait = mobileAttr || layoutOrientation === "portrait";
+	const isMobileOrPortraitRef = useRef(isMobileOrPortrait);
+	isMobileOrPortraitRef.current = isMobileOrPortrait;
+	const mobileYtSlotRef = useRef<HTMLDivElement | null>(null);
+	const mobileYtDockMode: "panel" | "mini" | null =
+		isMobileOrPortrait && Boolean(bgmVideoUrl)
+			? appExpanded && appTab === "youtube"
+				? "panel"
+				: "mini"
+			: null;
+	const mobilePanelMinHeight = Math.min(460, Math.max(260, viewportHeight - 100));
+	const effectiveYtAppHeight =
+		mobileYtDockMode === "panel"
+			? Math.max(ytAppHeight, mobilePanelMinHeight)
+			: ytAppHeight;
+
+	const broadcastBridge = useBroadcastBridge();
+	const broadcasting = isBroadcastActive(broadcastBridge.state);
+	const broadcastingRef = useRef(broadcasting);
+	broadcastingRef.current = broadcasting;
+	const [broadcastNotice, setBroadcastNotice] = useState<string | null>(null);
+	// R31 — web only: YouTube refused or never started the requested song.
+	const [youtubeNotice, setYoutubeNotice] = useState<string | null>(null);
+	const webStartCheckRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(() => {
+		if (!appExpanded) return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setAppExpanded(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown, { capture: true });
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, { capture: true });
+		};
+	}, [appExpanded]);
+
+	useLayoutEffect(() => {
+		const root = document.documentElement;
+		const clearVars = () => {
+			root.style.removeProperty("--bgm-mobile-yt-top");
+			root.style.removeProperty("--bgm-mobile-yt-left");
+			root.style.removeProperty("--bgm-mobile-yt-width");
+			root.style.removeProperty("--bgm-mobile-yt-height");
+		};
+		if (!mobileYtDockMode) {
+			delete root.dataset.bgmMobileYtDocked;
+			clearVars();
+			return;
+		}
+		root.dataset.bgmMobileYtDocked = mobileYtDockMode;
+		if (mobileYtDockMode !== "panel") {
+			clearVars();
+			return () => {
+				delete root.dataset.bgmMobileYtDocked;
+				clearVars();
+			};
+		}
+		const syncSlotRect = () => {
+			const slot = mobileYtSlotRef.current;
+			if (!slot) return;
+			const rect = slot.getBoundingClientRect();
+			if (rect.width <= 0 || rect.height <= 0) return;
+			root.style.setProperty("--bgm-mobile-yt-top", `${Math.round(rect.top)}px`);
+			root.style.setProperty("--bgm-mobile-yt-left", `${Math.round(rect.left)}px`);
+			root.style.setProperty("--bgm-mobile-yt-width", `${Math.round(rect.width)}px`);
+			root.style.setProperty("--bgm-mobile-yt-height", `${Math.round(rect.height)}px`);
+		};
+		syncSlotRect();
+		const rafId = window.requestAnimationFrame(syncSlotRect);
+		let ro: ResizeObserver | null = null;
+		if (typeof ResizeObserver !== "undefined" && mobileYtSlotRef.current) {
+			ro = new ResizeObserver(syncSlotRect);
+			ro.observe(mobileYtSlotRef.current);
+		}
+		window.addEventListener("resize", syncSlotRect);
+		window.addEventListener("orientationchange", syncSlotRect);
+		return () => {
+			window.cancelAnimationFrame(rafId);
+			ro?.disconnect();
+			window.removeEventListener("resize", syncSlotRect);
+			window.removeEventListener("orientationchange", syncSlotRect);
+			delete root.dataset.bgmMobileYtDocked;
+			clearVars();
+		};
+	}, [
+		mobileYtDockMode,
+		appExpanded,
+		appTab,
+		bgmVideoUrl,
+		effectiveYtAppHeight,
+		appPos,
+		isMobileOrPortrait,
+		youtubeNotice,
+		playing,
+		broadcastNotice,
+		viewportHeight,
+	]);
+
+	useEffect(() => {
+		maybeAttachLocalAudioToBroadcastContext(audioRef.current);
+	}, []);
+
+	useEffect(() => {
+		if (!broadcasting) {
+			setBroadcastNotice(null);
+			return;
+		}
+		if (source === "youtube" && currentYt) {
+			setBroadcastNotice(t("broadcast.bgmYoutubeCopyrightNotice"));
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [broadcasting]);
 
 	const [library, setLibrary] = useState<BgmLibraryState>(() => {
 		// 첫 페인트는 캐시/구 config 로 즉시, 진짜 SoT(샌드박스)는 마운트 효과가 hydrate.
@@ -511,6 +921,91 @@ export function BgmPlayer({ naia }: Props) {
 		}
 	}
 
+	function clearWebStartCheck() {
+		if (!webStartCheckRef.current) return;
+		clearTimeout(webStartCheckRef.current);
+		webStartCheckRef.current = null;
+	}
+
+	function tryWebYoutubeFallback(
+		failed: BgmPlaybackSnapshot,
+		reason: "error" | "timeout",
+	): boolean {
+		if (!usesWebAgentCore()) return false;
+		const nextCandidate = popNextBgmFallbackCandidate(
+			failed.playbackId,
+			failedVideoIdsRef.current,
+		);
+		if (!nextCandidate) return false;
+		Logger.info("BgmPlayer", "auto-falling back to next YouTube candidate", {
+			reason,
+			failedPlaybackId: failed.playbackId,
+			failedVideoId: failed.selected.videoId,
+			nextVideoId: nextCandidate.id,
+			nextTitle: nextCandidate.title,
+		});
+		const nextSnapshot = handleYtSelect(
+			{
+				id: nextCandidate.id,
+				title: nextCandidate.title,
+				thumbnail:
+					nextCandidate.thumbnail ??
+					`https://i.ytimg.com/vi/${nextCandidate.id}/hqdefault.jpg`,
+				duration: String(nextCandidate.duration ?? ""),
+				channel: nextCandidate.channel ?? "",
+			},
+			undefined,
+			{ isFallback: true },
+		);
+		advanceBgmFallbackPlaybackId(failed.playbackId, nextSnapshot.playbackId);
+		return true;
+	}
+
+	// The web controls show ■ while the attempt is pending so it can be canceled.
+	// Playback is confirmed separately by the current iframe.
+	function beginWebStartCheck(playbackId: string) {
+		clearWebStartCheck();
+		setYoutubeNotice(null);
+		webStartCheckRef.current = setTimeout(() => {
+			webStartCheckRef.current = null;
+			const observed = observedIframeStateRef.current;
+			if (
+				!youtubeNeverStarted({
+					checkedPlaybackId: playbackId,
+					currentPlaybackId: bgmPlayback.current()?.playbackId ?? null,
+					observedPlaybackId: observed.playbackId,
+					lastCurrentTime: observed.lastCurrentTime,
+					manuallyStopped: manuallyStoppedPlaybackRef.current === playbackId,
+				})
+			)
+				return;
+			Logger.warn("BgmPlayer", "web YouTube playback never started", {
+				playbackId,
+			});
+			const timedOut = observePlayback("timeout", {
+				playbackId,
+				reason: "youtube_start_timeout",
+			});
+			if (isMobileOrPortraitRef.current) {
+				setPlaying(false);
+				setVideoLive(false);
+				setYoutubeNotice(t("bgm.mobileTapToPlay"));
+				return;
+			}
+			if (timedOut) {
+				failedVideoIdsRef.current.add(timedOut.selected.videoId);
+				if (tryWebYoutubeFallback(timedOut, "timeout")) {
+					return;
+				}
+			}
+			setPlaying(false);
+			setVideoLive(false);
+			setYoutubeNotice(t("bgm.webYoutubeNotPlaying"));
+		}, PLAYBACK_TIMEOUT_MS);
+	}
+
+	useEffect(() => clearWebStartCheck, []);
+
 	function observePlayback(
 		status: Exclude<BgmPlaybackStatus, "requested">,
 		options: {
@@ -539,19 +1034,48 @@ export function BgmPlayer({ naia }: Props) {
 		});
 		if (!next) return null;
 		setPlaybackSnapshot(next);
+		recordRadioDjLabEvent("bgm.playback", {
+			status: next.status,
+			source,
+			track_id: next.selected.videoId,
+			current_time_s: next.currentTime,
+			duration_s: next.duration,
+		});
+		recordRadioDjLabEvent("ui.state", {
+			surface: "bgm_player",
+			state: "playback_status_refreshed",
+			playback_status: next.status,
+		});
 		if (status === "playing") {
+			clearWebStartCheck();
+			clearBgmFallbackCandidates(next.playbackId);
+			setYoutubeNotice(null);
+			if (observedIframeStateRef.current.playbackId === next.playbackId) {
+				observedIframeStateRef.current.hasPlayed = true;
+			}
 			setVideoLive(true);
 		} else if (
 			status === "error" ||
 			status === "ended"
 		) {
+			clearWebStartCheck();
 			setVideoLive(false);
 		}
 		if (status === "playing" && current.status !== "playing") {
+			// The captions module only exists once playback has started.
+			applyCaptions(captionsRef.current);
 			emitAiInterferenceEvent({
 				source: "bgm",
 				action: "music_started",
 				summary: `BGM: internal playback of "${next.selected.title}" is now confirmed playing.`,
+			});
+			notifyRadioDjBgmEvent({
+				kind: "track_playing",
+				playbackId: next.playbackId,
+				sequence: next.sequence,
+				videoId: next.selected.videoId,
+				title: next.selected.title,
+				previousStatus: current.status,
 			});
 		}
 
@@ -586,11 +1110,94 @@ export function BgmPlayer({ naia }: Props) {
 		return next;
 	}
 
+	function resetObservedIframeState(playbackId: string | null = null) {
+		clearPlaybackTimeout();
+		keyboardSeekTargetRef.current = null;
+		observedIframeStateRef.current = {
+			playbackId,
+			confirmedVideoId: null,
+			hasPlayed: false,
+			lastMessageVideoId: null,
+			lastMismatchedVideoId: null,
+			lastCurrentTime: null,
+			lastDuration: null,
+			requerySentForPending: false,
+		};
+		pendingNullTerminalRef.current = null;
+	}
+
+	function isCurrentFrameConfirmed(
+		current: BgmPlaybackSnapshot | null,
+		eventPlaybackId: string | undefined,
+	): boolean {
+		if (
+			!current ||
+			!eventPlaybackId ||
+			current.playbackId !== eventPlaybackId
+		) {
+			return false;
+		}
+		const observed = observedIframeStateRef.current;
+		return (
+			observed.playbackId === current.playbackId &&
+			observed.confirmedVideoId === current.selected.videoId
+		);
+	}
+
+	function queryActiveIframeState(iframe: HTMLIFrameElement | null) {
+		if (typeof iframe?.contentWindow?.postMessage !== "function") return;
+		iframe.contentWindow.postMessage(
+			JSON.stringify({ event: "listening" }),
+			"*",
+		);
+		iframe.contentWindow.postMessage(
+			JSON.stringify({ event: "command", func: "getPlayerState", args: [] }),
+			"*",
+		);
+		iframe.contentWindow.postMessage(
+			JSON.stringify({ event: "command", func: "getVideoData", args: [] }),
+			"*",
+		);
+	}
+
+	function pendTerminalForCurrentGeneration(
+		playbackId: string,
+		eventPlaybackId: string | undefined,
+		reason: string | undefined,
+		iframe: HTMLIFrameElement | null,
+	) {
+		if (observedIframeStateRef.current.playbackId !== playbackId) {
+			beginPlaybackTimeout(playbackId);
+		}
+		pendingNullTerminalRef.current = {
+			playbackId,
+			...(eventPlaybackId !== undefined ? { eventPlaybackId } : {}),
+			kind: "error",
+			reason: reason ?? "youtube_iframe_error",
+		};
+		if (!observedIframeStateRef.current.requerySentForPending) {
+			observedIframeStateRef.current.requerySentForPending = true;
+			queryActiveIframeState(iframe);
+		}
+	}
+
 	function startNextQueuedTrack(
 		reason: "ended" | "error" | "timeout",
 	): boolean {
+		const hasPlayableQueued = bgmPlayback
+			.queue()
+			.some((item) => !failedVideoIdsRef.current.has(item.selected.videoId));
+		if (!hasPlayableQueued) {
+			if (bgmPlayback.queue().length > 0) {
+				bgmPlayback.clearQueue();
+			}
+			return false;
+		}
 		const previousPlaybackId = bgmPlayback.current()?.playbackId;
-		const next = bgmPlayback.advance();
+		let next = bgmPlayback.advance();
+		while (next && failedVideoIdsRef.current.has(next.selected.videoId)) {
+			next = bgmPlayback.advance();
+		}
 		if (!next) return false;
 		if (previousPlaybackId) {
 			continueRadioDjRecoveryAfterQueueAdvance(
@@ -622,9 +1229,47 @@ export function BgmPlayer({ naia }: Props) {
 		failed: BgmPlaybackSnapshot,
 		reason: "error" | "timeout",
 	): void {
-		if (startNextQueuedTrack(reason)) return;
+		const errorReason =
+			failed.reason ??
+			(reason === "timeout" ? "timeout" : "youtube_iframe_error");
+		if (startNextQueuedTrack(reason)) {
+			const nextSnap = bgmPlayback.current();
+			notifyRadioDjBgmEvent({
+				kind: "track_error",
+				playbackId: failed.playbackId,
+				sequence: failed.sequence,
+				previousVideoId: failed.selected.videoId,
+				previousTitle: failed.selected.title,
+				reason: errorReason,
+				continued: true,
+				...(nextSnap && nextSnap.playbackId !== failed.playbackId
+					? {
+							nextPlaybackId: nextSnap.playbackId,
+							nextVideoId: nextSnap.selected.videoId,
+							nextTitle: nextSnap.selected.title,
+						}
+					: {}),
+			});
+			return;
+		}
 		void recoverRadioDjPlayback(failed.playbackId)
 			.then((result) => {
+				notifyRadioDjBgmEvent({
+					kind: "track_error",
+					playbackId: failed.playbackId,
+					sequence: failed.sequence,
+					previousVideoId: failed.selected.videoId,
+					previousTitle: failed.selected.title,
+					reason: errorReason,
+					continued: result.recovered,
+					...(result.recovered
+						? {
+								nextPlaybackId: result.playbackId,
+								nextVideoId: result.selected.id,
+								nextTitle: result.selected.title,
+							}
+						: {}),
+				});
 				if (!result.recovered) return;
 				Logger.info("BgmPlayer", "recovered Radio DJ playback by search", {
 					reason,
@@ -642,33 +1287,139 @@ export function BgmPlayer({ naia }: Props) {
 			});
 	}
 
-	// 12s watchdog: only a diagnostic mark, never an automatic track skip. The
-	// only hard evidence of "this track genuinely failed" is the iframe's own
-	// onError event (handled separately below) or the user's own action — a
-	// missing "playing" message within an arbitrary window is not evidence of
-	// failure, since the message itself (not the playback) can be lost (see
-	// the infoDelivery cross-check above). Blindly skipping on this timer alone
-	// used to jump to an unrelated track while the current one was still
-	// playing fine.
-	// #521 — 관측이 실패했을 때 어느 관문에서 끊겼는지를 남긴다. 설치본에서
-	// 음악이 실제로 들리는데도 timeout 이 나던 문제를 재현 로그 한 줄로
-	// 특정하기 위한 계측이다.
+	function handleObservedTrackEnd(eventPlaybackId: string | undefined) {
+		setPlaying(false);
+		if (
+			eventPlaybackId &&
+			manuallyStoppedPlaybackRef.current === eventPlaybackId
+		) {
+			manuallyStoppedPlaybackRef.current = null;
+			observePlayback("paused", { playbackId: eventPlaybackId });
+			return;
+		}
+		if (
+			eventPlaybackId &&
+			lastEndedPlaybackIdRef.current === eventPlaybackId
+		) {
+			return;
+		}
+		const ended = observePlayback("ended", {
+			playbackId: eventPlaybackId,
+		});
+		if (!ended) return;
+		lastEndedPlaybackIdRef.current = ended.playbackId;
+		pendingNullTerminalRef.current = null;
+		observedIframeStateRef.current.requerySentForPending = false;
+		const continued =
+			startNextQueuedTrack("ended") || playNextRef.current();
+		const nextSnap = bgmPlayback.current();
+		const nextTrack =
+			continued && nextSnap && nextSnap.playbackId !== ended.playbackId
+				? nextSnap.selected
+				: null;
+		notifyRadioDjBgmEvent({
+			kind: "track_ended",
+			playbackId: ended.playbackId,
+			sequence: ended.sequence,
+			previousVideoId: ended.selected.videoId,
+			previousTitle: ended.selected.title,
+			continued,
+			...(nextTrack
+				? {
+						nextPlaybackId: nextSnap?.playbackId,
+						nextVideoId: nextTrack.videoId,
+						nextTitle: nextTrack.title,
+					}
+				: {}),
+		});
+		emitAiInterferenceEvent({
+			source: "bgm",
+			action: "music_ended",
+			summary: continued
+				? `BGM: "${ended.selected.title}" ended; the next queued track is starting now.`
+				: `BGM: "${ended.selected.title}" ended; nothing is queued next.`,
+		});
+	}
+
+	function handleObservedTrackError(
+		eventPlaybackId: string | undefined,
+		reason: string,
+	) {
+		if (
+			eventPlaybackId &&
+			lastErroredPlaybackIdRef.current === eventPlaybackId
+		) {
+			return;
+		}
+		const errored = observePlayback("error", {
+			playbackId: eventPlaybackId,
+			reason,
+		});
+		if (!errored) {
+			setPlaying(false);
+			if (usesWebAgentCore()) {
+				setYoutubeNotice(t("bgm.webYoutubeNotPlaying"));
+			}
+			return;
+		}
+		lastErroredPlaybackIdRef.current = errored.playbackId;
+		pendingNullTerminalRef.current = null;
+		observedIframeStateRef.current.requerySentForPending = false;
+		failedVideoIdsRef.current.add(errored.selected.videoId);
+		if (
+			usesWebAgentCore() &&
+			tryWebYoutubeFallback(errored, "error")
+		) {
+			return;
+		}
+		setPlaying(false);
+		if (usesWebAgentCore()) {
+			setYoutubeNotice(t("bgm.webYoutubeNotPlaying"));
+		}
+		recoverAfterQueueExhausted(errored, "error");
+	}
+
+	// #521 — 관측이 실패했을 때 어느 관문에서 끊겼는지를 남기고, 시간 제한 안에
+	// 현재 프레임 확인도 playing 도 없으면 이 세대를 실패로 확정해 준비된 다음
+	// 후보로 한 번만 넘긴다 (FR-RADIO-DJ.2·16).
 	const observationCountersRef = useRef(emptyBgmObservationCounters());
 
 	function beginPlaybackTimeout(playbackId: string) {
-		clearPlaybackTimeout();
+		if (observedIframeStateRef.current.playbackId !== playbackId) {
+			resetObservedIframeState(playbackId);
+		} else {
+			clearPlaybackTimeout();
+			pendingNullTerminalRef.current = null;
+			observedIframeStateRef.current.requerySentForPending = false;
+		}
 		observationCountersRef.current = emptyBgmObservationCounters();
 		observationCountersRef.current.expectedPlaybackId = playbackId;
 		playbackTimeoutRef.current = setTimeout(() => {
+			playbackTimeoutRef.current = null;
 			const current = bgmPlayback.current();
-			if (current?.playbackId !== playbackId || current.status === "playing")
+			if (
+				!current ||
+				current.playbackId !== playbackId ||
+				current.status === "playing"
+			)
 				return;
+			const pendingTerminal = pendingNullTerminalRef.current;
+			const pendingErrorReason =
+				pendingTerminal &&
+				pendingTerminal.playbackId === playbackId &&
+				(!pendingTerminal.eventPlaybackId ||
+					pendingTerminal.eventPlaybackId === playbackId) &&
+				pendingTerminal.kind === "error"
+					? pendingTerminal.reason ?? "youtube_iframe_error"
+					: null;
+			pendingNullTerminalRef.current = null;
+			observedIframeStateRef.current.requerySentForPending = false;
 			const counters = observationCountersRef.current;
 			counters.activePlaybackId = activeIframePlaybackId();
 			const diagnosis = diagnoseBgmObservationFailure(counters);
 			Logger.warn(
 				"BgmPlayer",
-				`재생 관측 실패 (#521): ${diagnosis.summary}`,
+				`Playback observation failed (#521): ${diagnosis.summary}`,
 				{
 					cause: diagnosis.cause,
 					received: counters.received,
@@ -680,10 +1431,22 @@ export function BgmPlayer({ naia }: Props) {
 					activePlaybackId: counters.activePlaybackId,
 				},
 			);
-			observePlayback("timeout", {
+			if (pendingErrorReason) {
+				handleObservedTrackError(playbackId, pendingErrorReason);
+				return;
+			}
+			setPlaying(false);
+			if (lastErroredPlaybackIdRef.current === playbackId) {
+				return;
+			}
+			const timedOut = observePlayback("timeout", {
 				playbackId,
-				reason: "iframe_playing_not_observed",
+				reason: "timeout",
 			});
+			if (!timedOut) return;
+			lastErroredPlaybackIdRef.current = timedOut.playbackId;
+			failedVideoIdsRef.current.add(timedOut.selected.videoId);
+			recoverAfterQueueExhausted(timedOut, "timeout");
 		}, PLAYBACK_TIMEOUT_MS);
 	}
 
@@ -704,13 +1467,60 @@ export function BgmPlayer({ naia }: Props) {
 		}
 	}
 
-	useEffect(() => () => clearPlaybackTimeout(), []);
+	useEffect(
+		() => () => {
+			resetObservedIframeState(null);
+			youtubeHandshakeRef.current.stop();
+		},
+		[],
+	);
+
+	// #521 — Initiate the YouTube widget `listening` handshake as soon as the
+	// background iframe is mounted/loaded, polling until the player responds.
+	useEffect(() => {
+		if (!bgmVideoUrl) {
+			youtubeHandshakeRef.current.stop();
+			resetObservedIframeState(null);
+			return;
+		}
+		const current = bgmPlayback.current();
+		const currentPlaybackId = current?.playbackId ?? null;
+		if (observedIframeStateRef.current.playbackId !== currentPlaybackId) {
+			resetObservedIframeState(currentPlaybackId);
+			if (
+				currentPlaybackId &&
+				current &&
+				(current.status === "requested" || current.status === "loading")
+			) {
+				beginPlaybackTimeout(currentPlaybackId);
+			}
+		}
+		const iframe = document.querySelector(
+			".app-bg-iframe",
+		) as HTMLIFrameElement | null;
+		const onLoad = () => {
+			youtubeHandshakeRef.current.start();
+		};
+		const onDocumentCaptureLoad = (e: Event) => {
+			const target = e.target as HTMLElement | null;
+			if (target !== iframe && target?.classList?.contains("app-bg-iframe")) {
+				youtubeHandshakeRef.current.start();
+			}
+		};
+		iframe?.addEventListener("load", onLoad);
+		document.addEventListener("load", onDocumentCaptureLoad, true);
+		youtubeHandshakeRef.current.start();
+		return () => {
+			iframe?.removeEventListener("load", onLoad);
+			document.removeEventListener("load", onDocumentCaptureLoad, true);
+			youtubeHandshakeRef.current.stop();
+		};
+	}, [bgmVideoUrl]);
 
 	// ── YouTube IFrame API bridge ──────────────────────────────────────────────
-	// YouTube sends `initialDelivery` when the player finishes loading.
-	// We must reply with `{event:"listening"}` to activate the command bridge,
-	// then immediately sync the current volume. Without this handshake
-	// `setVolume` postMessages are silently ignored by the player.
+	// The host window initiates `{event:"listening",id:1,channel:"widget"}` on
+	// iframe load and subscribes to `onStateChange` and `onError` once the player
+	// responds (#521).
 	useEffect(() => {
 		function onYtMessage(e: MessageEvent) {
 			if (!e.data) return;
@@ -745,22 +1555,79 @@ export function BgmPlayer({ naia }: Props) {
 				const msg = (typeof e.data === "string"
 					? JSON.parse(e.data)
 					: e.data) as Record<string, unknown>;
-				const sourceDecision = decideIframeMessageSource({
-					eventSource: e.source,
-					activeContentWindow: activeIframe.contentWindow,
-					event: String(msg.event ?? ""),
-					info: msg.info ?? msg.data,
-				});
-				if (sourceDecision !== "accept") {
-					observationCountersRef.current.filteredOut++; // #521
-					return;
-				}
-				observationCountersRef.current.received++; // #521
+				const currentForSource = bgmPlayback.current();
 				const eventPlaybackId = activeIframe
 					? (new URL(activeIframe.src, window.location.href).searchParams.get(
 							"naiaPlayback",
 						) ?? undefined)
 					: undefined;
+				const iframeVideoId = extractYoutubeIframeVideoId(activeIframe.src);
+				const observedState = observedIframeStateRef.current;
+				const msgPayload = msg.info ?? msg.data;
+				const msgVideoId =
+					extractMessageVideoId(msgPayload) ?? extractMessageVideoId(msg);
+				const sourceDecision = decideIframeMessageSource({
+					eventSource: e.source,
+					activeContentWindow: activeIframe.contentWindow,
+					event: String(msg.event ?? ""),
+					info: msgPayload,
+					expectedVideoId: currentForSource?.selected.videoId,
+					observedVideoId: observedState.confirmedVideoId,
+					observedPlaybackId: observedState.playbackId,
+					iframeVideoId,
+					expectedPlaybackId: currentForSource?.playbackId,
+					iframePlaybackId: eventPlaybackId,
+				});
+				if (sourceDecision !== "accept") {
+					observationCountersRef.current.filteredOut++; // #521
+					if (
+						msgVideoId &&
+						currentForSource &&
+						msgVideoId !== currentForSource.selected.videoId
+					) {
+						observedIframeStateRef.current.lastMismatchedVideoId = msgVideoId;
+					}
+					if (
+						sourceDecision === "drop_null_terminal" &&
+						currentForSource &&
+						(!eventPlaybackId ||
+							eventPlaybackId === currentForSource.playbackId) &&
+						!msgVideoId &&
+						!isCurrentFrameConfirmed(
+							currentForSource,
+							currentForSource.playbackId,
+						) &&
+						String(msg.event ?? "") === "onError"
+					) {
+						pendTerminalForCurrentGeneration(
+							currentForSource.playbackId,
+							eventPlaybackId,
+							String(msgPayload ?? "youtube_iframe_error"),
+							activeIframe,
+						);
+					}
+					return;
+				}
+				if (
+					msgVideoId &&
+					currentForSource &&
+					msgVideoId !== currentForSource.selected.videoId
+				) {
+					observationCountersRef.current.filteredOut++;
+					observedIframeStateRef.current.lastMismatchedVideoId = msgVideoId;
+					Logger.debug(
+						"BgmPlayer",
+						"ignored iframe message with mismatched videoId",
+						{
+							expectedVideoId: currentForSource.selected.videoId,
+							actualVideoId: msgVideoId,
+							playbackId: currentForSource.playbackId,
+						},
+					);
+					return;
+				}
+				observationCountersRef.current.received++; // #521
+				const newlySubscribed = youtubeHandshakeRef.current.onFirstMessage();
 				const counters = observationCountersRef.current; // #521
 				if (
 					counters.expectedPlaybackId &&
@@ -781,7 +1648,9 @@ export function BgmPlayer({ naia }: Props) {
 				}
 				if (msg.event === "onStateChange") {
 					counters.stateChangeSeen = true; // #521
-					const state = Number(msg.info ?? msg.data);
+					const state = Number(msgPayload);
+					const current = bgmPlayback.current();
+					const confirmed = isCurrentFrameConfirmed(current, eventPlaybackId);
 					if (state === 1) {
 						if (
 							eventPlaybackId &&
@@ -796,12 +1665,25 @@ export function BgmPlayer({ naia }: Props) {
 							setPlaying(false);
 							return;
 						}
+						if (!confirmed) {
+							if (current && current.status !== "playing") {
+								observePlayback("loading", { playbackId: eventPlaybackId });
+							}
+							return;
+						}
 						manuallyStoppedPlaybackRef.current = null;
+						pendingNullTerminalRef.current = null;
+						observedIframeStateRef.current.requerySentForPending = false;
+						observedIframeStateRef.current.hasPlayed = true;
 						setPlaying(true);
 						const observed = observePlayback("playing", {
 							playbackId: eventPlaybackId,
 						});
 						if (observed) {
+							lastConfirmedPlayingTrackRef.current = {
+								videoId: observed.selected.videoId,
+								title: observed.selected.title,
+							};
 							const persist = recordBgmPlayedTrack({
 								id: observed.selected.videoId,
 								title: observed.selected.title,
@@ -814,48 +1696,46 @@ export function BgmPlayer({ naia }: Props) {
 							void persist;
 						}
 					} else if (state === 2) {
+						if (!confirmed) return;
 						setPlaying(false);
 						observePlayback("paused", { playbackId: eventPlaybackId });
 					} else if (state === 0) {
-						setPlaying(false);
-						if (
-							eventPlaybackId &&
-							manuallyStoppedPlaybackRef.current === eventPlaybackId
-						) {
-							manuallyStoppedPlaybackRef.current = null;
-							observePlayback("paused", { playbackId: eventPlaybackId });
+						if (!confirmed || !observedIframeStateRef.current.hasPlayed) {
+							counters.filteredOut++;
 							return;
 						}
-						const ended = observePlayback("ended", {
-							playbackId: eventPlaybackId,
-						});
-						if (!ended) return;
-						const continued =
-							startNextQueuedTrack("ended") || playNextRef.current();
-						// Notify the agent the moment a track genuinely ends (not on a
-						// timer — this is the real onStateChange ENDED event), the same
-						// way a new track start already does via "music_changed". Without
-						// this, the agent only learns a track ended by passively noticing
-						// stale bgm context on some later, unrelated turn — it never gets
-						// an active cue to comment or queue the next song right now.
-						emitAiInterferenceEvent({
-							source: "bgm",
-							action: "music_ended",
-							summary: continued
-								? `BGM: "${ended.selected.title}" ended; the next queued track is starting now.`
-								: `BGM: "${ended.selected.title}" ended; nothing is queued next.`,
-						});
+						handleObservedTrackEnd(eventPlaybackId);
 					} else if (state === -1 || state === 3) {
-						observePlayback("loading", { playbackId: eventPlaybackId });
+						if (current?.status !== "playing") {
+							observePlayback("loading", { playbackId: eventPlaybackId });
+						}
 					}
-				} else if (msg.event === "infoDelivery") {
-					counters.infoDeliverySeen = true; // #521
+				} else if (
+					msg.event === "infoDelivery" ||
+					msg.event === "initialDelivery"
+				) {
+					if (msg.event === "initialDelivery") {
+						const beforeReady = bgmPlayback.current();
+						if (beforeReady?.status !== "playing") {
+							observePlayback("loading", { playbackId: eventPlaybackId });
+						}
+					} else {
+						counters.infoDeliverySeen = true; // #521
+					}
 					const info = msg.info;
 					if (info && typeof info === "object") {
-						const currentTime = Number(
-							(info as Record<string, unknown>).currentTime,
-						);
-						const duration = Number((info as Record<string, unknown>).duration);
+						const infoRecord = info as Record<string, unknown>;
+						const currentTime = Number(infoRecord.currentTime);
+						const duration = Number(infoRecord.duration);
+						const rawPlayerState = infoRecord.playerState;
+						const playerState =
+							typeof rawPlayerState === "number"
+								? rawPlayerState
+								: Number.NaN;
+						const videoData =
+							infoRecord.videoData && typeof infoRecord.videoData === "object"
+								? (infoRecord.videoData as Record<string, unknown>)
+								: null;
 						const current = bgmPlayback.current();
 						const isSamePlayback =
 							!!current?.playbackId && current.playbackId === eventPlaybackId;
@@ -864,75 +1744,204 @@ export function BgmPlayer({ naia }: Props) {
 							manuallyStoppedPlaybackRef.current === eventPlaybackId
 						)
 							return;
-						// The iframe bridge can lose the onStateChange "playing" (state=1)
-						// message after a src swap (WebView2 handshake loss — see
-						// sendYtCmd's re-listen comment) even though audio is genuinely
-						// playing. infoDelivery's currentTime is an independent signal —
-						// real progress on the active playback id is itself proof of
-						// playback — so it can also promote out of requested/loading
-						// without waiting for the (possibly lost) onStateChange event.
-						// This is what keeps beginPlaybackTimeout's 12s watchdog from
-						// skipping a track that is actually playing fine.
-						const canObservePlaying =
+						if (
 							isSamePlayback &&
-							(current.status === "playing" ||
-								((current.status === "requested" ||
-									current.status === "loading" ||
-									current.status === "timeout") &&
+							current &&
+							observedIframeStateRef.current.playbackId !== current.playbackId
+						) {
+							beginPlaybackTimeout(current.playbackId);
+						}
+						if (videoData && isSamePlayback && current) {
+							const vdId = extractMessageVideoId(info) ?? "";
+							if (vdId) {
+								if (vdId !== current.selected.videoId) {
+									counters.filteredOut++;
+									observedIframeStateRef.current.lastMismatchedVideoId = vdId;
+									return;
+								}
+								if (observedIframeStateRef.current.confirmedVideoId !== vdId) {
+									observedIframeStateRef.current.confirmedVideoId = vdId;
+								}
+								observedIframeStateRef.current.lastMessageVideoId = vdId;
+							}
+						}
+						if (isSamePlayback && current) {
+							if (Number.isFinite(currentTime) && currentTime >= 0) {
+								observedIframeStateRef.current.lastCurrentTime = currentTime;
+								const target = keyboardSeekTargetRef.current;
+								if (target && (Math.abs(currentTime - target.time) <= 1 || Date.now() >= target.expiresAt)) {
+									keyboardSeekTargetRef.current = null;
+								}
+							}
+							if (Number.isFinite(duration) && duration > 0) {
+								observedIframeStateRef.current.lastDuration = duration;
+							}
+							const confirmed = isCurrentFrameConfirmed(
+								current,
+								eventPlaybackId,
+							);
+							if (confirmed) {
+								observedIframeStateRef.current.lastMessageVideoId =
+									current.selected.videoId;
+								if (
+									playerState !== 0 &&
 									Number.isFinite(currentTime) &&
-									currentTime > 0));
-						if (canObservePlaying) {
-							// The BUTTON state must follow this independent progress signal
-							// too: with onStateChange(1) lost, audio played while the button
-							// still showed "play", so clicking re-sent playVideo and the
-							// video could never be paused (#457 — "정지되지 않음").
-							setPlaying(true);
-							const now = Date.now();
-							const lastProgress = lastProgressObservationRef.current;
-							if (
-								lastProgress.playbackId === eventPlaybackId &&
-								now - lastProgress.observedAt < 1_000
-							)
+									currentTime > 0
+								) {
+									observedIframeStateRef.current.hasPlayed = true;
+								}
+								const pendingTerminal = pendingNullTerminalRef.current;
+								if (
+									pendingTerminal &&
+									pendingTerminal.playbackId === current.playbackId &&
+									(!pendingTerminal.eventPlaybackId ||
+										pendingTerminal.eventPlaybackId === current.playbackId)
+								) {
+									pendingNullTerminalRef.current = null;
+									observedIframeStateRef.current.requerySentForPending = false;
+									handleObservedTrackError(
+										eventPlaybackId,
+										pendingTerminal.reason ?? "youtube_iframe_error",
+									);
+									return;
+								}
+							}
+							if (playerState === 0) {
+								if (confirmed && observedIframeStateRef.current.hasPlayed) {
+									counters.stateChangeSeen = true;
+									handleObservedTrackEnd(eventPlaybackId);
+									return;
+								}
+								counters.filteredOut++;
 								return;
-							lastProgressObservationRef.current = {
-								playbackId: eventPlaybackId,
-								observedAt: now,
-							};
-							observePlayback("playing", {
-								playbackId: eventPlaybackId,
-								...(Number.isFinite(currentTime) && currentTime >= 0
-									? { currentTime }
-									: {}),
-								...(Number.isFinite(duration) && duration >= 0
-									? { duration }
-									: {}),
-							});
+							}
+							const canObservePlaying =
+								confirmed &&
+								playerState !== 0 &&
+								(current.status === "playing" ||
+									playerState === 1 ||
+									((current.status === "requested" ||
+										current.status === "loading" ||
+										current.status === "timeout") &&
+										Number.isNaN(playerState) &&
+										Number.isFinite(currentTime) &&
+										currentTime > 0));
+							if (canObservePlaying) {
+								pendingNullTerminalRef.current = null;
+								observedIframeStateRef.current.requerySentForPending = false;
+								observedIframeStateRef.current.hasPlayed = true;
+								setPlaying(true);
+								const now = Date.now();
+								const lastProgress = lastProgressObservationRef.current;
+								const wasPlaying = current.status === "playing";
+								if (
+									wasPlaying &&
+									lastProgress.playbackId === eventPlaybackId &&
+									now - lastProgress.observedAt < 1_000
+								)
+									return;
+								lastProgressObservationRef.current = {
+									playbackId: eventPlaybackId,
+									observedAt: now,
+								};
+								const observed = observePlayback("playing", {
+									playbackId: eventPlaybackId,
+									...(Number.isFinite(currentTime) && currentTime >= 0
+										? { currentTime }
+										: {}),
+									...(Number.isFinite(duration) && duration >= 0
+										? { duration }
+										: {}),
+								});
+								if (observed && !wasPlaying) {
+									lastConfirmedPlayingTrackRef.current = {
+										videoId: observed.selected.videoId,
+										title: observed.selected.title,
+									};
+									const persist = recordBgmPlayedTrack({
+										id: observed.selected.videoId,
+										title: observed.selected.title,
+									});
+									const recorded = bgmLibraryCache();
+									if (recorded) {
+										libraryRef.current = recorded;
+										setLibrary(recorded);
+									}
+									void persist;
+								}
+							} else if (confirmed && playerState === 2) {
+								setPlaying(false);
+								observePlayback("paused", { playbackId: eventPlaybackId });
+							} else if (
+								confirmed &&
+								(playerState === -1 || playerState === 3) &&
+								current.status === "requested"
+							) {
+								observePlayback("loading", { playbackId: eventPlaybackId });
+							} else if (
+								!confirmed &&
+								current.status !== "playing" &&
+								(playerState === 1 ||
+									(Number.isFinite(currentTime) && currentTime > 0))
+							) {
+								observePlayback("loading", { playbackId: eventPlaybackId });
+							}
 						}
 					}
 				} else if (msg.event === "onError") {
-					setPlaying(false);
-					const errored = observePlayback("error", {
-						playbackId: eventPlaybackId,
-						reason: String(msg.info ?? msg.data ?? "youtube_iframe_error"),
-					});
-					if (!errored) return;
-					recoverAfterQueueExhausted(errored, "error");
+					const current = bgmPlayback.current();
+					const reason = String(msgPayload ?? "youtube_iframe_error");
+					if (!isCurrentFrameConfirmed(current, eventPlaybackId)) {
+						if (
+							eventPlaybackId &&
+							current &&
+							eventPlaybackId !== current.playbackId
+						) {
+							counters.filteredOut++;
+							return;
+						}
+						if (
+							current &&
+							!msgVideoId &&
+							(!eventPlaybackId || eventPlaybackId === current.playbackId)
+						) {
+							// 치명 onError(2/5/100/101/150)는 프레임 확정 전이라도 현 세대 것이면
+							// 곧장 다음 곡으로 넘긴다. 대기만 하면 상단 바가 currentTime 0에 고착된다.
+							if (FATAL_YOUTUBE_ERROR_CODES.has(reason)) {
+								handleObservedTrackError(eventPlaybackId, reason);
+								return;
+							}
+							pendTerminalForCurrentGeneration(
+								current.playbackId,
+								eventPlaybackId,
+								reason,
+								activeIframe,
+							);
+						}
+						return;
+					}
+					handleObservedTrackError(eventPlaybackId, reason);
 				}
-				if (msg.event === "initialDelivery" || msg.event === "onReady") {
-					observePlayback("loading", { playbackId: eventPlaybackId });
+				if (
+					msg.event === "initialDelivery" ||
+					msg.event === "onReady" ||
+					newlySubscribed
+				) {
 					const iframe = document.querySelector(
 						".app-bg-iframe",
 					) as HTMLIFrameElement | null;
-					if (!iframe?.contentWindow) return;
-					iframe.contentWindow.postMessage(
-						JSON.stringify({ event: "listening" }),
-						"*",
-					);
+					if (typeof iframe?.contentWindow?.postMessage !== "function") return;
+					applyCaptions(captionsRef.current);
 					const current = bgmPlayback.current();
 					if (
-						current && current.playbackId === eventPlaybackId &&
-						["requested", "loading", "timeout"].includes(current.status)
+						current &&
+						current.playbackId === eventPlaybackId &&
+						["requested", "loading", "timeout"].includes(current.status) &&
+						manuallyStoppedPlaybackRef.current !== eventPlaybackId
 					) {
+						if (msg.event === "onReady" && current.status === "requested") {
+							observePlayback("loading", { playbackId: eventPlaybackId });
+						}
 						iframe.contentWindow.postMessage(
 							JSON.stringify({ event: "command", func: "playVideo", args: [] }),
 							"*",
@@ -966,11 +1975,12 @@ export function BgmPlayer({ naia }: Props) {
 				".app-bg-iframe",
 			) as HTMLIFrameElement | null;
 			if (iframe?.contentWindow) {
-				// Re-send listening before each command in case bridge was reset
-				iframe.contentWindow.postMessage(
-					JSON.stringify({ event: "listening" }),
-					"*",
-				);
+				if (!youtubeHandshakeRef.current.isSubscribed()) {
+					iframe.contentWindow.postMessage(
+						YOUTUBE_WIDGET_LISTENING_MESSAGE,
+						"*",
+					);
+				}
 				iframe.contentWindow.postMessage(
 					JSON.stringify({
 						event: "command",
@@ -989,6 +1999,39 @@ export function BgmPlayer({ naia }: Props) {
 	useEffect(() => {
 		currentYtRef.current = currentYt;
 	}, [currentYt]);
+
+	const settingsOpen = useAppStore((state) => state.activeApp === "settings");
+	const [nowPlayingCardShown, setNowPlayingCardShown] = useState(false);
+	const [nowPlayingCardHovered, setNowPlayingCardHovered] = useState(false);
+	const [nowPlayingCardFocused, setNowPlayingCardFocused] = useState(false);
+	const nowPlayingCardKey =
+		usesWebAgentCore() &&
+		playing &&
+		source === "youtube" &&
+		playbackSnapshot?.status === "playing"
+			? currentYt?.id
+			: undefined;
+	useEffect(() => {
+		if (nowPlayingCardKey) {
+			Logger.debug("BgmPlayer", "Showing web Now Playing card", {
+				videoId: nowPlayingCardKey,
+			});
+		}
+		setNowPlayingCardShown(Boolean(nowPlayingCardKey));
+	}, [nowPlayingCardKey]);
+	useEffect(() => {
+		if (nowPlayingCardKey && !settingsOpen) return;
+		setNowPlayingCardHovered(false);
+		setNowPlayingCardFocused(false);
+	}, [nowPlayingCardKey, settingsOpen]);
+	useEffect(() => {
+		if (!nowPlayingCardShown || nowPlayingCardHovered || nowPlayingCardFocused) return;
+		const timer = setTimeout(
+			() => setNowPlayingCardShown(false),
+			WEB_NOW_PLAYING_CARD_MS,
+		);
+		return () => clearTimeout(timer);
+	}, [nowPlayingCardShown, nowPlayingCardHovered, nowPlayingCardFocused, nowPlayingCardKey]);
 
 	useEffect(() => {
 		const handleBgmEvent = (e: { payload: string }) => {
@@ -1034,14 +2077,13 @@ export function BgmPlayer({ naia }: Props) {
 					setQueueVersion((version) => version + 1);
 				} else if (msg.type === "bgm_youtube_stop") {
 					cancelRadioDjRecovery();
+					clearBgmFallbackCandidates();
+					youtubeHandshakeRef.current.stop();
 					releaseLocalTrack();
 					setPlaying(false);
-					if (useAvatarStore.getState().backgroundMediaType === "iframe") {
-						setBackgroundVideoUrl(prevBgVideoRef.current);
-						setBackgroundMediaType(prevBgMediaRef.current);
-					}
-					prevBgVideoRef.current = "";
-					prevBgMediaRef.current = "";
+					resetObservedIframeState(null);
+					lastConfirmedPlayingTrackRef.current = null;
+					setBgmVideoUrl("");
 					bgmPlayback.clearQueue();
 					observePlayback("ended");
 					setPlaybackSnapshot(bgmPlayback.current());
@@ -1076,11 +2118,22 @@ export function BgmPlayer({ naia }: Props) {
 						JSON.stringify({ event: "command", func: "pauseVideo", args: [] }),
 						"*",
 					);
+					if (usesWebAgentCore()) {
+						clearWebStartCheck();
+						setPlaying(false);
+						observePlayback("paused");
+					}
 				} else if (msg.type === "bgm_youtube_resume") {
 					const iframe = document.querySelector(
 						".app-bg-iframe",
 					) as HTMLIFrameElement | null;
-					if (!iframe && currentYtRef.current) {
+					const current = bgmPlayback.current();
+					if (
+						currentYtRef.current &&
+						(!iframe ||
+							(usesWebAgentCore() &&
+								(current?.status === "timeout" || current?.status === "error")))
+					) {
 						handleYtSelect(currentYtRef.current);
 					} else {
 						// Same deliberate-resume latch clear as the button path (#614).
@@ -1089,9 +2142,18 @@ export function BgmPlayer({ naia }: Props) {
 							JSON.stringify({ event: "command", func: "playVideo", args: [] }),
 							"*",
 						);
+						if (
+							usesWebAgentCore() &&
+							iframe?.contentWindow &&
+							current
+						) {
+							beginWebResume(current);
+						}
 					}
 				} else if (msg.type === "bgm_youtube_next") {
-					playNextRef.current();
+					if (!startNextQueuedTrack("ended")) {
+						playNextRef.current();
+					}
 				} else if (msg.type === "bgm_youtube_prev") {
 					playPrevRef.current();
 				} else if (msg.type === "bgm_playlist_create") {
@@ -1123,7 +2185,10 @@ export function BgmPlayer({ naia }: Props) {
 					if ((msg.type === "bgm_library_like_add" && !liked) || (msg.type === "bgm_library_like_remove" && liked)) updateLibrary((state) => toggleBgmLike(state, ytVideoToLibraryTrack(video)));
 				} else if (msg.type === "bgm_youtube_volume") {
 					const val = Number(msg.volume ?? 0.5);
-					if (val >= 0 && val <= 1) setVolume(val);
+					if (val >= 0 && val <= 1) {
+						setVolume(val);
+						recordRadioDjLabEvent("bgm.volume", { volume: val });
+					}
 				}
 			} catch (err) {
 				Logger.error("BgmPlayer", "BGM event parse error", {
@@ -1133,11 +2198,18 @@ export function BgmPlayer({ naia }: Props) {
 		};
 		// bgm_command is the Shell-owned path. Keep agent_response for native
 		// Rust/legacy producers during the compatibility period.
+		// [R6-H7] In MAS / desktop local-bridge mode, Tauri listen() does not receive
+		// in-app emitWebEvent("agent_response", ...), so subscribe to the web event bus
+		// alongside Tauri listen() and clean up both unsubscribers on unmount.
 		const unlistenPs = [
 			listen<string>("bgm_command", handleBgmEvent),
 			listen<string>("agent_response", handleBgmEvent),
 		];
+		const unsubWebAgentResponse = !isWebMode()
+			? subscribeWebEvent<string>("agent_response", handleBgmEvent)
+			: null;
 		return () => {
+			unsubWebAgentResponse?.();
 			Promise.all(unlistenPs).then((unlisteners) => {
 				for (const unlisten of unlisteners) unlisten();
 			});
@@ -1147,20 +2219,56 @@ export function BgmPlayer({ naia }: Props) {
 
 	// ── App anchor position ─────────────────────────────────────────────────
 	// appPos is always calculated so the portal stays in DOM for CSS animation.
+	// FR-UI-FONT-SCALE.3: 가로·세로 모두 창 안으로 가두고, 창 크기나 글자 배율이
+	// 바뀌면(음악 막대 폭·높이가 달라진다) 다시 잰다.
 	useEffect(() => {
-		if (!playerRef.current) {
-			setAppPos(null);
-			return;
-		}
-		const rect = playerRef.current.getBoundingClientRect();
-		// CSS .bgm-yt-app 의 width(380px)와 반드시 같은 값 — 어긋나면 우측 정렬 계산이 밀린다.
-		const APP_W = Math.min(380, window.innerWidth - 16);
-		// Right-align app to player's right edge, clamp so it doesn't overflow screen
-		const safeLeft = Math.max(
-			8,
-			Math.min(rect.right - APP_W, window.innerWidth - APP_W - 8),
-		);
-		setAppPos({ top: rect.bottom + 4, left: safeLeft });
+		const updateAppPos = () => {
+			if (!playerRef.current) {
+				setAppPos(null);
+				return;
+			}
+			const rect = playerRef.current.getBoundingClientRect();
+			// CSS .bgm-yt-app 의 width(380px)와 반드시 같은 값 — 어긋나면 우측 정렬 계산이 밀린다.
+			const APP_W = Math.min(380, Math.max(240, window.innerWidth - 16));
+			// Right-align app to player's right edge, clamp so it doesn't overflow screen
+			const maxLeft = Math.max(8, window.innerWidth - APP_W - 8);
+			const safeLeft = Math.max(8, Math.min(rect.right - APP_W, maxLeft));
+
+			const trigger = document.querySelector<HTMLElement>(
+				".web-mobile-menu-trigger",
+			);
+			let triggerBottom = 0;
+			if (trigger) {
+				const style = getComputedStyle(trigger);
+				const r = trigger.getBoundingClientRect();
+				if (
+					style.display !== "none" &&
+					style.visibility !== "hidden" &&
+					r.width > 0 &&
+					r.height > 0
+				) {
+					triggerBottom = Math.ceil(r.bottom);
+				}
+			}
+
+			let top = rect.bottom + 4;
+			if (triggerBottom > 0) {
+				top = Math.max(top, triggerBottom + 8);
+			} else if (rect.bottom <= 0 && window.innerWidth <= 600) {
+				top = Math.max(top, 56);
+			}
+
+			setAppPos({ top, left: safeLeft });
+		};
+
+		updateAppPos();
+		if (!appExpanded) return;
+		window.addEventListener("resize", updateAppPos);
+		window.addEventListener(UI_FONT_SCALE_EVENT, updateAppPos);
+		return () => {
+				window.removeEventListener("resize", updateAppPos);
+			window.removeEventListener(UI_FONT_SCALE_EVENT, updateAppPos);
+		};
 	}, [appExpanded, ytAppHeight]);
 
 	// ── BGM state persistence ─────────────────────────────────────────────────
@@ -1246,26 +2354,54 @@ export function BgmPlayer({ naia }: Props) {
 				playbackId: pending.playbackId,
 				status: pending.status,
 			});
+			const catalogItem =
+				usesWebAgentCore()
+					? searchWebYoutubeCatalog(pending.selected.videoId)[0]
+					: undefined;
 			const video: YtVideo = {
 				id: pending.selected.videoId,
-				title: pending.selected.title,
-				thumbnail: "",
-				duration: "",
-				channel: "",
+				title: pending.selected.title || catalogItem?.title || "",
+				thumbnail:
+					catalogItem?.thumbnail ||
+					(usesWebAgentCore()
+						? `https://i.ytimg.com/vi/${pending.selected.videoId}/hqdefault.jpg`
+						: ""),
+				duration: String(catalogItem?.duration ?? ""),
+				channel: catalogItem?.channel ?? "",
 			};
 			setPlaybackSnapshot(pending);
 			setCurrentYt(video);
 			lastYtRef.current = video;
 			setSource("youtube");
-			setPlaying(false);
-			if (pending.status === "requested" || pending.status === "loading") {
-				beginPlaybackTimeout(pending.playbackId);
+			if (usesWebAgentCore()) {
+				const shouldPlay = pending.status !== "paused";
+				setPlaying(shouldPlay);
+				setVideoLive(pending.status === "playing");
+				if (pending.status === "requested" || pending.status === "loading") {
+					resetObservedIframeState(pending.playbackId);
+					beginWebStartCheck(pending.playbackId);
+				}
+			} else {
+				setPlaying(false);
+				if (pending.status === "requested" || pending.status === "loading") {
+					beginPlaybackTimeout(pending.playbackId);
+				}
+				setVideoLive(pending.status === "playing");
 			}
-			setBackgroundVideoUrl(
-				youtubeEmbedUrl(pending.selected.videoId, pending.playbackId),
+			setBgmVideoUrl(
+				youtubeEmbedUrl(
+					pending.selected.videoId,
+					pending.playbackId,
+					captionsRef.current,
+				),
 			);
-			setBackgroundMediaType("iframe");
-			setVideoLive(pending.status === "playing");
+			setBackgroundVideoUrl(
+				youtubeEmbedUrl(
+					pending.selected.videoId,
+					pending.playbackId,
+					captionsRef.current,
+				),
+			);
 			return;
 		}
 		const cfg = loadConfig();
@@ -1299,6 +2435,16 @@ export function BgmPlayer({ naia }: Props) {
 							? (currentYt?.title ?? null)
 							: null
 						: (localNames[localIndex] ?? null),
+				pendingVideoId: observed.pendingTrack?.videoId ?? null,
+				pendingTitle:
+					source === "youtube"
+						? (observed.pendingTrack?.title ?? null)
+						: null,
+				playbackConfirmationState: observed.announceTrack
+					? "confirmed"
+					: observed.pendingTrack
+						? "confirming"
+						: "idle",
 				currentChannel: observed.announceTrack
 					? (currentYt?.channel ?? null)
 					: null,
@@ -1352,45 +2498,86 @@ export function BgmPlayer({ naia }: Props) {
 
 	// ── Playback helpers ──────────────────────────────────────────────────────
 
-	function handleYtSelect(video: YtVideo, requestedPlaybackId?: string) {
-		if (!requestedPlaybackId) cancelRadioDjRecovery();
+	function handleYtSelect(
+		video: YtVideo,
+		requestedPlaybackId?: string,
+		options?: { isFallback?: boolean; fallbackCandidates?: readonly YtVideo[] },
+	): BgmPlaybackSnapshot {
+		if (broadcastingRef.current) {
+			setBroadcastNotice(t("broadcast.bgmYoutubeCopyrightNotice"));
+		} else {
+			setBroadcastNotice(null);
+		}
+		if (!requestedPlaybackId && !options?.isFallback) {
+			cancelRadioDjRecovery();
+			clearBgmFallbackCandidates();
+			failedVideoIdsRef.current.delete(video.id);
+		}
 		releaseLocalTrack();
+		const catalogItem =
+			usesWebAgentCore()
+				? searchWebYoutubeCatalog(video.id)[0]
+				: undefined;
+		const resolvedVideo: YtVideo = {
+			...video,
+			title: video.title || catalogItem?.title || "",
+			thumbnail:
+				video.thumbnail ||
+				catalogItem?.thumbnail ||
+				(usesWebAgentCore()
+					? `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`
+					: ""),
+			duration: String(video.duration || catalogItem?.duration || ""),
+			channel: video.channel || catalogItem?.channel || "",
+		};
 		const current = bgmPlayback.current();
 		const snapshot =
 			requestedPlaybackId && current?.playbackId === requestedPlaybackId
 				? current
-				: bgmPlayback.request({ videoId: video.id, title: video.title });
+				: bgmPlayback.request({
+						videoId: resolvedVideo.id,
+						title: resolvedVideo.title,
+					});
+		if (!requestedPlaybackId && !options?.isFallback && options?.fallbackCandidates?.length) {
+			registerBgmFallbackCandidates(
+				snapshot.playbackId,
+				resolvedVideo.id,
+				options.fallbackCandidates,
+			);
+		}
+		resetObservedIframeState(snapshot.playbackId);
 		setPlaybackSnapshot(snapshot);
-		beginPlaybackTimeout(snapshot.playbackId);
-		setCurrentYt(video);
-		lastYtRef.current = video;
+		if (usesWebAgentCore()) {
+			beginWebStartCheck(snapshot.playbackId);
+		} else {
+			beginPlaybackTimeout(snapshot.playbackId);
+		}
+		setCurrentYt(resolvedVideo);
+		lastYtRef.current = resolvedVideo;
 		setSource("youtube");
-		// Reflect the user's autoplay intent immediately in the controls and in
-		// the checked background surface. Agent truth remains observation-gated.
+		// Let the controls cancel a pending attempt. The web background waits for playback.
 		setPlaying(true);
-		setVideoLive(true);
+		setVideoLive(!usesWebAgentCore());
 		emitAiInterferenceEvent({
 			source: "bgm",
 			action: "music_requested",
 			summary: "BGM: internal YouTube playback was requested; it is not playing until a later music_started event confirms it.",
 		});
 
-		if (!prevBgVideoRef.current && prevBgMediaRef.current === "") {
-			const { backgroundVideoUrl: curUrl, backgroundMediaType: curType } =
-				useAvatarStore.getState();
-			if (curType !== "iframe") {
-				prevBgVideoRef.current = curUrl;
-				prevBgMediaRef.current = curType;
-			}
-		}
 		// The playback id makes the URL and React iframe key unique. Selecting the
 		// same video again must create a fresh player instead of a Zustand no-op.
-		const embedUrl = youtubeEmbedUrl(video.id, snapshot.playbackId);
+		const embedUrl = youtubeEmbedUrl(
+			resolvedVideo.id,
+			snapshot.playbackId,
+			captionsRef.current,
+		);
+		setBgmVideoUrl(embedUrl);
 		setBackgroundVideoUrl(embedUrl);
 		setBackgroundMediaType("iframe");
+		return snapshot;
 	}
 
-	function sendYtCmd(func: string) {
+	function sendYtCmd(func: string, args: (number | boolean)[] = []) {
 		const iframe = document.querySelector(
 			".app-bg-iframe",
 		) as HTMLIFrameElement | null;
@@ -1402,29 +2589,165 @@ export function BgmPlayer({ naia }: Props) {
 			"*",
 		);
 		iframe.contentWindow.postMessage(
-			JSON.stringify({ event: "command", func, args: [] }),
+			JSON.stringify({ event: "command", func, args }),
 			"*",
 		);
 		return true;
 	}
 
+	// Coordinate YouTube & local BGM with avatar/TTS speaking:
+	// - Mobile: pause during voice to prevent OS audio-focus conflict, then resume.
+	// - Desktop: duck volume during voice, then restore userVolume (and resume
+	//   YouTube iframe if the browser/OS paused it during TTS, #900).
+	// - Always respect manual stop latch (`manuallyStoppedPlaybackRef`).
+	useEffect(() => {
+		const wasSpeaking = wasAvatarSpeakingRef.current;
+		wasAvatarSpeakingRef.current = isAvatarSpeaking;
+		if (!isAvatarSpeaking && !wasSpeaking) return;
+
+		const isMobile = isMobileWebRuntime();
+		const manuallyStopped = manuallyStoppedPlaybackRef.current !== null;
+		const decision = computeBgmVoiceAction({
+			isPlaying: playing,
+			manuallyStopped,
+			userVolume: volumeRef.current,
+			isAvatarSpeaking,
+			isVoiceListening: false,
+			isMobile,
+			wasPausedForVoice: pausedForVoiceRef.current,
+			wasDuckedForVoice: duckedForVoiceRef.current,
+		});
+
+		if (decision.action === "pause_for_voice") {
+			pausedForVoiceRef.current = true;
+			duckedForVoiceRef.current = false;
+			if (source === "youtube") {
+				sendYtCmd("pauseVideo");
+			} else {
+				audioRef.current?.pause();
+			}
+			return;
+		}
+
+		if (decision.action === "duck") {
+			duckedForVoiceRef.current = true;
+			pausedForVoiceRef.current = false;
+			if (source === "youtube") {
+				sendYtCmd("setVolume", [Math.round(decision.targetVolume * 100)]);
+			} else if (audioRef.current) {
+				audioRef.current.volume = decision.targetVolume;
+			}
+			return;
+		}
+
+		if (decision.action === "resume_after_voice") {
+			pausedForVoiceRef.current = false;
+			if (source === "youtube") {
+				sendYtCmd("playVideo");
+			} else {
+				audioRef.current?.play().catch(() => {});
+			}
+			return;
+		}
+
+		if (decision.action === "restore_volume") {
+			duckedForVoiceRef.current = false;
+			if (source === "youtube") {
+				sendYtCmd("setVolume", [Math.round(decision.targetVolume * 100)]);
+				if (playing && !manuallyStopped) {
+					sendYtCmd("playVideo");
+				}
+			} else if (audioRef.current) {
+				audioRef.current.volume = decision.targetVolume;
+			}
+			return;
+		}
+
+		if (
+			wasSpeaking &&
+			!isAvatarSpeaking &&
+			source === "youtube" &&
+			playing &&
+			!manuallyStopped
+		) {
+			sendYtCmd("playVideo");
+		}
+	}, [isAvatarSpeaking, playing, source]);
+
+	function beginWebResume(current: BgmPlaybackSnapshot) {
+		setPlaying(true);
+		if (current.status === "playing") return;
+		observedIframeStateRef.current.lastCurrentTime = null;
+		observePlayback("loading", { playbackId: current.playbackId });
+		beginWebStartCheck(current.playbackId);
+	}
+
+	function stopAndDismissMobileYoutube() {
+		pausedForVoiceRef.current = false;
+		duckedForVoiceRef.current = false;
+		manuallyStoppedPlaybackRef.current =
+			bgmPlayback.current()?.playbackId ?? null;
+		clearPlaybackTimeout();
+		clearWebStartCheck();
+		pendingNullTerminalRef.current = null;
+		observedIframeStateRef.current.requerySentForPending = false;
+		youtubeHandshakeRef.current.stop();
+		sendYtCmd("stopVideo");
+		setPlaying(false);
+		setVideoLive(false);
+		setYoutubeNotice(null);
+		observePlayback("paused");
+		setBgmVideoUrl("");
+	}
+
 	function togglePlay() {
 		if (source === "youtube") {
 			if (playing) {
+				pausedForVoiceRef.current = false;
+				duckedForVoiceRef.current = false;
 				manuallyStoppedPlaybackRef.current =
 					bgmPlayback.current()?.playbackId ?? null;
-				if (sendYtCmd("stopVideo")) {
+				clearPlaybackTimeout();
+				clearWebStartCheck();
+				pendingNullTerminalRef.current = null;
+				observedIframeStateRef.current.requerySentForPending = false;
+				youtubeHandshakeRef.current.stop();
+				if (sendYtCmd("stopVideo") || usesWebAgentCore()) {
 					// iframe 이벤트가 늦거나 누락돼도 버튼이 다시 재생 상태로
 					// 즉시 바뀌도록 사용자 의도를 낙관적으로 반영한다.
 					setPlaying(false);
+					setVideoLive(false);
 					observePlayback("paused");
+					if (isMobileOrPortraitRef.current) {
+						setBgmVideoUrl("");
+					}
 				}
 			} else {
 				const iframe = document.querySelector(
 					".app-bg-iframe",
 				) as HTMLIFrameElement | null;
-				if (!iframe && currentYt) {
-					// No iframe yet (e.g. restored from config) — reload the video
+				const current = bgmPlayback.current();
+				if (!iframe) {
+					// No iframe yet (restored from config, or nothing chosen yet).
+					// R31: never flip to "playing" without loading a real track —
+					// resume the current/last song, else the playlist, else (web)
+					// the first catalog song.
+					const resume = pickYoutubeStartTrack(currentYt, lastYtRef.current);
+					if (resume) {
+						handleYtSelect(resume);
+					} else if (!playNext() && usesWebAgentCore()) {
+						const first = webCatalogStartTrack(WEB_YOUTUBE_CATALOG);
+						if (first) handleYtSelect(first);
+					}
+				} else if (
+					usesWebAgentCore() &&
+					currentYt &&
+					(current?.status === "timeout" ||
+						current?.status === "error" ||
+						!((observedIframeStateRef.current.lastCurrentTime ?? 0) > 0))
+				) {
+					// R31: the player never started this song — resuming it is
+					// pointless, so load it again as a fresh attempt.
 					handleYtSelect(currentYt);
 				} else {
 					// A prior manual stop leaves this latch set so a stale PLAYING
@@ -1435,14 +2758,20 @@ export function BgmPlayer({ naia }: Props) {
 					// button can never leave "stopped" again (#614).
 					manuallyStoppedPlaybackRef.current = null;
 					if (sendYtCmd("playVideo")) {
-						setPlaying(true);
-						setVideoLive(true);
+						if (usesWebAgentCore() && current) {
+							beginWebResume(current);
+						} else {
+							setPlaying(true);
+							setVideoLive(true);
+						}
 					}
 				}
 			}
 			return;
 		}
 		if (playing) {
+			pausedForVoiceRef.current = false;
+			duckedForVoiceRef.current = false;
 			releaseLocalTrack();
 			setPlaying(false);
 			observePlayback("ended");
@@ -1457,6 +2786,8 @@ export function BgmPlayer({ naia }: Props) {
 		const audio = audioRef.current;
 		if (!path || !audio) return;
 		cancelRadioDjRecovery();
+		youtubeHandshakeRef.current.stop();
+		resetObservedIframeState(null);
 		clearPlaybackTimeout();
 		releaseLocalTrack();
 		const track = { audio, url: "" };
@@ -1474,13 +2805,8 @@ export function BgmPlayer({ naia }: Props) {
 		setSource("local");
 		setPlaying(true); // allow stop during IPC; only play() confirms playback
 		setLocalIndex(idx);
-		// Restore YT background when switching to local
-		if (useAvatarStore.getState().backgroundMediaType === "iframe") {
-			setBackgroundVideoUrl(prevBgVideoRef.current);
-			setBackgroundMediaType(prevBgMediaRef.current);
-			prevBgVideoRef.current = "";
-			prevBgMediaRef.current = "";
-		}
+		// Drop the YouTube layer when switching to local
+		setBgmVideoUrl("");
 		emitAiInterferenceEvent({
 			source: "bgm",
 			action: "music_changed",
@@ -1496,6 +2822,7 @@ export function BgmPlayer({ naia }: Props) {
 			track.url = url;
 			audio.src = url;
 			setBgmTrackUrl(url);
+			maybeAttachLocalAudioToBroadcastContext(audio);
 			await audio.play();
 			if (localTrackRef.current !== track) return;
 			observePlayback("playing", { playbackId: snapshot.playbackId });
@@ -1528,6 +2855,22 @@ export function BgmPlayer({ naia }: Props) {
 		// Restored metadata may outlive a local file. Keep the player usable by
 		// connecting to the first bundled/default naia-settings BGM when present.
 		if (paths.length > 0) playLocalAt(0, track.title);
+	}
+
+	function handleLocalEnded() {
+		if (!playing || !localTrackRef.current?.url) return;
+		if (playNext()) return;
+		const tracks = localPathsRef.current;
+		if (source !== "local" || tracks.length === 0) return;
+		const excluded = new Set(loadConfig()?.bgmLocalLoopExclude ?? []);
+		const eligible = tracks.map((_, index) => index).filter((index) =>
+			!excluded.has(localPathsRef.current[index]?.split(/[\\/]/).pop() ?? ""),
+		);
+		const order = eligible.length > 0 ? eligible : tracks.map((_, index) => index);
+		const current = localIndex;
+		const next = order.find((index) => index > current) ?? order[0];
+		Logger.debug("BgmPlayer", "local playlist ended", { current, next, trackCount: tracks.length });
+		playLocalAt(next);
 	}
 
 	function playNext(): boolean {
@@ -1662,12 +3005,7 @@ export function BgmPlayer({ naia }: Props) {
 			<audio
 				ref={audioRef}
 				loop={source === "local" && localPaths.length <= 1}
-				onEnded={() => {
-					if (!localTrackRef.current?.url || playNext()) return;
-					releaseLocalTrack();
-					setPlaying(false);
-					observePlayback("ended");
-				}}
+				onEnded={handleLocalEnded}
 				onError={(event) => {
 					if (!localTrackRef.current?.url || !event.currentTarget.error) return;
 					releaseLocalTrack();
@@ -1677,31 +3015,93 @@ export function BgmPlayer({ naia }: Props) {
 			>
 				<track kind="captions" />
 			</audio>
+			{youtubeNotice && !playing && (
+				<div className="bgm-yt-notice" role="status" aria-live="polite">
+					<span>{youtubeNotice}</span>
+					<button
+						type="button"
+						className="bgm-yt-notice-close"
+						onClick={() => setYoutubeNotice(null)}
+						aria-label={t("bgm.close")}
+						title={t("bgm.close")}
+					>
+						×
+					</button>
+				</div>
+			)}
 
 			{/* ── Compact bar ── */}
-			<div className="bgm-player-controls">
+			<div
+				className="bgm-player-controls"
+				role="group"
+				tabIndex={0}
+				aria-label={t("bgm.keyboardHelp")}
+				title={t("bgm.keyboardHelp")}
+				onKeyDown={(event) => {
+					if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
+					switch (event.key.toLowerCase()) {
+						case " ":
+						case "k":
+							togglePlay();
+							break;
+						case "arrowleft":
+						case "arrowright": {
+							const delta = event.key === "ArrowLeft" ? -5 : 5;
+							if (source === "youtube") {
+								const pending = keyboardSeekTargetRef.current;
+								const current = pending && Date.now() < pending.expiresAt
+									? pending.time
+									: observedIframeStateRef.current.lastCurrentTime ?? playbackSnapshot?.currentTime;
+								if (current != null) {
+									const duration = observedIframeStateRef.current.lastDuration ?? Infinity;
+									const target = Math.max(0, Math.min(duration, current + delta));
+									if (sendYtCmd("seekTo", [target, true])) keyboardSeekTargetRef.current = { time: target, expiresAt: Date.now() + 1500 };
+								}
+							} else if (audioRef.current) {
+								audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime + delta);
+							}
+							break;
+						}
+						case "arrowup":
+						case "arrowdown":
+							setVolume((value) => Math.max(0, Math.min(1, Math.round((value + (event.key === "ArrowUp" ? 0.05 : -0.05)) * 100) / 100)));
+							break;
+						case "n": playNext(); break;
+						case "p": playPrev(); break;
+						default: return;
+					}
+					event.preventDefault();
+				}}
+			>
 				{/* Fixed BGM icon — pulses when playing */}
-				<span
+				<button
+					type="button"
 					className={`bgm-icon${playing ? " bgm-icon--playing" : ""}`}
 					title={t("bgm.appToggleTitle")}
+					aria-label={t("bgm.appToggleTitle")}
+					aria-expanded={appExpanded}
+					data-usage-event="bgm-player.set-app-expanded-1.click"
 					onClick={() => setAppExpanded((v) => !v)}
 				>
 					♫
-				</span>
+				</button>
 
 				<div className="bgm-player-sep" />
 
 				<button
 					type="button"
 					className="bgm-btn"
+					data-usage-event="bgm-player.button-2.click"
 					onClick={playPrev}
 					title={t("bgm.prev")}
+					aria-label={t("bgm.prev")}
 				>
 					‹
 				</button>
 				<button
 					type="button"
 					className="bgm-btn bgm-btn--play"
+					data-usage-event="bgm-player.toggle-play-3.click"
 					onClick={togglePlay}
 					title={playing ? t("bgm.stop") : t("bgm.play")}
 					aria-label={playing ? t("bgm.stop") : t("bgm.play")}
@@ -1711,26 +3111,32 @@ export function BgmPlayer({ naia }: Props) {
 				<button
 					type="button"
 					className="bgm-btn"
+					data-usage-event="bgm-player.button-4.click"
 					onClick={playNext}
 					title={t("bgm.next")}
+					aria-label={t("bgm.next")}
 				>
 					›
 				</button>
 				<button
 					type="button"
 					className={`bgm-btn${currentLiked ? " bgm-like--on" : ""}`}
+					data-usage-event="bgm-player.toggle-current-like-5.click"
 					onClick={toggleCurrentLike}
 					disabled={!currentLibraryTrack}
 					title={currentLiked ? t("bgm.favRemove") : t("bgm.favAdd")}
+					aria-label={currentLiked ? t("bgm.favRemove") : t("bgm.favAdd")}
 				>
 					{currentLiked ? "♥" : "♡"}
 				</button>
 				<button
 					type="button"
 					className="bgm-btn"
+					data-usage-event="bgm-player.button-6.click"
 					onClick={addCurrentToPlaylist}
 					disabled={!currentLibraryTrack}
 					title={t("bgm.addToPlaylist")}
+					aria-label={t("bgm.addToPlaylist")}
 				>
 					＋
 				</button>
@@ -1740,6 +3146,9 @@ export function BgmPlayer({ naia }: Props) {
 					type="button"
 					className={`bgm-track-name bgm-track-toggle${appExpanded ? " bgm-track-name--open" : ""}`}
 					title={appExpanded ? t("bgm.close") : t("bgm.appToggleTitle")}
+					aria-label={`${t("bgm.appToggleTitle")}: ${trackLabel}`}
+					aria-expanded={appExpanded}
+					data-usage-event="bgm-player.set-app-expanded-7.click"
 					onClick={() => setAppExpanded((v) => !v)}
 				>
 					{isScrolling ? (
@@ -1759,30 +3168,51 @@ export function BgmPlayer({ naia }: Props) {
 					max={1}
 					step={0.05}
 					value={volume}
-					onChange={(e) => setVolume(Number(e.target.value))}
+					onChange={(e) => {
+						const nextVolume = Number(e.target.value);
+						setVolume(nextVolume);
+						recordRadioDjLabEvent("bgm.volume", { volume: nextVolume });
+					}}
 					title={t("bgm.volume")}
+					aria-label={t("bgm.volume")}
 				/>
 			</div>
 
 			{/* ── Unified BGM app — always in DOM when anchor ready, hidden via CSS ── */}
 			{appPos &&
 				createPortal(
-					<div
-						className={`bgm-yt-app${appExpanded ? "" : " bgm-yt-app--hidden"}`}
-						style={{
-							position: "fixed",
-							top: appPos.top,
-							left: appPos.left,
-							zIndex: 10001,
-							height: ytAppHeight,
-						}}
-					>
+					<>
+						{appExpanded && (
+							<div
+								className="bgm-yt-backdrop"
+								data-testid="bgm-backdrop"
+								aria-hidden="true"
+								onClick={() => setAppExpanded(false)}
+							/>
+						)}
+						<div
+							className={`bgm-yt-app${appExpanded ? "" : " bgm-yt-app--hidden"}`}
+							// R28: the collapsed panel is invisible (opacity 0, scaleY 0) but
+							// stays mounted; keep its ~30 controls (e.g. the captions
+							// checkbox) out of the Tab order and the accessibility tree
+							// until the user opens it.
+							{...(appExpanded ? {} : { inert: "", "aria-hidden": true })}
+							style={{
+								position: "fixed",
+								top: appPos.top,
+								left: appPos.left,
+								maxWidth: "calc(100vw - 16px)",
+								zIndex: 10001,
+								height: effectiveYtAppHeight,
+							}}
+						>
 						{/* Mode tab header */}
 						<div className="bgm-app-header">
 							<div className="bgm-app-tabs">
 								<button
 									type="button"
 									className={`bgm-app-tab${appTab === "youtube" ? " bgm-app-tab--active" : ""}`}
+									data-usage-event="bgm-player.set-app-tab-8.click"
 									onClick={() => setAppTab("youtube")}
 								>
 									▶ YouTube
@@ -1790,6 +3220,7 @@ export function BgmPlayer({ naia }: Props) {
 								<button
 									type="button"
 									className={`bgm-app-tab${appTab === "local" ? " bgm-app-tab--active" : ""}`}
+									data-usage-event="bgm-player.set-app-tab-9.click"
 									onClick={() => setAppTab("local")}
 								>
 									{t("bgm.tabLocal")}
@@ -1797,6 +3228,7 @@ export function BgmPlayer({ naia }: Props) {
 								<button
 									type="button"
 									className={`bgm-app-tab${appTab === "playlists" ? " bgm-app-tab--active" : ""}`}
+									data-usage-event="bgm-player.set-app-tab-10.click"
 									onClick={() => setAppTab("playlists")}
 								>
 									{t("bgm.tabPlaylists")}
@@ -1805,42 +3237,91 @@ export function BgmPlayer({ naia }: Props) {
 							<button
 								type="button"
 								className="bgm-app-close"
+								data-usage-event="bgm-player.set-app-expanded-11.click"
 								onClick={() => setAppExpanded(false)}
 								title={t("bgm.close")}
+								aria-label={t("bgm.close")}
 							>
 								✕
 							</button>
 						</div>
 
-						{/* ── 활성 플레이리스트 툴바 — 모든 탭 공통 (선택·셔플·반복) ── */}
+						{broadcastNotice && (
+							<div
+								className="bgm-yt-status"
+								data-testid="bgm-broadcast-youtube-notice"
+								role="status"
+							>
+								{broadcastNotice}
+							</div>
+						)}
 						<div className="bgm-playlist-toolbar">
 							<select
 								value={activePlaylist?.id ?? ""}
+								data-usage-event="bgm-player.select-12.select"
 								onChange={(event) => updateLibrary((state) => ({ ...state, activePlaylistId: event.target.value, currentIndex: -1 }))}
 							>
 								{library.playlists.map((playlist) => <option key={playlist.id} value={playlist.id}>{playlist.name}</option>)}
 							</select>
-							<button type="button" className={`bgm-btn${library.shuffle ? " bgm-control--on" : ""}`} onClick={() => updateLibrary((state) => ({ ...state, shuffle: !state.shuffle }))} title={t("bgm.shuffle")}>⤨</button>
-							<button type="button" className={`bgm-btn${library.repeat !== "off" ? " bgm-control--on" : ""}`} onClick={() => updateLibrary((state) => ({ ...state, repeat: state.repeat === "off" ? "all" : state.repeat === "all" ? "one" : "off" }))} title={library.repeat === "one" ? t("bgm.repeatOne") : library.repeat === "all" ? t("bgm.repeatAll") : t("bgm.repeatOff")}>{library.repeat === "one" ? "↻1" : "↻"}</button>
+							<button type="button" className={`bgm-btn${library.shuffle ? " bgm-control--on" : ""}`} data-usage-event="bgm-player.button-13.click" onClick={() => updateLibrary((state) => ({ ...state, shuffle: !state.shuffle }))} title={t("bgm.shuffle")}>⤨</button>
+							<button type="button" className={`bgm-btn${library.repeat !== "off" ? " bgm-control--on" : ""}`} data-usage-event="bgm-player.button-14.click" onClick={() => updateLibrary((state) => ({ ...state, repeat: state.repeat === "off" ? "all" : state.repeat === "all" ? "one" : "off" }))} title={library.repeat === "one" ? t("bgm.repeatOne") : library.repeat === "all" ? t("bgm.repeatAll") : t("bgm.repeatOff")}>{library.repeat === "one" ? "↻1" : "↻"}</button>
 						</div>
 
 						{/* ── YouTube tab ── */}
 						{appTab === "youtube" && (
 							<>
-								<label className="bgm-yt-background-option">
-									<input
-										type="checkbox"
-										checked={showYoutubeBackground}
-										onChange={(event) =>
-											setShowYoutubeBackground(event.target.checked)
-										}
+								<div className="bgm-yt-options">
+									<label className="bgm-yt-background-option">
+										<input
+											type="checkbox"
+											checked={showYoutubeBackground}
+											data-usage-event="bgm-player.set-show-youtube-background-15.select"
+											onChange={(event) =>
+												setShowYoutubeBackground(event.target.checked)
+											}
+										/>
+										{t("bgm.showBackgroundVideo")}
+									</label>
+									<label
+										className="bgm-yt-captions-option"
+										data-bgm-captions-toggle=""
+									>
+										<input
+											type="checkbox"
+											checked={captionsEnabled}
+											data-usage-event="bgm-player.main-merge-1.select" onChange={(event) => {
+												const next = event.target.checked;
+												captionsRef.current = next;
+												void patchUiPreferences({
+													[UI_PREFERENCE_KEYS.youtubeCaptions]: next,
+												});
+												applyCaptions(next);
+											}}
+										/>
+										{t("bgm.showCaptions")}
+									</label>
+								</div>
+								{youtubeNotice && !playing && (
+									<div
+										className="bgm-yt-status bgm-yt-status--mobile-hint"
+										data-testid="bgm-youtube-panel-notice"
+										role="status"
+									>
+										{youtubeNotice}
+									</div>
+								)}
+								{mobileYtDockMode === "panel" && (
+									<div
+										ref={mobileYtSlotRef}
+										className="bgm-mobile-yt-slot"
+										data-testid="bgm-mobile-yt-slot"
 									/>
-									{t("bgm.showBackgroundVideo")}
-								</label>
+								)}
 								<div className="bgm-yt-tabs">
 									<button
 										type="button"
 										className={`bgm-yt-tab${ytView === "categories" ? " bgm-yt-tab--active" : ""}`}
+										data-usage-event="bgm-player.set-yt-view-16.click"
 										onClick={() => setYtView("categories")}
 									>
 										{t("bgm.tabGenres")}
@@ -1848,6 +3329,7 @@ export function BgmPlayer({ naia }: Props) {
 									<button
 										type="button"
 										className={`bgm-yt-tab${ytView === "search" ? " bgm-yt-tab--active" : ""}`}
+										data-usage-event="bgm-player.set-yt-view-17.click"
 										onClick={() => setYtView("search")}
 									>
 										{t("bgm.tabSearch")}
@@ -1855,6 +3337,7 @@ export function BgmPlayer({ naia }: Props) {
 									<button
 										type="button"
 										className={`bgm-yt-tab${ytView === "likes" ? " bgm-yt-tab--active" : ""}`}
+										data-usage-event="bgm-player.set-yt-view-18.click"
 										onClick={() => setYtView("likes")}
 									>
 										{t("bgm.tabFavorites")}{" "}
@@ -1869,6 +3352,7 @@ export function BgmPlayer({ naia }: Props) {
 												key={cat.id}
 												type="button"
 												className="bgm-yt-cat-btn"
+												data-usage-event="bgm-player.button-19.click"
 												onClick={() => loadCategory(cat.query)}
 											>
 												{t(cat.labelKey)}
@@ -1881,6 +3365,7 @@ export function BgmPlayer({ naia }: Props) {
 									<div className="bgm-yt-list">
 										<form
 											className="bgm-yt-search-row"
+											data-usage-event="bgm-player.form-20.submit"
 											onSubmit={(e) => {
 												e.preventDefault();
 												doSearch(searchQuery);
@@ -1924,7 +3409,11 @@ export function BgmPlayer({ naia }: Props) {
 												loading={false}
 												playing={currentYt?.id === v.id && playing}
 												fav={isFav(v.id)}
-												onPlay={() => handleYtSelect(v)}
+												onPlay={() =>
+													handleYtSelect(v, undefined, {
+														fallbackCandidates: searchResults,
+													})
+												}
 												onFav={() => toggleFav(v)}
 												onAdd={() => addToActivePlaylist(ytVideoToLibraryTrack(v))}
 											/>
@@ -1944,7 +3433,11 @@ export function BgmPlayer({ naia }: Props) {
 												loading={false}
 												playing={currentYt?.id === v.id && playing}
 												fav={true}
-												onPlay={() => handleYtSelect(v)}
+												onPlay={() =>
+													handleYtSelect(v, undefined, {
+														fallbackCandidates: favs,
+													})
+												}
 												onFav={() => toggleFav(v)}
 												onAdd={() => addToActivePlaylist(ytVideoToLibraryTrack(v))}
 											/>
@@ -1955,10 +3448,9 @@ export function BgmPlayer({ naia }: Props) {
 							</>
 						)}
 
-						{/* ── Playlists tab (YouTube+로컬 믹스) ── */}
 						{appTab === "playlists" && (
 									<div className="bgm-playlists">
-										<form className="bgm-playlist-create" onSubmit={(event) => {
+										<form className="bgm-playlist-create" data-usage-event="bgm-player.set-new-playlist-name-21.submit" onSubmit={(event) => {
 											event.preventDefault();
 											updateLibrary((state) => createPlaylist(state, newPlaylistName));
 											setNewPlaylistName("");
@@ -1985,11 +3477,11 @@ export function BgmPlayer({ naia }: Props) {
 														setDragTrackIndex(index);
 													}}
 												>⠿</span>
-													<button type="button" className="bgm-playlist-track" onClick={() => playLibraryTrack(track, index, activePlaylist.id)}>
+													<button type="button" className="bgm-playlist-track" data-usage-event="bgm-player.button-22.click" onClick={() => playLibraryTrack(track, index, activePlaylist.id)}>
 														<span>{track.source === "youtube" ? "▶" : "♪"}</span>
 														<span>{track.title}</span>
 													</button>
-													<button type="button" className="bgm-yt-fav-btn" title={t("bgm.removeFromPlaylist")} onClick={() => updateLibrary((state) => removeTrackFromPlaylist(state, activePlaylist.id, index))}>×</button>
+													<button type="button" className="bgm-yt-fav-btn" title={t("bgm.removeFromPlaylist")} data-usage-event="bgm-player.remove-track-from-playlist-23.click" onClick={() => updateLibrary((state) => removeTrackFromPlaylist(state, activePlaylist.id, index))}>×</button>
 												</div>
 											))}
 										</div>
@@ -1999,8 +3491,46 @@ export function BgmPlayer({ naia }: Props) {
 						{/* ── Local tab ── */}
 						{appTab === "local" && (
 							<div className="bgm-yt-list">
+								{webLocalImport && (
+									<div className="bgm-local-import">
+										<input
+											ref={localFileInputRef}
+											type="file"
+											accept="audio/*,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.flac,.weba"
+											multiple
+											hidden
+											data-testid="bgm-local-file-input"
+											onChange={(event) => {
+												const input = event.currentTarget;
+												void importLocalFiles(input.files).finally(() => {
+													input.value = "";
+												});
+											}}
+										/>
+										<button
+											type="button"
+											className="bgm-local-import-btn"
+											data-testid="bgm-local-upload"
+											disabled={localImportBusy}
+											onClick={() => localFileInputRef.current?.click()}
+										>
+											{localImportBusy ? t("bgm.webUploading") : t("bgm.webUpload")}
+										</button>
+										{localImportMessage && (
+											<div
+												className={`bgm-yt-status${localImportMessage.error ? " bgm-yt-status--error" : ""}`}
+												role={localImportMessage.error ? "alert" : "status"}
+												data-testid="bgm-local-import-message"
+											>
+												{localImportMessage.text}
+											</div>
+										)}
+									</div>
+								)}
 								{localPaths.length === 0 && (
-									<div className="bgm-yt-status">{t("bgm.noTracks")}</div>
+									<div className="bgm-yt-status">
+										{webLocalImport ? t("bgm.webNoTracks") : t("bgm.noTracks")}
+									</div>
 								)}
 								{localPaths.map((path, idx) => {
 									const isActive = source === "local" && localIndex === idx;
@@ -2008,6 +3538,7 @@ export function BgmPlayer({ naia }: Props) {
 										<div
 											key={path}
 											className={`bgm-yt-row bgm-local-row${isActive && playing ? " bgm-yt-row--playing" : ""}`}
+											data-usage-event="bgm-player.div-24.click"
 											onClick={() => playLocalAt(idx)}
 											onKeyDown={(e) => e.key === "Enter" && playLocalAt(idx)}
 											role="button"
@@ -2026,6 +3557,8 @@ export function BgmPlayer({ naia }: Props) {
 												type="button"
 												className="bgm-yt-fav-btn"
 												title={t("bgm.addToPlaylist")}
+					aria-label={t("bgm.addToPlaylist")}
+					data-usage-event="bgm-player.stop-propagation-25.click"
 												onClick={(event) => {
 													event.stopPropagation();
 													addToActivePlaylist(localLibraryTrack(localPaths[idx], localNames[idx]));
@@ -2033,6 +3566,21 @@ export function BgmPlayer({ naia }: Props) {
 											>
 												＋
 											</button>
+											{webLocalImport && (
+												<button
+													type="button"
+													className="bgm-yt-fav-btn"
+													title={t("bgm.webRemove")}
+													aria-label={`${t("bgm.webRemove")} ${localNames[idx]}`}
+													data-testid="bgm-local-remove"
+													onClick={(event) => {
+														event.stopPropagation();
+														void removeLocalFile(localPaths[idx]);
+													}}
+												>
+													✕
+												</button>
+											)}
 										</div>
 									);
 								})}
@@ -2045,18 +3593,18 @@ export function BgmPlayer({ naia }: Props) {
 							title={t("bgm.drawerTitle")}
 							onPointerDown={(e) => {
 								e.currentTarget.setPointerCapture(e.pointerId);
-									handleDragRef.current = {
-										startY: e.clientY,
-										startH: ytAppHeight,
-										moved: false,
-									};
-								dragHeightRef.current = ytAppHeight;
+								handleDragRef.current = {
+									startY: e.clientY,
+									startH: effectiveYtAppHeight,
+									moved: false,
+								};
+								dragHeightRef.current = effectiveYtAppHeight;
 							}}
 							onPointerMove={(e) => {
 								const ref = handleDragRef.current;
 								if (!ref) return;
 								const delta = e.clientY - ref.startY;
-								if (!ref.moved && Math.abs(delta) > 4) ref.moved = true;
+								if (!ref.moved && Math.abs(delta) > DRAWER_HANDLE_DRAG_THRESHOLD_PX) ref.moved = true;
 								if (ref.moved) {
 									const next = Math.max(
 										YT_APP_H_MIN,
@@ -2082,6 +3630,121 @@ export function BgmPlayer({ naia }: Props) {
 							<span className="bgm-yt-drawer-handle__bar" />
 							<span className="bgm-yt-drawer-handle__arrow">▲</span>
 						</button>
+					</div>
+					</>,
+					document.body,
+				)}
+			{mobileYtDockMode === "mini" &&
+				!appExpanded &&
+				!settingsOpen &&
+				!(nowPlayingCardKey && currentYt && nowPlayingCardShown) &&
+				createPortal(
+					<div
+						className="bgm-mobile-mini-bar"
+						data-testid="bgm-mobile-mini-bar"
+						role="region"
+						aria-label={t("hardkoG1a.bgm.youtubePlayingAria")}
+					>
+						<div
+							className="bgm-mobile-mini-bar__title"
+							title={currentYt?.title || "YouTube"}
+						>
+							{currentYt?.title || "YouTube"}
+						</div>
+						<div className="bgm-mobile-mini-bar__actions">
+							<button
+								type="button"
+								className="bgm-mobile-mini-bar__btn"
+								data-testid="bgm-mobile-mini-open"
+								onClick={() => {
+									setAppTab("youtube");
+									setAppExpanded(true);
+								}}
+								title={t("bgm.appToggleTitle")}
+								aria-label={t("bgm.appToggleTitle")}
+							>
+								♫
+							</button>
+							<button
+								type="button"
+								className="bgm-mobile-mini-bar__btn bgm-mobile-mini-bar__btn--stop"
+								data-testid="bgm-mobile-mini-stop"
+								onClick={stopAndDismissMobileYoutube}
+								title={t("bgm.stop")}
+								aria-label={t("bgm.stop")}
+							>
+								■
+							</button>
+						</div>
+					</div>,
+					document.body,
+				)}
+			{nowPlayingCardKey &&
+				currentYt &&
+				nowPlayingCardShown &&
+				!settingsOpen &&
+				createPortal(
+					<div
+						className="bgm-web-now-playing"
+						data-testid="bgm-youtube-now-playing"
+						role="region"
+						aria-label={t("hardkoG1a.bgm.youtubePlayingAria")}
+						onPointerEnter={() => setNowPlayingCardHovered(true)}
+						onPointerLeave={() => setNowPlayingCardHovered(false)}
+						onFocus={() => setNowPlayingCardFocused(true)}
+						onBlur={(event) => {
+							if (!event.currentTarget.contains(event.relatedTarget)) {
+								setNowPlayingCardFocused(false);
+							}
+						}}
+					>
+						<div className="bgm-web-now-playing__preview">
+							<img
+								className="bgm-web-now-playing__thumb"
+								src={
+									currentYt.thumbnail ||
+									`https://i.ytimg.com/vi/${currentYt.id}/hqdefault.jpg`
+								}
+								alt=""
+								onError={(e) => {
+									e.currentTarget.style.display = "none";
+								}}
+							/>
+							<span className="bgm-web-now-playing__badge">▶ YOUTUBE</span>
+						</div>
+						<div className="bgm-web-now-playing__meta">
+							<div
+								className="bgm-web-now-playing__title"
+								data-testid="bgm-youtube-now-playing-title"
+								title={currentYt.title}
+							>
+								{currentYt.title}
+							</div>
+							<div className="bgm-web-now-playing__sub">
+								{t("hardkoG1a.bgm.youtubePlaying", { channel: currentYt.channel || "YouTube BGM" })}
+							</div>
+						</div>
+						<div className="bgm-web-now-playing__actions">
+							<button
+								type="button"
+								className="bgm-web-now-playing__btn"
+								onClick={() => setAppExpanded((prev) => !prev)}
+								title={t("bgm.appToggleTitle")}
+								aria-label={t("bgm.appToggleTitle")}
+							>
+								♫
+							</button>
+							<button
+								type="button"
+								className="bgm-web-now-playing__btn bgm-web-now-playing__btn--stop"
+								data-testid="bgm-web-stop-btn"
+								onClick={isMobileOrPortrait ? stopAndDismissMobileYoutube : togglePlay}
+								title={t("bgm.stop")}
+								aria-label={t("bgm.stop")}
+							>
+								■
+							</button>
+						</div>
 					</div>,
 					document.body,
 				)}
@@ -2105,6 +3768,7 @@ function YtTrackRow({ video, loading, playing, fav, onPlay, onFav, onAdd }: RowP
 	return (
 		<div
 			className={`bgm-yt-row${playing ? " bgm-yt-row--playing" : ""}`}
+			data-usage-event="bgm-player.on-play-26.click"
 			onClick={onPlay}
 			onKeyDown={(e) => e.key === "Enter" && onPlay()}
 			role="button"
@@ -2136,6 +3800,8 @@ function YtTrackRow({ video, loading, playing, fav, onPlay, onFav, onAdd }: RowP
 				type="button"
 				className="bgm-yt-fav-btn"
 				title={t("bgm.addToPlaylist")}
+					aria-label={t("bgm.addToPlaylist")}
+					data-usage-event="bgm-player.stop-propagation-27.click"
 				onClick={(event) => {
 					event.stopPropagation();
 					onAdd();
@@ -2147,6 +3813,7 @@ function YtTrackRow({ video, loading, playing, fav, onPlay, onFav, onAdd }: RowP
 				type="button"
 				className={`bgm-yt-fav-btn${fav ? " bgm-yt-fav-btn--on" : ""}`}
 				title={fav ? t("bgm.favRemove") : t("bgm.favAdd")}
+				data-usage-event="bgm-player.stop-propagation-28.click"
 				onClick={(e) => {
 					e.stopPropagation();
 					onFav();

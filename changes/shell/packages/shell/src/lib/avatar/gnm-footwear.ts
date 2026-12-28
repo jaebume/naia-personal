@@ -62,7 +62,7 @@ const styles: Record<string, Style> = {
 		motif: "brush",
 	},
 	LunarCards3D: {
-		tights: 0x785b99,
+		tights: 0xe2bfdd,
 		upper: 0x311d52,
 		inset: 0x714088,
 		trim: 0xffcb6e,
@@ -87,7 +87,7 @@ const styles: Record<string, Style> = {
 		inset: 0x652135,
 		trim: 0xd7b5ba,
 		stone: 0xf81e43,
-		cuff: 1.43,
+		cuff: 2.61,
 		heel: 0.26,
 		motif: "rose",
 	},
@@ -107,32 +107,78 @@ const sections = 32;
 const turn = Math.PI * 2;
 const { sin, cos } = Math;
 const { lerp, smoothstep } = THREE.MathUtils;
-const ground = -9.3;
+// The figure origin is the chin. Seven head lengths remain to the soles.
+export const ground = -10.5;
 
-// Station data from ankle to hip. A bent leading knee offsets the lifted hip
-// on the supporting side. Each station stores radii, then both center lines.
-// height, width, depth, forward X, forward Z, supporting X, supporting Z
+// Positions in the figure's coordinate space. The ankle is the pivot of the
+// entire shoe. Rotating about it keeps the vamp, sole and jewel together.
+type Stance = [
+	ankleX: number,
+	lift: number,
+	ankleZ: number,
+	kneeX: number,
+	kneeY: number,
+	kneeZ: number,
+	yaw: number,
+	pitch: number,
+];
+const stances: Record<string, [Stance, Stance]> = {
+	Moonwhite: [
+		[-0.45, 0, -0.32, -0.47, -7, -0.05, -0.38, 0],
+		[0.93, 0, 0.31, 0.51, -6.96, 0.48, 0.21, 0],
+	],
+	Moonbrush3D: [
+		[-1.26, 0, 0.56, -0.89, -6.94, 0.53, -0.19, 0],
+		[1.14, 0.68, -0.79, 0.58, -6.94, 0.29, 0.61, 0.37],
+	],
+	PlumBlossom: [
+		[-0.84, 0.81, -0.86, -0.28, -6.86, 0.78, -0.62, 0.54],
+		[0.26, 0, 0.26, 0.4, -6.98, 0.09, 0.15, 0],
+	],
+	Starfall: [
+		[-0.94, 0, -0.17, -0.64, -6.97, -0.04, -0.62, 0],
+		[0.49, 0, 0.81, 0.29, -6.91, 0.67, 0.12, 0],
+	],
+	LunarCards3D: [
+		[-0.63, 0, -0.48, -0.55, -7, -0.16, -0.52, 0],
+		[0.09, 0, 0.93, 0.37, -6.88, 0.86, 0.24, 0],
+	],
+	RoseArc3D: [
+		[-1.78, 2.18, 0.24, -0.62, -6.17, 1.94, -0.57, 0.95],
+		[0.24, 0, 0.16, 0.38, -6.97, 0.19, 0.16, 0],
+	],
+	ScarletReaper3D: [
+		[-0.11, 0, -0.39, -0.29, -6.96, -0.06, 0.12, 0],
+		[-1.03, 2.28, 0.49, 0.91, -6.07, 2.03, -0.97, 0.77],
+	],
+	SnowDrum3D: [
+		[-1.12, 1.42, -1.28, -0.46, -6.82, 0.88, -0.34, 0.89],
+		[0.11, 0, 0.29, 0.31, -6.97, 0.14, 0.18, 0],
+	],
+};
+
+// Heights and cross-sectional radii from ankle to hip.
 const leg = [
-	[0.8, 0.198, 0.239, 0.47, 0.205, 0.45, -0.215],
-	[0.89, 0.205, 0.23, 0.465, 0.207, 0.45, -0.217],
-	[1.03, 0.189, 0.21, 0.456, 0.212, 0.446, -0.217],
-	[1.24, 0.194, 0.222, 0.44, 0.218, 0.437, -0.216],
-	[1.53, 0.226, 0.266, 0.428, 0.22, 0.429, -0.211],
-	[1.84, 0.278, 0.308, 0.419, 0.226, 0.426, -0.194],
-	[2.1, 0.311, 0.34, 0.406, 0.23, 0.423, -0.18],
-	[2.32, 0.321, 0.342, 0.388, 0.241, 0.42, -0.158],
-	[2.52, 0.307, 0.324, 0.371, 0.26, 0.418, -0.125],
-	[2.79, 0.274, 0.29, 0.352, 0.285, 0.415, -0.07],
-	[2.94, 0.28, 0.302, 0.345, 0.302, 0.412, -0.027],
-	[3.11, 0.294, 0.323, 0.34, 0.31, 0.409, -0.005],
-	[3.25, 0.296, 0.323, 0.341, 0.29, 0.407, -0.009],
-	[3.43, 0.32, 0.35, 0.351, 0.255, 0.407, -0.018],
-	[3.77, 0.356, 0.388, 0.374, 0.208, 0.412, -0.042],
-	[4.23, 0.405, 0.43, 0.393, 0.138, 0.415, -0.062],
-	[4.8, 0.432, 0.465, 0.41, 0.07, 0.421, -0.075],
-	[5.32, 0.445, 0.482, 0.42, 0.016, 0.424, -0.08],
-	[5.78, 0.43, 0.472, 0.42, -0.014, 0.42, -0.065],
-	[6.1, 0.365, 0.411, 0.39, -0.04, 0.393, -0.043],
+	[0.8, 0.198, 0.239],
+	[0.89, 0.205, 0.23],
+	[1.03, 0.189, 0.21],
+	[1.24, 0.194, 0.222],
+	[1.53, 0.226, 0.266],
+	[1.84, 0.278, 0.308],
+	[2.1, 0.311, 0.34],
+	[2.32, 0.321, 0.342],
+	[2.52, 0.307, 0.324],
+	[2.79, 0.274, 0.29],
+	[2.94, 0.28, 0.302],
+	[3.11, 0.294, 0.323],
+	[3.25, 0.296, 0.323],
+	[3.43, 0.32, 0.35],
+	[3.77, 0.356, 0.388],
+	[4.23, 0.405, 0.43],
+	[4.8, 0.432, 0.465],
+	[5.32, 0.445, 0.482],
+	[5.78, 0.43, 0.472],
+	[6.1, 0.365, 0.411],
 ];
 
 type Point = THREE.Vector3;
@@ -144,6 +190,7 @@ export function makeLegs(model: string): THREE.Group {
 	const positions: number[] = [];
 	const colors: number[] = [];
 	const indices: number[] = [];
+	const kneeRings: { start: number; count: number }[] = [];
 	const rgb = new THREE.Color();
 	const vertex: Vertex = (p, color, light) => {
 		positions.push(p.x, p.y, p.z);
@@ -190,15 +237,45 @@ export function makeLegs(model: string): THREE.Group {
 	}
 
 	function buildSide(side: number) {
-		const axis = side > 0 ? 3 : 5;
-		const turnOut = side > 0 ? 0.085 : 0.31;
-		function place(x: number, height: number, z: number, station = leg[0]) {
-			const yaw = turnOut * (1 - smoothstep(height, 0.85, 3.7));
-			return new THREE.Vector3(
-				side * (station[axis] + x * cos(yaw) + z * sin(yaw)),
-				ground + height,
-				station[axis + 1] + z * cos(yaw) - x * sin(yaw),
+		const [ax, lift, az, kx, ky, kz, yaw, pitch] = (stances[model] ??
+			stances.Moonwhite)[side > 0 ? 1 : 0];
+		const ankle = new THREE.Vector3(ax, ground + 0.8 + lift, az);
+		const kneeJoint = new THREE.Vector3(kx, ky, kz);
+		const hip = new THREE.Vector3(0.405 * side, -3.24, -0.05);
+		const up = new THREE.Vector3(0, 1, 0);
+		const orientation = (from: Point, to: Point) =>
+			new THREE.Quaternion().setFromUnitVectors(
+				up,
+				to.clone().sub(from).normalize(),
 			);
+		const shinTilt = orientation(ankle, kneeJoint);
+		const thighTilt = orientation(kneeJoint, hip);
+		const boot = new THREE.Quaternion().setFromEuler(
+			new THREE.Euler(pitch, yaw, 0, "YXZ"),
+		);
+		shinTilt.multiply(new THREE.Quaternion().setFromAxisAngle(up, yaw * 0.63));
+		function place(x: number, height: number, z: number) {
+			if (height <= 0.8)
+				return new THREE.Vector3(side * x, height - 0.8, z)
+					.applyQuaternion(boot)
+					.add(ankle);
+			// Keep each ring perpendicular to its limb. Blend rotations about
+			// the ankle and patella so a flexed greave follows the shin.
+			const shin = smoothstep(height, 1.03, 3.1);
+			const thigh = smoothstep(height, 3.25, 6.1);
+			const rise = height + 0.39 * shin + 0.81 * thigh;
+			const center =
+				height < 3.11
+					? ankle.clone().lerp(kneeJoint, (rise - 0.8) / 2.7)
+					: kneeJoint.clone().lerp(hip, (rise - 3.5) / 3.8);
+			const rotation = boot
+				.clone()
+				.slerp(shinTilt, smoothstep(height, 0.8, 1.63))
+				.slerp(thighTilt, smoothstep(height, 2.66, 3.67));
+			const calf = 1 - 0.075 * smoothstep(height, 0.9, 1.8) * (1 - thigh);
+			return new THREE.Vector3(side * x * calf, 0, z)
+				.applyQuaternion(rotation)
+				.add(center);
 		}
 
 		function shaft(a: number, h: number, extra = 0) {
@@ -212,7 +289,6 @@ export function makeLegs(model: string): THREE.Group {
 				(section[1] + extra) * sin(a),
 				h,
 				(section[2] + extra) * cos(a),
-				section,
 			);
 		}
 
@@ -227,6 +303,13 @@ export function makeLegs(model: string): THREE.Group {
 			return 0.82 + 0.29 * cos(5 * a) + 0.22 * cos(3 * a + side * 0.7);
 		}
 
+		// Retain the joint section for fit checks on a lifted or angled leg.
+		kneeRings.push({
+			start:
+				positions.length / 3 +
+				sections * leg.findIndex((row) => row[0] === 3.11),
+			count: sections,
+		});
 		grid(leg.length, sections, (i, t) => {
 			const h = leg[i][0];
 			const a = t * turn;
@@ -312,7 +395,11 @@ export function makeLegs(model: string): THREE.Group {
 			const gloss = 0.15 * Math.cos(4 * a) ** 8;
 			const color = i >= 2 && cos(a) > 0.35 ? inset : upper;
 			const shine = i === 7 ? sheen(a) * 0.89 : sheen(a) + gloss;
-			vertex(shoe(a, i + 4), color, shine * (i === 0 ? 0.35 : 1));
+			vertex(
+				shoe(a, i + 4),
+				motif === "tarot" ? tights : color,
+				shine * (i === 0 ? 0.35 : 1),
+			);
 		});
 		if (pump) {
 			grid(4, sections, (i, t) => {
@@ -331,6 +418,41 @@ export function makeLegs(model: string): THREE.Group {
 					metal(a),
 				);
 			});
+		}
+		if (motif === "tarot") {
+			// Open-toed slippers. A double gold welt, amethyst toe band,
+			// and two crossed straps sit above the lilac stocking.
+			for (const r of [6, 8]) {
+				grid(
+					5,
+					25,
+					(i, t) => {
+						const a = (t - 0.5) * 3.9;
+						const k = i / 4;
+						const p = shoe(a, r, 0.017).lerp(shoe(a, r + 1, 0.017), k * 0.67);
+						vertex(p, i === 2 ? upper : trim, metal(a) * (i === 0 ? 0.55 : 1));
+					},
+					false,
+				);
+			}
+			for (const direction of [-1, 1]) {
+				grid(
+					12,
+					3,
+					(i, t) => {
+						const u = i / 11;
+						const a = direction * (1.17 - 2.36 * u + 0.18 * (t - 0.5));
+						const row = 7 + 4 * u;
+						const from = Math.min(10, Math.floor(row));
+						vertex(
+							shoe(a, from, 0.024).lerp(shoe(a, from + 1, 0.024), row - from),
+							trim,
+							metal(a),
+						);
+					},
+					false,
+				);
+			}
 		}
 
 		// Inlaid metal outlines trace the curved toe up to the instep.
@@ -502,6 +624,47 @@ export function makeLegs(model: string): THREE.Group {
 				stone,
 			);
 		}
+		if (motif === "tarot" && side > 0) {
+			// Two scalloped chains and five cut stones below the leading knee.
+			for (const r of [0, 1]) {
+				band(
+					(a) => 2.69 + 0.09 * sin(a) - (0.18 + 0.21 * r) * cos(a),
+					0.042,
+					0.032,
+					trim,
+				);
+			}
+			for (let i = -2; i <= 2; i++) {
+				const a = i * 0.64;
+				const size = i ? 0.073 : 0.151;
+				const h = 2.69 + 0.09 * sin(a) - 0.39 * cos(a) - size * 0.49;
+				ornament(
+					(u, v, d) => shaft(a + size * 2.44 * u, h + size * v, 0.036 + d),
+					"tarot",
+					i ? trim : stone,
+				);
+			}
+		}
+		if (motif === "rose") {
+			for (let i = 0; i < 4; i++) {
+				for (const dir of [-1, 1]) {
+					grid(
+						11,
+						2,
+						(j, t) => {
+							const u = j / 10;
+							const a = dir * (u - 0.5) * 1.24;
+							vertex(
+								shaft(a, 1.08 + 0.28 * (i + u) + t * 0.037, 0.046),
+								trim,
+								0.65 * metal(a),
+							);
+						},
+						false,
+					);
+				}
+			}
+		}
 		if (motif === "brush" || motif === "jade") {
 			// Small thread leaves frame the jade clasp.
 			for (const sign of [-1, 1]) {
@@ -556,6 +719,7 @@ export function makeLegs(model: string): THREE.Group {
 	buildSide(-1);
 	buildSide(1);
 	const geometry = new THREE.BufferGeometry();
+	geometry.userData.kneeRings = kneeRings;
 	geometry.setAttribute(
 		"position",
 		new THREE.Float32BufferAttribute(positions, 3),

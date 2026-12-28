@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // conversation-store — 로컬 대화 transcript read + delete(FR-CONV.3/4). `{adkPath}/conversations/*.jsonl` 를 Rust IPC 로 직접 read.
 // content 단일 writer = agent(전두엽). shell 은 read + delete(세션 lifecycle)만 — content append/수정 안 함. agent 부재/죽음에도 동작(E1) — 죽은
 // 게이트웨이 directToolCall(skill_sessions, new-core fail-fast) 대체. naia-memory 도 같은 파일을 독립 read(직교).
@@ -52,6 +52,7 @@ export async function getConversationHistory(
 					role?: string;
 					content?: string;
 					timestamp?: number;
+					appName?: unknown;
 					origin?: string;
 					proactive?: boolean;
 				};
@@ -61,6 +62,11 @@ export async function getConversationHistory(
 						role: m.role,
 						content: m.content ?? "",
 						timestamp: m.timestamp ?? Date.now(),
+						...(typeof m.appName === "string" &&
+						m.appName.trim().length > 0 &&
+						m.appName.trim().length <= 200
+							? { appName: m.appName.trim() }
+							: {}),
 						...(m.origin === "mobile" ? { origin: m.origin } : {}),
 						...(m.proactive === true ? { proactive: true } : {}),
 					});

@@ -32,6 +32,11 @@
 !/mobile/go.sum
 !/mobile/history.go
 !/mobile/history_test.go
+!/mobile/house.go
+!/mobile/house_test.go
+!/mobile/house-client.js
+!/mobile/house-art.cjs
+!/mobile/house-stills.cjs
 !/mobile/index.html
 !/mobile/label.go
 !/mobile/main.go

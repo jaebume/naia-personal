@@ -1,6 +1,7 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { useEffect, useRef, useState } from "react";
 import { getAdkPath } from "../lib/adk-store";
+import { subscribeLocalBridgeWebFs } from "../lib/web-runtime/web-fs";
 import {
 	type ConversationSession,
 	deleteConversation,
@@ -41,17 +42,19 @@ export function HistoryTab({ onLoadSession }: { onLoadSession: () => void }) {
 
 	useEffect(() => {
 		void loadSessions();
-		const changed = () => {
-			if (workspace.current === getAdkPath()) return;
+		const reload = () => {
 			workspace.current = getAdkPath();
 			selection.current++;
 			setSessions([]);
 			void loadSessions();
 		};
+		const changed = () => { if (workspace.current !== getAdkPath()) reload(); };
+		const unsubscribe = subscribeLocalBridgeWebFs(reload);
 		window.addEventListener("naia-adk-path-changed", changed);
 		return () => {
 			selection.current++;
 			listing.current++;
+			unsubscribe();
 			window.removeEventListener("naia-adk-path-changed", changed);
 		};
 	}, []);
@@ -109,6 +112,7 @@ export function HistoryTab({ onLoadSession }: { onLoadSession: () => void }) {
 				setDeleteError(true);
 				return;
 			}
+			useChatStore.getState().deleteSessionOverlay(key);
 			setSessions((prev) => prev.filter((s) => s.key !== key));
 			if (key === useChatStore.getState().localSessionId) {
 				const store = useChatStore.getState();
@@ -131,7 +135,7 @@ export function HistoryTab({ onLoadSession }: { onLoadSession: () => void }) {
 		return (
 			<div className="history-tab-error">
 				<span>{t("history.agentUnreachable")}</span>
-				<button type="button" className="history-retry-btn" onClick={() => void loadSessions()}>
+				<button type="button" className="history-retry-btn" data-usage-event="history-tab.button-1.click" onClick={() => void loadSessions()}>
 					{t("common.retry")}
 				</button>
 			</div>
@@ -155,6 +159,7 @@ export function HistoryTab({ onLoadSession }: { onLoadSession: () => void }) {
 							<button
 								type="button"
 								className="history-item-main"
+								data-usage-event="history-tab.handle-load-session-2.click"
 								onClick={() => handleLoadSession(s.key)}
 							>
 								<span className="history-item-title">
@@ -173,6 +178,7 @@ export function HistoryTab({ onLoadSession }: { onLoadSession: () => void }) {
 							<button
 								type="button"
 								className="history-delete-btn"
+								data-usage-event="history-tab.handle-delete-session-3.click"
 								onClick={() => handleDeleteSession(s.key)}
 								title={t("history.delete")}
 							>
