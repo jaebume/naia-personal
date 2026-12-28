@@ -1,4 +1,5 @@
 // Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+import { selectHouseBackground, useHouseBackground } from "./house/scene";
 import { mergeCatalogModels } from "../lib/llm/small-model";
 import { defaultSmallModel, defaultThinkingLevel, LOCAL_SMALL_MODEL, smallModelChoices } from "../lib/llm/small-model";
 import { SMALL_MODEL_WEB_PREFERENCE, SOLAR_MINI_MODEL_ID } from "../lib/llm/model-defaults";
@@ -1180,6 +1181,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	);
 	const [nvaModel, setNvaModel] = useState(existing?.nvaModel ?? "");
 	const [activeBgPath, setActiveBgPath] = useState<string>("");
+	const useHomeScene = useHouseBackground() && !isWebMode();
 	const [pendingBgPath, setPendingBgPath] = useState<string | null>(null);
 	const [backgroundVideoFilename, setBackgroundVideoFilename] = useState<
 		string | undefined
@@ -3726,6 +3728,8 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 				if (isLatest()) setError(t("settings.saveFailed"));
 				return;
 			}
+			if (!isLatest()) return;
+			if (!isWebMode()) selectHouseBackground(false);
 			setActiveBgPath(selectedPath);
 			setBackgroundVideoFilename(filename);
 			setBackgroundMediaType(selectedPath ? getBackgroundMediaType(selectedPath) : "");
@@ -5959,22 +5963,32 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					{/* #10: 배경 이미지 — 테마 바로 아래, 드롭다운 방식 (avatar 탭에서 이동) */}
 					<div className="settings-field">
 						<label>{t("settings.background")}</label>
-						<button type="button" className="settings-btn" style={{marginBottom:8}} onClick={() => window.dispatchEvent(new Event("naia-house-decorate"))}>나이아의 집 · 배경과 가구 꾸미기</button>
+						{!isWebMode() && <button type="button" className="settings-btn" style={{marginBottom:8}} onClick={() => {
+							++bgSelectRevision.current;
+							setPendingBgPath(null);
+							selectHouseBackground(true);
+							window.dispatchEvent(new Event("naia-house-decorate"));
+						}}>나이아의 집 · 배경과 가구 꾸미기</button>}
 						<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
 							<select
 								data-testid="settings-bg-select"
-								value={pendingBgPath ?? activeBgPath ?? ""}
+								value={pendingBgPath ?? (useHomeScene ? "@naia-house" : activeBgPath) ?? ""}
 								data-usage-event="settings-tab.handle-clear-naia-bg-18.select"
 
 								onChange={(e) => {
 									const v = e.target.value;
-									if (!v) void handleClearNaiaBg();
+									if (v === "@naia-house" && !isWebMode()) {
+										++bgSelectRevision.current;
+										setPendingBgPath(null);
+										selectHouseBackground(true);
+									} else if (!v) void handleClearNaiaBg();
 									else void handleNaiaBgSelect(v);
 								}}
 								style={{ flex: 1 }}
 								disabled={webAssetBusy !== null}
 							>
 								<option value="">{t("settings.bgNone")}</option>
+								{!isWebMode() && <option value="@naia-house">나이아의 집</option>}
 								{naiaBgs.map((path) => {
 									const filename = path.split(/[/\\]/).pop() ?? path;
 									const isUserFile =

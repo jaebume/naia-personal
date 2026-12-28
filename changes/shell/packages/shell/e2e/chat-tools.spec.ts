@@ -282,7 +282,7 @@ function watchPermissions(page: Page): void {
 }
 
 
-async function prepareHouse(page:Page, baseURL:string|undefined) {
+async function prepareHouse(page:Page, baseURL:string|undefined, hideChat=false) {
 	const fs=await import("node:fs"),path=await import("node:path");
 	const local=path.resolve(process.cwd(),"../naia-avatar");
 	const models=["Moonwhite","PlumBlossom","Starfall","Moonbrush","LunarCards"];
@@ -298,8 +298,13 @@ async function prepareHouse(page:Page, baseURL:string|undefined) {
 		return route.continue();
 	});
 	await page.addInitScript({content:TAURI_MOCK_SCRIPT+"\n"+TAURI_BASE_MOCK_FALLBACK+"\n"+SEED_ADK_PATH});
-	await page.addInitScript((ids)=>{
+	await page.addInitScript(({ids,hideChat})=>{
 		const w=window as any, ipc=w.__TAURI_INTERNALS__, call=ipc.invoke;
+		const startup = hideChat ? {
+			appVisible:false, avatarProvider:"naia-video-avatar",
+			nvaModel:"/tmp/mock-naia-adk-workspace/naia-settings/nva-files/"+ids[0],
+			uiPreferences:{chatMode:"app"},
+		} : undefined;
 		const emit=(packet:any)=>w.__NAIA_E2E__.emitEvent("agent_response",JSON.stringify(packet));
 		w.houseTest=[];
 		ipc.invoke=async(cmd:string,args:any)=>{
@@ -308,6 +313,7 @@ async function prepareHouse(page:Page, baseURL:string|undefined) {
 				// The native mock retains the workspace snapshot after bootstrap clears localStorage.
 				if(cmd==="read_naia_config")return call(cmd,args);
 			}
+			if(startup && cmd==="read_naia_ui_config")return JSON.stringify(startup);
 			if(cmd==="list_naia_assets"&&args.subdir==="nva-files")return ids;
 				if(cmd==="house_build_status")return w.houseBuild??null;
 				if(cmd==="house_build_start"){
@@ -338,8 +344,40 @@ async function prepareHouse(page:Page, baseURL:string|undefined) {
 			emit({type:"finish",requestId});
 		};
 		localStorage.setItem("naia-config",JSON.stringify({provider:"gemini",model:"gemini-2.5-flash",apiKey:"e2e",enableTools:true,locale:"ko",avatarProvider:"naia-video-avatar",nvaModel:ids[0],onboardingComplete:true,ttsEnabled:true,ttsProvider:"vllm",vllmTtsHost:"http://127.0.0.1:18243",ttsVoice:"default"}));
-	},models);
+		if(startup) localStorage.setItem("naia-config",JSON.stringify({
+			...JSON.parse(localStorage.getItem("naia-config")!), ...startup,
+		}));
+	},{ids:models,hideChat});
 }
+
+test("UC-HOUSE desktop keeps the lead on a normal background with chat hidden",async({page,baseURL})=>{
+	await prepareHouse(page,baseURL,true);
+	await page.goto("/");
+	const lead=page.locator(".avatar-canvas-layer [data-video-avatar-loaded=true]");
+	const room=page.locator(".house-room");
+	const invite=page.getByTitle("아바타 초대·제외");
+	const peer=room.locator(".house-guests button").filter({hasText:"화연"});
+	await expect(lead).toBeVisible({timeout:15000});
+	await expect(page.locator(".naia-overlay")).toBeHidden();
+	for(const remove of [false,true]){
+		await invite.click();
+		await expect(room.locator(".nh-room")).toHaveCount(0);
+		await peer.click();
+		await room.getByRole("button",{name:"작업으로 돌아가기"}).click();
+		await room.getByRole("button",{name:"대화로",exact:true}).click();
+		if(!remove) {
+			const loaded=page.locator(".naia-companions [data-video-avatar-loaded=true]");
+			await expect(loaded).toHaveCount(2,{timeout:15000});
+			await page.reload();
+			await expect(loaded).toHaveCount(2,{timeout:15000});
+		}
+	}
+	await expect(lead).toBeVisible({timeout:15000});
+	await page.getByTitle("나이아의 집 열기",{exact:true}).click();
+	await expect(room.locator(".nh-room")).toBeVisible();
+	await room.getByRole("button",{name:"대화로",exact:true}).click();
+	await expect(lead).toBeVisible({timeout:15000});
+});
 
 test("UC-HOUSE rest suggestion shows the actual result and leaves faces clear",async({page,baseURL},info)=>{
 	test.setTimeout(63000);

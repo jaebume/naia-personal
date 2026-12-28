@@ -8,6 +8,8 @@ import type {
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import slidesIconSvg from "../apps/slides/package-public/icon.svg?raw";
 const HouseRoom = lazy(() => import("./house/HouseRoom"));
+const DesktopStage = lazy(() => import("./house/DesktopStage"));
+import { useDesktopCast, useHouseBackground } from "./house/scene";
 import { getBridgeForApp } from "../lib/active-bridge";
 import { shareHouse } from "./house/house-share";
 import type { Announcement } from "../lib/announcements";
@@ -230,14 +232,14 @@ export function AppMainContent(props: AppMainContentProps) {
 		updateInfo,
 	} = props;
 	const activeAppDescriptor = activeApp ? appRegistry.get(activeApp) : null;
-	const [house, setHouse] = useState<"visit" | "edit" | "closed" | null>(null);
+	const [house, setHouse] = useState<"visit" | "edit" | "closed" | "team" | "invite" | null>(null);
 	const [working, setWorking] = useState(0);
 	const [houseHistoryIssue, setHouseHistoryIssue] = useState(false);
 	const [houseDecorIssue, setHouseDecorIssue] = useState(false);
 	// Keep the sole composer and its deployment guard alive while it owns
 	// unsent work. An empty, hidden chat still releases its resources.
 	const [keepChat, setKeepChat] = useState(false);
-	const inHouse = !showOnboarding && (house === "visit" || house === "edit");
+	const inHouse = !showOnboarding && !!house && house !== "closed";
 	useEffect(() => {
 		if (!isWebMode() && !showOnboarding && !showSplash) return shareHouse(nvaModel);
 	}, [showOnboarding, showSplash, nvaModel]);
@@ -340,6 +342,15 @@ export function AppMainContent(props: AppMainContentProps) {
 		webWorkspacePhase,
 	});
 	const avatarVisible = useAvatarVisible();
+	const homeBackground = useHouseBackground() && !webMode;
+	const desktopReady = !webMode && !showOnboarding && !showSplash;
+	const cast = useDesktopCast(desktopReady && avatarProvider === "naia-video-avatar" && !charcardStageAvatar ? nvaModel : "");
+	const showAvatar = avatarVisible && !import.meta.env.VITE_NAIA_E2E_NO_AVATAR;
+	const staged = desktopReady && !!cast.length && (homeBackground || cast.length > 1);
+	const openTeam = (kind: "team" | "invite") => {
+		if (!avatarVisible) setStoredAvatarVisible(true);
+		setHouse(kind);
+	};
 	// 로그인 후 빈 우측 데스크톱: 앱을 열면 자동 숨고 닫기로 접을 수 있다.
 	const showStarterCards =
 		webMode &&
@@ -430,6 +441,7 @@ export function AppMainContent(props: AppMainContentProps) {
 				onToggleApp={toggleNaia}
 				title={appTitle}
 				onHouse={showOnboarding || showSplash ? undefined : () => setHouse(inHouse ? "closed" : "visit")}
+				onTeam={desktopReady && !inHouse ? openTeam : undefined}
 				houseOpen={inHouse}
 				houseBusy={working}
 				houseHistoryIssue={!inHouse && houseHistoryIssue}
@@ -493,7 +505,12 @@ export function AppMainContent(props: AppMainContentProps) {
 					title={t("hardkoG1a.layout.resizeWorkspace")}
 				/>
 			)}
-			{(naiaVisible || keepChat) && (
+			{!inHouse && desktopReady && (homeBackground || (staged && showAvatar)) && (
+				<ErrorBoundary scope="DesktopStage"><Suspense fallback={null}>
+					<DesktopStage members={showAvatar ? cast : []} home={homeBackground} busy={!!working} />
+				</Suspense></ErrorBoundary>
+			)}
+			{(naiaVisible || keepChat || (desktopReady && showAvatar && !inHouse && !staged)) && (
 				<>
 					{showNarrowMobileChrome &&
 						(activeApp === "workspace" ||
@@ -727,8 +744,8 @@ export function AppMainContent(props: AppMainContentProps) {
 							)}
 						</div>
 					)}
-					{naiaVisible && !inHouse && avatarVisible && !import.meta.env.VITE_NAIA_E2E_NO_AVATAR && (
-						<div className="avatar-canvas-layer">
+					{(naiaVisible || desktopReady) && !inHouse && !staged && showAvatar && (
+						<div className="avatar-canvas-layer" data-chat-hidden={desktopReady && !naiaVisible || undefined}>
 							{charcardStageAvatar ? (
 								<div
 									className="charcard-stage-avatar"
@@ -768,7 +785,7 @@ export function AppMainContent(props: AppMainContentProps) {
 							)}
 						</div>
 					)}
-					<div className="naia-overlay"
+					{(naiaVisible || keepChat) && <div className="naia-overlay"
 						style={naiaVisible ? undefined : { display: "none" }}
 						ref={el=>{if(el)el.inert=inHouse || !naiaVisible}}>
 						<Suspense fallback={null}>
@@ -1083,7 +1100,7 @@ export function AppMainContent(props: AppMainContentProps) {
 							</div>
 						</ChatFrame>
 						</Suspense>
-					</div>
+					</div>}
 				</>
 			)}
 			{uiMode === "workspace" && naiaVisible && !showOnboarding && (

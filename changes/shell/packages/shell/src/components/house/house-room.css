@@ -18,6 +18,58 @@
 	letter-spacing: -.015em;
 	user-select: none;
 }
+.house-room.on-current-scene {
+	background: linear-gradient(to bottom, #111a2450, transparent 22%, transparent 68%, #121d2970);
+}
+.app-root:has(.house-room.on-current-scene) :is(.app-layout, .naia-overlay, .naia-work-rail) {
+	visibility: hidden;
+}
+.naia-companions {
+	position: fixed;
+	inset: 72px 0 0;
+	display: grid;
+	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+	z-index: 1;
+	isolation: isolate;
+	overflow: hidden;
+	pointer-events: none;
+	container-type: size;
+	--ink: #402918;
+	--cream: #fff7e5;
+	--green: #215849;
+	--line: #c9ad80;
+	--nva-center-offset: 0px;
+}
+.naia-companions .house-stage {
+	margin: 0 5% 7cqh;
+	--menu-space: 0px;
+}
+/* Only the empty workspace should pass clicks through to the furniture.
+   Keep the app bar, its dialogs and active apps above the room. */
+.naia-companions[data-scene="house"] ~ .app-layout:has(.content-app--hidden) {
+	pointer-events: none;
+}
+.naia-companions[data-scene="house"] ~ .app-layout .right-area > :not(.right-content),
+.naia-companions[data-scene="house"] ~ .app-layout .right-content > :not(.content-app--hidden) {
+	pointer-events: auto;
+}
+.naia-companions .house-stage .house-seat {
+	max-height: 90%;
+	pointer-events: none;
+}
+.naia-companions .house-seat .house-character canvas[data-video-avatar-prebaked] {
+	inset: 0 !important;
+	width: 100% !important;
+	height: 100% !important;
+	transform: none !important;
+	translate: none !important;
+	object-fit: contain;
+	object-position: center bottom;
+}
+/* The original cat clip has transparent head and foot margins. */
+.naia-companions .house-stage:not([data-count="1"]) .house-character [data-nva-model="naia-anime"] canvas[data-video-avatar-prebaked] {
+	transform: translateY(5%) scale(1.26) !important;
+}
 .house-room * {
 	box-sizing: border-box;
 }

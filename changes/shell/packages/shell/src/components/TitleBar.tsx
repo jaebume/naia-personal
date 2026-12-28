@@ -12,6 +12,7 @@ interface TitleBarProps {
 	onToggleApp: () => void;
 	title?: string;
 	onHouse?: () => void;
+	onTeam?: (mode: "team" | "invite") => void;
 	houseOpen?: boolean;
 	houseBusy?: number;
 	houseHistoryIssue?: boolean;
@@ -23,6 +24,7 @@ export function TitleBar({
 	onToggleApp,
 	title = "Naia",
 	onHouse,
+	onTeam,
 	houseOpen = false,
 	houseBusy = 0,
 	houseHistoryIssue = false,
@@ -68,6 +70,15 @@ export function TitleBar({
 	);
 
 	const houseToggle = onHouse && (
+				<>
+					{onTeam && <>
+						<button type="button" className="titlebar-btn stage-command" onClick={() => onTeam("invite")} title="아바타 초대·제외" aria-label="아바타 초대·제외">
+							<span aria-hidden="true">＋</span> 초대
+						</button>
+						<button type="button" className="titlebar-btn stage-command" onClick={() => onTeam("team")} title="현재 배경에서 아바타별 작업" aria-label="함께 작업">
+							함께 작업
+						</button>
+					</>}
 					<button
 						type="button"
 						className="titlebar-btn"
@@ -102,6 +113,7 @@ export function TitleBar({
 							<output style={{ color: "#ffd38a" }}>· 배치 미저장</output>
 						)}
 					</button>
+				</>
 	);
 	const toggleVerb = appVisible ? t("hardkoG1a.titleBar.hideChat") : t("hardkoG1a.titleBar.showChat");
 	const toggleBtn = (

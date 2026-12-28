@@ -18,6 +18,20 @@ function Invoke-HouseTool($program,[string[]]$params){
     & $program @params *>> $log
     if($LASTEXITCODE){throw "exit $LASTEXITCODE"}
 }
+function Restore-HouseEnvironment([hashtable]$saved) {
+    # PowerShell can turn $null into an empty string when calling a .NET
+    # string overload. An empty override still shadows the bundled agent.
+    foreach($key in $saved.Keys){
+        if($null -eq $saved[$key] -or $key -in @('NAIA_AGENT_SCRIPT','NAIA_AGENT_PROTO_DIR','NAIA_SHELL_ROOT')){
+            if(Test-Path -LiteralPath "Env:$key"){Remove-Item -LiteralPath "Env:$key" -ErrorAction Stop}
+        }else{
+            [Environment]::SetEnvironmentVariable($key,$saved[$key])
+        }
+    }
+    if([Environment]::GetEnvironmentVariables().Contains('NAIA_AGENT_SCRIPT')){
+        throw 'unexpected runtime agent override'
+    }
+}
 function Get-HouseSource {
     # Hash the actual sources including new, not yet committed avatar edits.
     $sha=[Security.Cryptography.IncrementalHash]::CreateHash('SHA256')
@@ -78,7 +92,7 @@ try{
     Invoke-HouseTool $node @('node_modules/typescript/bin/tsc','--noEmit','--pretty','false')
     $phase='tests'
     Publish-HousePhase $phase
-    Invoke-HouseTool $node @('node_modules/vitest/vitest.mjs','run','--maxWorkers=2','--testTimeout','20000','src/components/house/__tests__','src/lib/__tests__/chat-service.test.ts','src/lib/llm/__tests__/registry.test.ts')
+    Invoke-HouseTool $node @('node_modules/vitest/vitest.mjs','run','--maxWorkers=2','--testTimeout','20000','src/components/house/__tests__','src/lib/__tests__/chat-service.test.ts','src/lib/llm/__tests__/registry.test.ts','src/lib/__tests__/logger.test.ts')
     $phase='web'
     Publish-HousePhase $phase
     Invoke-HouseTool $node @('node_modules/vite/bin/vite.js','build')
@@ -95,7 +109,7 @@ try{
     if($snapshot -ne (Get-HouseSource) -or $before -ne (Get-FileHash $installed).Hash){throw 'source or install changed'}
     if($before -eq $after){Publish-HousePhase 'unchanged' 'done';return}
     if((Get-FileHash $publish).Hash -ne $helperHash){throw 'deployment helper changed'}
-    foreach($key in $saved.Keys){[Environment]::SetEnvironmentVariable($key,$saved[$key])}
+    Restore-HouseEnvironment $saved
     $phase='preflight'
     Publish-HousePhase $phase
     Set-Location -LiteralPath $root

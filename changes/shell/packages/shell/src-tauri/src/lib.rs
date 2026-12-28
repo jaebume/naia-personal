@@ -3089,11 +3089,13 @@ fn spawn_agent_core(
     // In dev: tsx for TypeScript direct execution; in prod: compiled JS from bundle
     let agent_script_env = std::env::var("NAIA_AGENT_SCRIPT");
     let agent_script = match &agent_script_env {
-        Ok(value) => {
+        Ok(value) if !value.trim().is_empty() => {
             validate_runtime_agent_script_override(value)?;
             value.clone()
         }
-        Err(_) => resolve_paired_bundled_agent_script(app_handle)?,
+        // Windows launchers may represent an unset build override as "".
+        // Use the same verified bundle as a normal installed startup.
+        Ok(_) | Err(_) => resolve_paired_bundled_agent_script(app_handle)?,
     };
     let use_tsx = agent_script.ends_with(".ts");
     // TypeScript development runs only through a resolved node + tsx CLI pair.

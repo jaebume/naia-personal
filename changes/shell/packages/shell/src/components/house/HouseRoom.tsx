@@ -15,6 +15,7 @@ import { HouseIdeas } from "./HouseIdeas";
 import { HouseInterior, type PendingDecor } from "./HouseInterior";
 import { useHouseVisit, VisitProps } from "./HouseVisit";
 import { HouseUpdate } from "./HouseUpdate";
+import { useHouseBackground } from "./scene";
 import {
 	type Job,
 	active,
@@ -31,7 +32,7 @@ import "./house-room.css";
 const Interior = memo(HouseInterior);
 const RoomAvatar = memo(VideoAvatarCanvas);
 
-type Mode = "visit" | "edit" | "closed";
+type Mode = "visit" | "edit" | "closed" | "team" | "invite";
 type Props = {
 	mode: Mode;
 	setMode: (mode: Mode) => void;
@@ -298,6 +299,14 @@ function Room({
 	const activeTab = useRef<HTMLButtonElement>(null);
 	const visible = mode !== "closed",
 		editing = mode === "edit";
+	const pinned = useHouseBackground();
+	const atHome = pinned || mode === "visit" || editing;
+	useEffect(() => {
+		if (mode === "invite") {
+			setPanel("invite");
+			setMode("team");
+		}
+	}, [mode, setMode]);
 	const count = jobs.filter(active).length;
 	const home = file(nvaModel || "");
 	const current = (id: string) => jobs.find((j) => j.who === id);
@@ -583,7 +592,7 @@ function Room({
 	);
 	const visitRoom = useHouseVisit(
 		members,
-		visible &&
+		atHome && visible &&
 			!editing &&
 			!panel &&
 			!loading &&
@@ -610,9 +619,9 @@ function Room({
 	return (
 		<div
 			ref={visitRoom}
-			className={"house-room" + (editing ? " is-editing" : "")}
+			className={"house-room" + (editing ? " is-editing" : "") + (atHome ? "" : " on-current-scene")}
 			role="region"
-			aria-label="나이아의 집"
+			aria-label={atHome ? "나이아의 집" : "함께 작업"}
 			onKeyDown={(e) => {
 				if (e.key === "Escape" && !e.nativeEvent.isComposing) {
 					e.preventDefault();
@@ -621,13 +630,13 @@ function Room({
 				}
 			}}
 		>
-			<Interior
+			{atHome && <Interior
 				editing={editing}
 				onClose={finishEditing}
 				pending={decor}
 				onSaveIssue={reportDecor}
 				onPet={onPet}
-			/>
+			/>}
 			{!editing && (
 				<div className="house-top">
 					<button
@@ -653,7 +662,7 @@ function Room({
 						대화로
 					</button>
 					<div className="house-location">
-						<b>나이아의 집</b>
+						<b>{atHome ? "나이아의 집" : "함께 작업"}</b>
 						<small>
 							{count
 								? count + "명 작업 중"
@@ -673,7 +682,7 @@ function Room({
 						>
 							＋ 초대
 						</button>
-						<button
+						{atHome && <button
 							type="button"
 							ref={editButton}
 							onClick={() => {
@@ -683,7 +692,7 @@ function Room({
 							}}
 						>
 							집 꾸미기
-						</button>
+						</button>}
 						<HouseIdeas
 							space={adk}
 							jobs={jobs}
@@ -800,7 +809,7 @@ function Room({
 					);
 				})}
 			</div>
-			{!editing && <VisitProps />}
+			{atHome && !editing && <VisitProps />}
 			{!editing && (
 				<div
 					className="house-dock"
@@ -1165,7 +1174,7 @@ function Room({
 									<p>설치된 동영상 아바타가 없습니다.</p>
 								)}
 								<button type="button" className="house-primary" onClick={close}>
-									집으로 돌아가기
+									{atHome ? "집으로 돌아가기" : "작업으로 돌아가기"}
 								</button>
 							</>
 						) : (

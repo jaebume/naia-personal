@@ -37,7 +37,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/e2e/chat-tools.spec.ts",
-      "sha256": "6e6229eb7c8e6222f424dddd3f3a064b42877aef7d87bcb51d14f556fe84b74b",
+      "sha256": "85787fa86709d155024acfd89c5e8200ddf79950d311cc96afc793f168aa2e55",
       "modified": true
     },
     {
@@ -67,7 +67,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src-tauri/src/house_build.ps1",
-      "sha256": "d04b0672a26534258dbec9b3b9984ebca9b034b3fef61a4671c7c205736a4c04",
+      "sha256": "199ea1c7fafc6cdc1bf53a6fda7d34c1186311004ffd2b08d809df0c457225c7",
       "modified": false
     },
     {
@@ -79,7 +79,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src-tauri/src/lib.rs",
-      "sha256": "36c1309224d2683be03577f6396c8f214a5baa5eebf6d0afe20ae9c932e0124a",
+      "sha256": "fa33ea3cb07a5008d9fb5f9da9874b6f6a193eec92186bdba1fa3197eff1b7b2",
       "modified": true
     },
     {
@@ -121,7 +121,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/AppMainContent.tsx",
-      "sha256": "93ae1d1b704173007694adc7784f786872e059ae8886d4cbd3cfe5b66b4020cf",
+      "sha256": "ac5ad54a1818a5552edb10d9a3c66fba3e41856bd78ccf4eea13db5c9f2d091d",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/AppShellFrame.tsx",
+      "sha256": "aaac7835c58fe65297767aa008e05a4698e67362cf6a7e36666c30224f9f1320",
       "modified": true
     },
     {
@@ -175,7 +181,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/SettingsTab.tsx",
-      "sha256": "bb12493250e605c9b1384ca7ec2ccb6fdc4ae2f5afcc721a2c792fd08ba64837",
+      "sha256": "22cb8366c5ec25228c8ff7386cdbf8de444d8b2ddc40bcc7255c96356646e1ab",
       "modified": true
     },
     {
@@ -187,7 +193,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/TitleBar.tsx",
-      "sha256": "02b0a4a60066b7e9c168811fd78cd14dacfd6a1c44f7d3e2ba7b16121b185e73",
+      "sha256": "e8535935913321cf32c19c8db189a06cb8c8e198a1e79529f5ed3395d99db655",
       "modified": true
     },
     {
@@ -282,6 +288,12 @@
     },
     {
       "repo": "shell",
+      "path": "packages/shell/src/components/house/DesktopStage.tsx",
+      "sha256": "8ca73a85ff3e656b59819c9284b828854711c887800d4c1b2c436230d43b5325",
+      "modified": false
+    },
+    {
+      "repo": "shell",
       "path": "packages/shell/src/components/house/Furnishings.tsx",
       "sha256": "8d220e8c527bcbbe2113e73528e2c78a49d0532abc0844125cf7f33f546de3e0",
       "modified": false
@@ -307,7 +319,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseRoom.tsx",
-      "sha256": "6618f4ee48c6ae03181384fc11cad8e0031899607c0f60a635f8c1b02411a0e0",
+      "sha256": "a9d5b0102da8d7e8cadfc9c8cc545bca2b2c268f62c689093bdee46e4458f8a0",
       "modified": false
     },
     {
@@ -379,7 +391,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/house-room.css",
-      "sha256": "3942519539b5f997c31447ee31b7afc98b4d491d2c8d74171983f096b30839e8",
+      "sha256": "a3eb94b6b6a1a4a4a3760683322a9b41b445c09c495e0c1d0276e7a778333f18",
       "modified": false
     },
     {
@@ -392,6 +404,12 @@
       "repo": "shell",
       "path": "packages/shell/src/components/house/house.css",
       "sha256": "293c81943de01b13f05c8020bc0c3b48e15769e65b64e26d02101ace6c55457a",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/scene.ts",
+      "sha256": "c74796ea407cd72ea07788a17a651d9d9ce5c8e40bcd51786eb688a5949e296e",
       "modified": false
     },
     {
@@ -733,7 +751,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/styles/global.css",
-      "sha256": "5fd5a2746320fc10ac968320bf2a2c53f8947be05ce35fce8543a310a5306e83",
+      "sha256": "4e96085f9d8f27aea42b495a32e35ba259a47c53197d48b6ae2052149f21c9e8",
       "modified": true
     },
     {

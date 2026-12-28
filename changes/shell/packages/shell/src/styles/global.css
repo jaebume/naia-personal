@@ -1577,6 +1577,18 @@ body.resizing-col .naia-work-rail::before {
 	isolation: isolate;
 }
 
+.avatar-canvas-layer[data-chat-hidden] {
+	--nva-center-offset: 0px;
+}
+.titlebar .titlebar-btn.stage-command {
+	width: auto;
+	padding: 0 9px;
+	white-space: nowrap;
+	gap: 4px;
+}
+@media (max-width: 510px) {
+	.titlebar .titlebar-btn.stage-command { padding: 0 4px; font-size: 11px; }
+}
 /* Gradient fade at bottom so chat text is legible against avatar */
 .avatar-canvas-layer::after {
 	content: "";
