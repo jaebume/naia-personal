@@ -1142,7 +1142,7 @@ export class ChatTurnHandler {
       ...(systemPrompt !== undefined ? { systemPrompt } : {}),
       signal,
       ...(tools && tools.length ? { tools } : {}),
-      ...(!toolsEnabled ? { toolsEnabled: false } : {}),
+      ...(avatarModel ? { toolsEnabled } : !toolsEnabled ? { toolsEnabled: false } : {}),
       ...(avatarModel ? { avatarWorker: true, onModel: avatarModel } : {}),
       ...(toolsEnabled && !avatarModel && executeTool ? { executeTool } : {}),
       onOllamaThinkingUnsupported: (host, model) => {

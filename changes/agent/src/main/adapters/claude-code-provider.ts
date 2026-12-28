@@ -19,6 +19,36 @@ import type { ProviderConfig, ChatMessage, ProviderChunk } from "../domain/chat.
 //   Query extends AsyncGenerator<SDKMessage, void>
 // ⚠️ SDK 의 message/event 깊은 타입(BetaMessage/BetaRawMessageStreamEvent)은 peer @anthropic-ai/sdk 버전에 묶여
 //    있어 직접 import 하지 않고 **구조적 narrowing** 으로 소비(skipLibCheck 환경에서도 안전, 결합 최소).
+import type { WorkspaceBind } from "../domain/workspace-bind.js";
+import { realpath, lstat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, dirname } from "node:path";
+
+// SDK callbacks are scoped to one approved project. A room worker cannot grant
+// itself shell access, a wider directory or changes to automation configuration.
+export async function houseFileAllowed(root: string, name: string, input: Record<string, unknown>) {
+  if (!["Read", "Glob", "Grep", "Edit", "Write"].includes(name)) return false;
+  const raw = name === "Glob" || name === "Grep" ? input.path ?? "." : input.file_path;
+  if (typeof raw !== "string" || !raw || raw.includes("\0")) return false;
+  if (name === "Glob" && (typeof input.pattern !== "string" || /(^[\\/]|:|\.\.)/.test(input.pattern))) return false;
+  const inside = (base: string, file: string) => {
+    const path = relative(base, file);
+    return !isAbsolute(path) && !path.split(/[\\/]/).some(v =>
+      v === ".." || v.includes(":") || /^(?:\.git|\.env(?:\..*)?|\.codex|\.claude|\.agents|\.ssh|\.aws|naia-settings|secret|node_modules)$/i.test(v));
+  };
+  try {
+    const base = await realpath(root), target = resolve(base,raw);
+    if (!inside(base,target)) return false;
+    try {
+      const stat = await lstat(target);
+      if (stat.isSymbolicLink() || (["Edit","Write"].includes(name) && (!stat.isFile() || stat.nlink !== 1))) return false;
+      return inside(base, await realpath(target));
+    } catch (e) {
+      return name === "Write" && (e as NodeJS.ErrnoException).code === "ENOENT" &&
+        inside(base, await realpath(dirname(target)));
+    }
+  } catch { return false; }
+}
+
 export interface QueryParams {
   prompt: string;
   options?: {
@@ -80,7 +110,7 @@ function foldMessages(messages: readonly ChatMessage[]): { system: string; promp
  * Claude Agent SDK 기반 ProviderPort. **apiKey 없음** — 로컬 Claude Code 구독 인증을 SDK 가 사용.
  * model 미지정 시 config.model. opts.signal → AbortController(SDK abortController 옵션). systemPrompt = opts + system role 합류.
  */
-export function makeClaudeCodeProvider(deps: { model?: string; query?: QueryFn }): ProviderPort {
+export function makeClaudeCodeProvider(deps: { model?: string; query?: QueryFn; workspace?: () => WorkspaceBind | undefined }): ProviderPort {
   const runQuery: QueryFn = deps.query ?? defaultQuery;
   return {
     async *chat(config: ProviderConfig, messages: readonly ChatMessage[], opts: ProviderChatOpts): AsyncIterable<ProviderChunk> {
@@ -96,6 +126,13 @@ export function makeClaudeCodeProvider(deps: { model?: string; query?: QueryFn }
       }
 
       let inTok = 0, outTok = 0;
+      const workerSteps = new Map<string, { id: string; label: string }>();
+      const note = (id: string, name: string) => {
+        if (!id || workerSteps.has(id)) return;
+        const step = { id: "sdk-" + (workerSteps.size+1), label: ["Edit","Write"].includes(name) ? "파일 수정" : "소스 분석" };
+        workerSteps.set(id, step);
+        opts.onProgress?.(JSON.stringify({ ...step, state:"running" }));
+      };
       const toolAcc = new Map<number, ToolAcc>(); // content_block index → 누적 tool_use
 
       // stream_event(=Anthropic raw SSE 와 동형) 1건 → ProviderChunk[] (anthropic-provider 매핑 패턴 재사용).
@@ -114,6 +151,7 @@ export function makeClaudeCodeProvider(deps: { model?: string; query?: QueryFn }
             // must neither echo their arguments nor replay them in the UI loop.
             if (opts.avatarWorker && cb?.type === "tool_use") {
               opts.onNativeAction?.();
+              note(cb.id ?? "", cb.name ?? "");
               break;
             }
             if (cb?.type === "tool_use") toolAcc.set(idx, { id: cb.id ?? `call_${idx}`, name: cb.name ?? "", json: "" });
@@ -147,6 +185,12 @@ export function makeClaudeCodeProvider(deps: { model?: string; query?: QueryFn }
         return out;
       };
 
+      const workspace = opts.avatarWorker ? deps.workspace?.() : undefined;
+      const canEdit = workspace?.filesystemAccess === "workspace-write" && opts.toolsEnabled === true;
+      const canRead = workspace && opts.toolsEnabled !== false;
+      const workerTools = canRead ? ["Read", "Glob", "Grep", ...(canEdit ? ["Edit","Write"] : [])] : [];
+      const allowed = async (name: string, input: Record<string, unknown>) =>
+        !!workspace && workerTools.includes(name) && !!input && await houseFileAllowed(workspace.canonicalRoot, name, input);
       const stream = runQuery({
         prompt: folded.prompt,
         options: {
@@ -156,7 +200,18 @@ export function makeClaudeCodeProvider(deps: { model?: string; query?: QueryFn }
           ...(opts.avatarWorker ? {
             strictMcpConfig: true, mcpServers: {}, persistSession: false,
             settingSources: [],
-            ...(opts.toolsEnabled === false ? { tools: [] } : {}),
+            ...(workspace ? { cwd: workspace.canonicalRoot } : {}),
+            tools: workerTools,
+            // Even SDK-permitted reads must pass the same workspace check.
+            hooks: { PreToolUse: [{ hooks: [async (event: {tool_name: string;tool_input: Record<string,unknown>}) =>
+              await allowed(event.tool_name,event.tool_input) ? {} : { hookSpecificOutput: {
+                hookEventName: "PreToolUse", permissionDecision: "deny",
+                permissionDecisionReason: "이 작업의 파일 범위를 벗어났습니다.",
+              } }] }] },
+            canUseTool: async (name: string, input: Record<string, unknown>) =>
+              await allowed(name,input)
+                ? { behavior: "allow", updatedInput: input }
+                : { behavior: "deny", message: "이 작업공간 안의 허용된 소스 파일만 사용할 수 있습니다." },
           } : {}),
           includePartialMessages: true, // 토큰 단위 stream_event 수신(미설정 시 assistant 완성본만 — 비스트리밍).
         },
@@ -165,6 +220,15 @@ export function makeClaudeCodeProvider(deps: { model?: string; query?: QueryFn }
       try {
         for await (const msg of stream) {
           if (opts.signal?.aborted) break;
+          if (opts.avatarWorker && (msg.type === "user" || msg.type === "assistant")) {
+            const blocks = (msg as {message?:{content?:unknown}}).message?.content;
+            if (Array.isArray(blocks)) for (const block of blocks) {
+              if (block?.type === "tool_use") note(block.id, block.name);
+              if (block?.type !== "tool_result") continue;
+              const step = workerSteps.get(block.tool_use_id);
+              if (step) opts.onProgress?.(JSON.stringify({ ...step, state: block.is_error ? "failed" : "done" }));
+            }
+          }
           if (opts.onModel && (msg.type === "assistant" || msg.type === "system")) {
             const data = msg as { model?: unknown; message?: { model?: unknown } };
             const model = data.message?.model ?? data.model;

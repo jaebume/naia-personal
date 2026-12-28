@@ -14,6 +14,13 @@ const taskID = /^req-\d+-[a-f0-9-]{36}$/i;
 const avatarID = /^avatar-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 export const progressPrefix = "naia.progress.";
 const isBuild = /(?:빌드|컴파일|(?:^|\s)(?:build|compile)\b)/i;
+export function requestsBuild(text:string) {
+  // Only ignore a negated/deferred mention in its own clause. An explicit
+  // build request in another sentence still owns the shared build slot.
+  return text.split(/[.!?。;,\n]/).some(part => isBuild.test(part) &&
+    !/(?:빌드|컴파일)(?:는|를|은|을)?\s*(?:금지|제외|하지\s*마|없이|생략|나중에)|(?:빌드|컴파일).{0,30}(?:내가|제가)\s*(?:할|하겠|진행)|\b(?:do not|don't|skip|without|no)\s+(?:build|compile)\b/i.test(part) &&
+    !/상태|어디까지|어떻게|방법/.test(part)) && !/[?？]$/.test(text);
+}
 export class TurnProgress {
   private jobs = new Map<string, Job>();
   private readonly limit: number;
@@ -71,7 +78,7 @@ export class TurnProgress {
     const m = [...req.messages].reverse().find(m=>m.role==="user");
     const text = m?.content.trim().replace(/\s+/g," ") ?? "";
     const key = digest(JSON.stringify([req.sessionId,text,m?.inlineImages,m?.attachedDocument]));
-    const build = isBuild.test(text) && !/상태|어디까지|어떻게|방법|[?？]$/.test(text);
+    const build = requestsBuild(m?.content.trim() ?? "");
     for (const j of this.jobs.values()) {
       if (j.state !== "running") continue;
       if (j.key === key) return "동일한 작업이 진행 중입니다.";
@@ -172,6 +179,11 @@ export function codexProgress(parent:string, turn:string, send?:(message:string)
     const cmd=String(item["command"]??"");
     const label=type==="commandExecution" ? (isBuild.test(cmd)?"빌드":/\b(test|vitest|pytest|check|tsc)\b/i.test(cmd)?"테스트":/Get-Content|\brg\b|\bcat\b/i.test(cmd)?"소스 분석":"명령 실행")
       :type==="fileChange"?"파일 수정":type==="webSearch"?"웹 검색":type==="mcpToolCall"?"MCP 도구":null;
+    if (method === "item/completed" && type === "commandExecution" &&
+        /app runtime provisioning service is unavailable|protected Core registration is missing|windows sandbox failed/i.test(String(item["aggregatedOutput"] ?? "").slice(0,4096))) {
+      step(String(item["id"]),"Windows 작업 연결 실패","failed");
+      return;
+    }
     if(label) step(String(item["id"]),label,method==="item/started"?"running":
       item["status"]==="failed"||item["status"]==="declined"||item["success"]===false||!!item["exitCode"]?"failed":"done");
   };

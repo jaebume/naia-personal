@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {badge,elapsed,hideFinished,mergeHistory,receive,retainJobs,type Job} from "../house-jobs";
+import {badge,elapsed,hideFinished,mergeHistory,receive,retainJobs,workStatus,type Job} from "../house-jobs";
 import {nextIdea,suggestion} from "../HouseIdeas";
 
 const job=(state:Job["state"]="running",id="A",who=id):Job=>({
@@ -7,6 +7,26 @@ const job=(state:Job["state"]="running",id="A",who=id):Job=>({
 	...(state==="running"?{}:{end:2000})
 });
 describe("UC-HOUSE per-worker lifecycle",()=>{
+	it("keeps edit evidence and tool failures separate from a finished text reply",()=>{
+		const step=(j:Job,label:string,state:string)=>receive(j,{
+			type:"log_entry",requestId:"A",level:"task",timestamp:"",message:JSON.stringify({label,state}),
+		},1100);
+		const finish=(j:Job)=>receive(j,{type:"finish",requestId:"A"},2000);
+		const start:Job={...job(),evidence:"answer",requested:"claude-code-cli:claude-sonnet-5",project:true};
+		expect(workStatus(finish(start))).toBe("답변 완료");
+		expect(finish(step(start,"Windows 작업 연결 실패","failed")).state).toBe("failed");
+		const edited=step(start,"파일 수정","done");
+		expect(workStatus(finish(edited))).toBe("파일 수정");
+		for(const mixed of [
+			step(step(start,"파일 수정","failed"),"파일 수정","done"),
+			step(edited,"테스트","failed"),
+		]){
+			const restored=mergeHistory([],[finish(step(mixed,"소스 분석","done"))])[0];
+			expect(restored.project).toBe(true);
+			expect(restored.requested).toBe(start.requested);
+			expect(workStatus(restored)).toBe("파일 수정 · 일부 오류");
+		}
+	});
 	it("does not cut a surrogate pair or append more text after the answer limit",()=>{
 		const first=receive(job(),{type:"text",requestId:"A",text:"답".repeat(127999)},1500);
 		const part=receive(first,{type:"text",requestId:"A",text:"🌙끝"},1700);

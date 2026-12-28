@@ -28,7 +28,73 @@ export type Job = {
 	askOnly?: boolean;
 	approval?: Approval;
 	reported?: boolean;
+	requested?: string;
+	project?: boolean;
+	evidence?: "answer" | "read" | "run" | "edit" | "mixed" | "error";
 };
+// Only subscription identifiers are accepted. Unknown persisted choices
+// are never sent to a different provider as a fallback.
+export const workerModels = [
+	["codex", "gpt-6.3-astra", "GPT-6.3 Astra"],
+	["codex", "gpt-6.2-astra", "GPT-6.2 Astra"],
+	["codex", "gpt-6.2-sol", "GPT-6.2 Sol"],
+	["codex", "gpt-6.1-terra", "GPT-6.1 Terra"],
+	["codex", "gpt-6.1-sol", "GPT-6.1 Sol"],
+	["codex", "gpt-6-astra", "GPT-6 Astra"],
+	["codex", "gpt-6-sol", "GPT-6 Sol"],
+	["codex", "gpt-6-luna", "GPT-6 Luna"],
+	["codex", "gpt-5.6-luna", "GPT-5.6 Luna"],
+	["claude-code-cli", "claude-sonnet-5", "Claude Sonnet 5"],
+	["claude-code-cli", "claude-opus-4-8", "Claude Opus 4.8"],
+	["claude-code-cli", "claude-haiku-4-5-20251001", "Claude Haiku 4.5"],
+] as const;
+export type Assignment = {
+	who: string;
+	task: string;
+	choice?: string;
+	project?: boolean;
+};
+export const workerChoice = (key?: string) =>
+	workerModels.find(([p, m]) => key === p + ":" + m);
+export function workStatus(j: Job) {
+	if (j.state !== "done" || !j.evidence) return statusText[j.state];
+	return {
+		answer: "답변 완료",
+		read: "조회 완료",
+		run: "실행 확인",
+		edit: "파일 수정",
+		mixed: "파일 수정 · 일부 오류",
+		error: "실행 오류",
+	}[j.evidence];
+}
+function observe(job: Job, step: { label?: string; state?: string }): Job {
+	const text = step.label || "";
+	if (
+		![
+			"소스 분석",
+			"명령 실행",
+			"테스트",
+			"빌드",
+			"파일 수정",
+			"Windows 작업 연결 실패",
+		].includes(text)
+	)
+		return job;
+	// A later retry can succeed, and a test after an edit can fail. Keep
+	// both facts irrespective of ordering or duplicate progress snapshots.
+	if (job.evidence === "mixed") return job;
+	if (step.state === "failed")
+		return { ...job, evidence: job.evidence === "edit" ? "mixed" : "error" };
+	if (step.state !== "done") return job;
+	if (text === "파일 수정")
+		return { ...job, evidence: job.evidence === "error" ? "mixed" : "edit" };
+	if (job.evidence === "edit" || job.evidence === "error") return job;
+	if (text === "소스 분석")
+		return job.evidence && job.evidence !== "answer"
+			? job
+			: { ...job, evidence: "read" };
+	return { ...job, evidence: "run" };
+}
 export const active = (j?: Job) =>
 	j?.state === "running" || j?.state === "stopping";
 export const badgeExpiry = (j?: Job) =>
@@ -126,7 +192,7 @@ export function receive(job: Job, c: AgentResponseChunk, now: number): Job {
 					return { ...job, provider, model, reported, phase };
 				}
 				if (c.level === "task")
-					return withPhase(job, label(v.label) || job.phase);
+					return withPhase(observe(job, v), label(v.label) || job.phase);
 			} catch {}
 			break;
 		case "usage": {
@@ -174,7 +240,9 @@ export function receive(job: Job, c: AgentResponseChunk, now: number): Job {
 				phase: "승인 대기",
 			};
 		case "finish":
-			return end("done", "작업 완료");
+			if (job.evidence === "error")
+				return end("failed", "실행 오류 · 작업 내역과 연결을 확인하세요.");
+			return end("done", workStatus({ ...job, state: "done" }));
 		case "error":
 			return c.message === "cancelled"
 				? end("stopped", "작업 중단")
@@ -227,6 +295,13 @@ export function mergeHistory(current: Job[], stored: unknown): Job[] {
 				// Older records have no tool-policy marker. Reopen as a question.
 				askOnly: j.askOnly !== false,
 				reported: j.reported === true,
+				requested: label(j.requested),
+				project: j.project === true,
+				evidence: ["answer", "read", "run", "edit", "mixed", "error"].includes(
+					j.evidence ?? "",
+				)
+					? j.evidence
+					: undefined,
 			});
 		}
 	}
@@ -447,6 +522,10 @@ export function createBoard(
 		slot.checking = false;
 		if (!valid() || live.get(id) !== slot || slot.revision !== revision) return;
 		if (result?.state === "done") {
+			if (result.steps?.length)
+				list = list.map((j) =>
+					j.id === id ? result.steps.reduce<Job>(observe, j) : j,
+				);
 			const answer = typeof result.answer === "string" ? result.answer : "";
 			if (answer || result.truncated === true)
 				list = list.map((j) =>
@@ -600,7 +679,7 @@ export function createBoard(
 			);
 			publish();
 		},
-		async start(batch: { who: string; task: string }[], askOnly = false) {
+		async start(batch: Assignment[], askOnly = false) {
 			if (preparing || !valid() || !workspace)
 				throw Error("작업공간 연결을 확인해 주세요.");
 			if (
@@ -637,11 +716,23 @@ export function createBoard(
 						? await (await import("../ChatArea")).modelToolBoundary.resolve()
 						: null;
 				if (!valid()) return;
-				const provider = role.provider;
-				const model = role.model || cfg.model || "";
 				const start = Date.now();
-				const jobs = batch.map(
-					({ who, task }): Job => ({
+				const jobs = batch.map(({ who, task, choice, project }): Job => {
+					const target = workerChoice(choice);
+					if (choice && !target)
+						throw Error("사용할 모델을 다시 선택해 주세요.");
+					const provider = target?.[0] ?? role.provider!;
+					const model = target?.[1] ?? (role.model || cfg.model || "");
+					if (
+						project &&
+						!askOnly &&
+						(!boundary?.toolsAllowed ||
+							!["codex", "claude-code-cli"].includes(provider))
+					)
+						throw Error(
+							"소스 작업에는 도구 허용과 Codex 또는 Claude 구독이 필요해요.",
+						);
+					return {
 						id: `req-${start}-${crypto.randomUUID()}`,
 						start,
 						who,
@@ -650,10 +741,13 @@ export function createBoard(
 						askOnly,
 						provider,
 						model,
+						requested: provider + ":" + model,
+						project: !askOnly && !!project,
+						evidence: "answer",
 						phase: "요청 전송 중",
 						answer: "",
-					}),
-				);
+					};
+				});
 				list = [...jobs, ...list];
 				for (const j of jobs) {
 					const abort = new AbortController();
@@ -667,12 +761,21 @@ export function createBoard(
 					};
 					live.set(j.id, slot);
 					startMonitor();
-					if (!sessions.has(j.who))
-						sessions.set(j.who, `avatar-${crypto.randomUUID()}`);
+					const sessionKey = JSON.stringify([
+						j.who,
+						j.requested,
+						j.project,
+						askOnly,
+					]);
+					if (!sessions.has(sessionKey))
+						sessions.set(sessionKey, `avatar-${crypto.randomUUID()}`);
 					const history = list
 						.filter(
 							(h) =>
 								h.who === j.who &&
+								h.requested === j.requested &&
+								h.askOnly === askOnly &&
+								!!h.project === !!j.project &&
 								h.state === "done" &&
 								!h.truncated &&
 								h.answer &&
@@ -686,10 +789,16 @@ export function createBoard(
 						]);
 					void sendChatMessage({
 						requestId: j.id,
-						sessionId: sessions.get(j.who),
+						sessionId: sessions.get(sessionKey),
 						signal: abort.signal,
 						message: j.task,
-						provider: { provider, model, apiKey: "" },
+						provider: { provider: j.provider, model: j.model, apiKey: "" },
+						...(batch.find((b) => b.who === j.who)?.choice || j.project
+							? {
+									avatarRoute:
+										(j.project ? "project:" : "workspace:") + j.requested,
+								}
+							: {}),
 						history,
 						enableTools: !!boundary?.toolsAllowed,
 						disabledSkills: [

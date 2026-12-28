@@ -244,6 +244,9 @@ export function codexServerArgs(worker: boolean): string[] {
   return [
     ...(worker ? ["--config", "mcp_servers={}", "--config", "features.memories=false"] : []),
     "app-server", "--config", `model_reasoning_effort="${APP_SERVER_REASONING_EFFORT}"`,
+    // A standalone CLI does not inherit the desktop provisioning service.
+    // Use the native Windows isolation backend where policy and OS permit it.
+    ...(process.platform === "win32" ? ["--config", "features.prefer_mxc=true"] : []),
   ];
 }
 

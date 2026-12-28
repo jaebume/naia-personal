@@ -55,6 +55,7 @@ function Stand({ id }: { id: string }) {
 				stroke="#492524"
 				strokeWidth="3"
 			/>
+			<path d="M39 221H280V228H39Z" fill={`url(#${id}sheen)`} opacity=".6" />
 			<path
 				d="M37 224L58 209H258L282 224Z"
 				fill="#ca8451"
@@ -102,6 +103,10 @@ export const Furnishing = memo(function Furnishing({
 							stroke="#572b24"
 							strokeWidth="4"
 						/>
+						<path
+							d="M51 145H272L243 168H79Z"
+							fill={`url(#${id}sheen)`}
+						/>
 						<path d="M13 196H303M25 220H290" stroke="#e9b573" strokeWidth="3" />
 						<path
 							d="M48 199V218H272V199M110 199V218M209 199V218"
@@ -137,6 +142,13 @@ export const Furnishing = memo(function Furnishing({
 									fill={paint("jade")}
 									stroke="#456364"
 									strokeWidth="3"
+								/>
+								<ellipse
+									cx="54"
+									cy="126"
+									rx="7"
+									ry="18"
+									fill={`url(#${id}gloss)`}
 								/>
 								<path
 									d="M99 177L109 142L171 154L232 143L243 179L170 186Z"
@@ -179,6 +191,13 @@ export const Furnishing = memo(function Furnishing({
 									stroke="#436864"
 									strokeWidth="3"
 								/>
+								<ellipse
+									cx="139"
+									cy="134"
+									rx="9"
+									ry="16"
+									fill={`url(#${id}gloss)`}
+								/>
 								<ellipse cx="163" cy="115" rx="34" ry="8" fill="#88b2a1" />
 								<circle cx="163" cy="106" r="7" fill="#ca975d" />
 								{[74, 232].map((x) => (
@@ -195,6 +214,13 @@ export const Furnishing = memo(function Furnishing({
 										<path
 											d="M-16 0Q-13 26 0 24Q15 25 16 0"
 											fill={paint("jade")}
+										/>
+										<ellipse
+											cx="-6"
+											cy="9"
+											rx="3"
+											ry="9"
+											fill={`url(#${id}gloss)`}
 										/>
 										<ellipse
 											rx="16"
@@ -225,6 +251,11 @@ export const Furnishing = memo(function Furnishing({
 							strokeWidth="5"
 						/>
 						<path
+							d="M20 199Q74 143 244 175L220 185Q110 160 48 200Z"
+							fill={`url(#${id}sheen)`}
+							opacity=".55"
+						/>
+						<path
 							d="M20 225L107 254Q228 261 302 231M106 230V262"
 							stroke="#dd9557"
 							strokeWidth="3"
@@ -245,6 +276,11 @@ export const Furnishing = memo(function Furnishing({
 							stroke="#432224"
 							fill={paint("oak")}
 							strokeWidth="6"
+						/>
+						<path
+							d="M24 103L90 103L50 258L24 258Z"
+							fill={`url(#${id}sheen)`}
+							opacity=".65"
 						/>
 						{[116, 182].map((y) => (
 							<g key={y} transform={`translate(37 ${y})`}>
@@ -273,6 +309,12 @@ export const Furnishing = memo(function Furnishing({
 											fill="#482126"
 											stroke="#d19d56"
 											strokeWidth="5"
+										/>
+										<circle
+											cx={x - 3}
+											cy="25"
+											r="4"
+											fill={`url(#${id}gloss)`}
 										/>
 										<path
 											d={`M${x - 6} 21h12`}
@@ -306,6 +348,14 @@ export const Furnishing = memo(function Furnishing({
 							fill="#32605d"
 							stroke="#371e25"
 							strokeWidth="4"
+						/>
+						<ellipse
+							cx="-40"
+							cy="-45"
+							rx="70"
+							ry="68"
+							fill={`url(#${id}gloss)`}
+							opacity=".4"
 						/>
 						{[146, 141, 119, 115, 63, 52].map((r, i) => (
 							<circle
@@ -406,6 +456,11 @@ export const Furnishing = memo(function Furnishing({
 							strokeWidth="4"
 						/>
 						<path
+							d="M119 162Q96 205 120 243Q98 198 128 165Z"
+							fill={`url(#${id}sheen)`}
+							opacity=".8"
+						/>
+						<path
 							d="M109 139H203M117 155H193M112 266H197"
 							stroke="#f3d495"
 							strokeWidth="6"
@@ -428,6 +483,13 @@ export const Furnishing = memo(function Furnishing({
 									fill={color}
 									stroke="#412629"
 									strokeWidth="3"
+								/>
+								<rect
+									width="218"
+									height="14"
+									rx="7"
+									fill={`url(#${id}sheen)`}
+									opacity=".7"
 								/>
 								<path d="M38 7H216V30H38Z" fill="#e9c995" />
 								<path
@@ -464,6 +526,11 @@ export const Furnishing = memo(function Furnishing({
 						/>
 						<path d="M120 73H200L198 204L160 221L122 204Z" fill="#ffcc73" />
 						<path
+							d="M122 73H150L142 204L122 196Z"
+							fill={`url(#${id}sheen)`}
+							opacity=".8"
+						/>
+						<path
 							d="M85 76L111 84L115 196L95 183ZM235 76L209 84L205 196L225 183Z"
 							fill="#ff8550"
 						/>
@@ -498,6 +565,13 @@ export const Furnishing = memo(function Furnishing({
 									fill="#e3cd9d"
 									stroke="#51312a"
 									strokeWidth="8"
+								/>
+								<rect
+									y="0"
+									width="26"
+									height="215"
+									fill={`url(#${id}sheen)`}
+									opacity=".5"
 								/>
 								<path
 									d="M9 141L24 107L33 118L50 81L63 117V178H9Z"
@@ -708,6 +782,11 @@ export const Furnishing = memo(function Furnishing({
 							fill={kind === "peony" ? "#3589ab" : "#f19957"}
 							stroke="#774844"
 							strokeWidth="4"
+						/>
+						<path
+							d="M113 185Q78 215 103 252Q82 208 120 188Z"
+							fill={`url(#${id}sheen)`}
+							opacity=".7"
 						/>
 						<path
 							d="M103 164H210M111 180H202M118 262H199"
@@ -948,6 +1027,13 @@ export const Furnishing = memo(function Furnishing({
 							stroke="#c69651"
 							strokeWidth="7"
 						/>
+						<ellipse
+							cx="122"
+							cy="243"
+							rx="18"
+							ry="7"
+							fill={`url(#${id}gloss)`}
+						/>
 						<circle cx="160" cy="167" r="155" fill={paint("aura")} />
 						{[-64, 64, -37, 37, 0].map((angle) => (
 							<path
@@ -991,6 +1077,13 @@ export const Furnishing = memo(function Furnishing({
 							stroke="#ae7741"
 							strokeWidth="8"
 						/>
+						<ellipse
+							cx="130"
+							cy="78"
+							rx="30"
+							ry="18"
+							fill={`url(#${id}gloss)`}
+						/>
 						{[23, 62, 117, 162].map((a, i) => (
 							<ellipse
 								key={a}
@@ -1015,6 +1108,26 @@ export const Furnishing = memo(function Furnishing({
 			width="100%"
 			aria-hidden="true"
 		>
+			<defs>
+				{/* A single reusable gloss and ground-shadow blur for every piece's materials. */}
+				<linearGradient id={`${id}sheen`} x1="0" y1="0" x2=".85" y2="1">
+					<stop offset="0" stopColor="#fff8df" stopOpacity=".62" />
+					<stop offset=".4" stopColor="#fff8df" stopOpacity="0" />
+				</linearGradient>
+				<radialGradient id={`${id}gloss`} cx=".32" cy=".26" r=".75">
+					<stop offset="0" stopColor="#fffceb" stopOpacity=".75" />
+					<stop offset=".45" stopColor="#fffceb" stopOpacity="0" />
+				</radialGradient>
+				<filter
+					id={`${id}aoBlur`}
+					x="-60%"
+					y="-60%"
+					width="220%"
+					height="220%"
+				>
+					<feGaussianBlur stdDeviation="4.5" />
+				</filter>
+			</defs>
 			{kind !== "lamp" && kind !== "rug" && (
 				<>
 					<ellipse
@@ -1024,6 +1137,7 @@ export const Furnishing = memo(function Furnishing({
 						ry="21"
 						fill="#321520"
 						opacity=".18"
+						filter={`url(#${id}aoBlur)`}
 					/>
 					<ellipse
 						cx="159"
@@ -1032,6 +1146,7 @@ export const Furnishing = memo(function Furnishing({
 						ry="14"
 						fill="#28141a"
 						opacity=".33"
+						filter={`url(#${id}aoBlur)`}
 					/>
 				</>
 			)}

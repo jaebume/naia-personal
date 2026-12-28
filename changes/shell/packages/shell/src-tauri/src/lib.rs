@@ -3616,6 +3616,7 @@ async fn agent_dispatcher(
                     .unwrap_or("")
                     .to_string();
                 audit::record_request_context(&request_id, &provider_name, &model_name);
+                let avatar_route = v.get("avatarRoute").map(|s| s.as_str().unwrap_or("").to_owned());
 
                 let req = match agent_grpc::try_json_to_chat_request(&v) {
                     Ok(req) => req,
@@ -3667,7 +3668,7 @@ async fn agent_dispatcher(
                         }
                         let _ = app2.emit("agent_response", &json);
                     };
-                    if let Err(e) = c.chat(req, emit).await {
+                    if let Err(e) = c.chat_routed(req, avatar_route.as_deref(), emit).await {
                         audit::finish_request_context(&req_id_clean);
                         let err = serde_json::json!({"type":"error","requestId":request_id,"message":format!("grpc chat: {}", e)}).to_string();
                         let _ = app_err.emit("agent_response", &err);

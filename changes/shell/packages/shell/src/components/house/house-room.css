@@ -652,6 +652,38 @@
 	background: #fffaef;
 	overscroll-behavior: contain;
 }
+.house-models p {
+	word-break: keep-all;
+	text-wrap: pretty;
+}
+.house-models label {
+	display: grid;
+	gap: 5px;
+	font-size: 14px;
+	font-weight: 650;
+	color: var(--green);
+	margin: 12px 0;
+}
+.house-models label:last-of-type {
+	margin-top: 20px;
+	border-top: 1px solid #d9d3bd;
+	padding-top: 16px;
+}
+.house-models select {
+	width: 100%;
+	min-width: 0;
+	padding: 10px 12px;
+	font: inherit;
+	font-weight: 500;
+	color: #174a40;
+	border: 1px solid #a8c2b7;
+	border-radius: 10px;
+	background: #fffefa;
+}
+.house-models select:focus-visible {
+	outline: 2px solid #26735c;
+	outline-offset: 2px;
+}
 .house-side header {
 	justify-content: space-between;
 	margin-bottom: 15px;

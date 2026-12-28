@@ -53,6 +53,31 @@ function poll(toolName = "naia.avatar.capacity") {
 }
 
 describe("desktop avatar sessions", () => {
+  it("dispatches two different subscriptions while refusing arbitrary destinations and non-avatar overrides", async () => {
+    const {server,ingress} = await fixture();
+    const routed = (s: ReturnType<typeof stream>, ...routes: string[]) =>
+      Object.assign(s, {metadata:{get:(key:string)=>key==="naia-avatar-route"?routes:[]}});
+    const a = routed(avatar("work A"),"project:codex:gpt-6.3-astra");
+    const b = routed(avatar("work B"),"workspace:claude-code-cli:claude-sonnet-5");
+    state.chat(a);
+    state.chat(b);
+    expect(ingress.mock.calls.map(([req])=>req.provider)).toEqual([
+      {provider:"codex", model:"gpt-6.3-astra", avatarProject:true},
+      {provider:"claude-code-cli", model:"claude-sonnet-5"},
+    ]);
+    for (const s of [
+      routed(stream("main"),"project:codex:gpt-6.3-astra"),
+      routed(avatar("other"),"project:codex:../foo"),
+      routed(avatar("bad"),"project:other:gpt-test"),
+      routed(avatar("duplicate"),"workspace:codex:gpt-test","project:codex:gpt-test"),
+    ]) {
+      state.chat(s);
+      expect(s.end).toHaveBeenCalledOnce();
+    }
+    expect(ingress).toHaveBeenCalledTimes(2);
+    for (const s of [a,b]) server.egress.emit(s.request.requestId,{kind:"finish"});
+    await server.shutdown();
+  });
   it.each(["done","failed","stopped"])("recovers a detached %s job after 32 later requests finish first", async outcome => {
     const {server,ingress} = await fixture();
     const now = Date.now();

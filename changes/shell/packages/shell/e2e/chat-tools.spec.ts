@@ -507,9 +507,9 @@ test("UC-HOUSE keeps long history readable during updates and avatar switches",a
 	await expect(side.locator(".house-answer").first()).toContainText("기록 130");
 	await expect.poll(depth).toBeCloseTo(840,-1);
 	await append(2,8,true);
-	await expect(side.locator(".house-meta").first()).toContainText("작업 완료");
+	await expect(side.locator(".house-meta").first()).toContainText("답변 완료");
 	await expect.poll(depth).toBeCloseTo(840,-1);
-	await expect(button("최신 작업으로")).toContainText("작업 완료");
+	await expect(button("최신 작업으로")).toContainText("답변 완료");
 	await side.screenshot({path:info.outputPath("completed.png")});
 	const tabs=side.locator(".house-tabs button");
 	await tabs.last().focus();
@@ -806,13 +806,13 @@ test("UC-HOUSE marks a partial answer before and after reopening its history",as
 		const w=window as any,requestId=w.houseTest[0].requestId;
 		w.__NAIA_E2E__.emitEvent("agent_response",JSON.stringify({type:"finish",requestId}));
 	});
-	await expect(room.locator(".house-meta")).toContainText("작업 완료");
+	await expect(room.locator(".house-meta")).toContainText("답변 완료");
 	await expect(partial).toBeVisible();
 	await expect(room.getByRole("combobox",{name:"작업 바로가기"}).locator("option")).toContainText("일부");
 	expect(await room.locator(".house-scroll").evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);
 	await page.screenshot({path:info.outputPath("partial-answer.png")});
 	await page.keyboard.press("Escape");
-	await expect(actor.locator(".house-status.is-done")).toContainText("작업 완료");
+	await expect(actor.locator(".house-status.is-done")).toContainText("답변 완료");
 	await actor.hover();await expect(actor.locator(".house-hover")).toContainText("일부");
 	await page.screenshot({path:info.outputPath("partial-hover.png")});
 	await send("두 번째 확인");
@@ -876,7 +876,7 @@ test("UC-HOUSE resumes parallel results with the actual duration and remaining b
 	await expect(room.locator(".house-status.is-running")).toHaveCount(0,{timeout:4400});
 	const actors=room.locator(".house-actor");
 	await expect(actors.nth(0).locator(".house-status")).toHaveCount(0);
-	await expect(actors.nth(1).locator(".house-status")).toHaveText("작업 완료");
+	await expect(actors.nth(1).locator(".house-status")).toHaveText("답변 완료");
 	await actors.nth(1).hover();
 	await expect(actors.nth(1).locator(".house-hover")).toContainText("04:35 소요");
 	await page.screenshot({path:info.outputPath("recovered-hover.png")});
@@ -1015,6 +1015,67 @@ test("UC-HOUSE recovers a missed finish while the room is closed",async({page,ba
 	expect(await page.evaluate(()=>(window as any).houseTest.length)).toBe(1);
 });
 
+test("UC-HOUSE separate subscriptions route source edits and distinguish failures",async({page,baseURL},info)=>{
+	await prepareHouse(page,baseURL);
+	await page.setViewportSize({width:1080,height:760});
+	await page.goto("/");
+	const room=page.locator(".house-room");
+	await page.locator('[title="나이아의 집 열기"]').click();
+	await expect(room.locator(".house-actor")).toHaveCount(1,{timeout:12000});
+	await room.getByText("＋ 초대",{exact:true}).first().click();
+	await room.locator(".house-guests button").filter({hasText:"화연"}).click();
+	await room.locator(".house-side .house-primary").click();
+	await room.getByText("모델·폴더",{exact:true}).click();
+	const panel=room.getByRole("dialog",{name:"작업 모델과 폴더"});
+	await panel.getByLabel("월백 작업 모델").selectOption("codex:gpt-6.3-astra");
+	await panel.getByLabel("화연 작업 모델").selectOption("claude-code-cli:claude-sonnet-5");
+	await panel.getByLabel("작업 폴더").selectOption("project");
+	await page.screenshot({path:info.outputPath("models.png")});
+	await panel.getByRole("button",{name:/닫기/}).click();
+	for(const [i,t] of ["아바타 움직임 구현","마루 그림자와 가구 광택 보완"].entries())await room.locator("textarea").nth(i).fill(t);
+	await room.locator(".house-send .house-primary").click();
+	await expect(room.locator(".house-status.is-running")).toHaveCount(2);
+	expect(await page.evaluate(()=>(window as any).houseTest.map((r:any)=>[r.avatarRoute,r.enableTools]))).toEqual([
+		["project:codex:gpt-6.3-astra",true],["project:claude-code-cli:claude-sonnet-5",true],
+	]);
+	await page.evaluate(()=>{
+		const w=window as any;
+		for(const [i,r] of w.houseTest.entries()){
+			const requestId=r.requestId;
+			const message=JSON.stringify(i?{label:"Windows 작업 연결 실패",state:"failed"}:{label:"파일 수정",state:"done"});
+			w.__NAIA_E2E__.emitEvent("agent_response",JSON.stringify({type:"log_entry",requestId,level:"task",message}));
+			w.completeHouse(i);
+		}
+	});
+	await expect(room.locator(".house-status").first()).toContainText("파일 수정");
+	await expect(room.locator(".house-status").last()).toContainText("작업 실패");
+	await room.getByText("공통 질문",{exact:true}).click();
+	await room.getByText("모두 선택",{exact:true}).click();
+	await room.locator("textarea").first().fill("공통 질문");
+	await room.locator(".house-send .house-primary").click();
+	await expect(room.locator(".house-status.is-running")).toHaveCount(2);
+	expect(await page.evaluate(()=>(window as any).houseTest.slice(2).map((r:any)=>[r.avatarRoute,r.enableTools]))).toEqual([
+		["workspace:codex:gpt-6.3-astra",false],["workspace:claude-code-cli:claude-sonnet-5",false],
+	]);
+});
+
+test("UC-HOUSE idle visits move near a furnishing then stop on interaction",async({page,baseURL},info)=>{
+	await prepareHouse(page,baseURL);
+	await page.setViewportSize({width:1080,height:760});
+	await page.emulateMedia({reducedMotion:"no-preference"});
+	await page.goto("/");
+	const room=page.locator(".house-room");
+	await page.locator('[title="나이아의 집 열기"]').click();
+	await expect(room.locator(".house-actor")).toHaveCount(1,{timeout:12000});
+	await page.mouse.move(2,2);
+	await expect(room.locator(".house-seat[data-visit]")).toHaveCount(1,{timeout:41000});
+	await expect(room.locator(".nh-piece[data-visited]")).toHaveCount(1);
+	await page.waitForTimeout(2250);
+	await page.screenshot({path:info.outputPath("visit.png")});
+	await room.getByText("모델·폴더",{exact:true}).click();
+	await expect(room.locator("[data-visit],[data-visited]")).toHaveCount(0);
+});
+
 test("UC-HOUSE interleaved answers keep their own model, final text and history",async({page,baseURL},info)=>{
 	await prepareHouse(page,baseURL);
 	await page.setViewportSize({width:420,height:660});
@@ -1062,7 +1123,7 @@ test("UC-HOUSE interleaved answers keep their own model, final text and history"
 		}
 	});
 	const check=async(i:number)=>{
-		await expect(room.locator(".house-meta")).toContainText(i===2?"작업 실패":"작업 완료");
+		await expect(room.locator(".house-meta")).toContainText(i===2?"작업 실패":"답변 완료");
 		await expect(room.locator(".house-meta")).toContainText("test-model-"+(i+1));
 		await expect(room.locator("article h3")).toHaveText(tasks[i]);
 		expect(await answer.textContent()).toBe(texts[i]+"마침");

@@ -171,6 +171,8 @@ interface SendChatOptions {
 	requestId: string;
 	/** Local session ID — agent uses this to persist the conversation locally. */
 	sessionId?: string;
+	/** Per-avatar subscription selection, never a URL, credential or file path. */
+	avatarRoute?: string;
 	appName?: string;
 	ttsVoice?: string;
 	ttsEngine?: "auto" | "gateway" | "google";
@@ -432,6 +434,7 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 		type: "chat_request",
 		requestId,
 		...(sessionId && { sessionId }),
+		...(room && opts.avatarRoute ? { avatarRoute: opts.avatarRoute } : {}),
 		...(appName !== undefined ? { appName } : {}),
 		provider: providerSafe,
 		messages: [

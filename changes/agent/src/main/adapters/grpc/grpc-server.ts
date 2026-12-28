@@ -219,6 +219,21 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
         return;
       }
       if (req.kind === "chat") {
+        // Only the avatar dispatch header may select a subscription. Never
+        // accept credentials, paths, shell options or endpoints from a caller.
+        const routes = call.metadata?.get("naia-avatar-route") ?? [];
+        if (routes.length) {
+          const route = routes[0];
+          const match = typeof route === "string" && /^(workspace|project):(codex:gpt-[a-z0-9.-]{1,64}|claude-code-cli:claude-[a-z0-9.-]{1,64})$/.exec(route);
+          if (!match || routes.length !== 1 || !req.sessionId?.startsWith("avatar-") ||
+              req.providerSession || req.channel || req.activityResume) {
+            call.write(emitToProto(req.requestId, {kind:"error",message:"아바타의 모델 또는 작업 범위를 확인하세요."}));
+            call.end();
+            return;
+          }
+          const [provider,model] = match[2].split(":");
+          req = {...req, provider:{provider,model,...(match[1] === "project" ? {avatarProject:true} : {})}};
+        }
         const checked = validateSecurityWireRequest(req, deps.resolveSecurityTrust?.(req));
         if (!checked.ok) {
           if (!checked.requestId) {

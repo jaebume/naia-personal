@@ -11,6 +11,7 @@
 }
 .nh-background {
 	background: #69412f;
+	box-shadow: inset 0 0 12cqh 2cqh #190d0b5c;
 }
 .nh-room {
 	z-index: 1;
@@ -38,8 +39,11 @@
 .nh-room.nh-visit .nh-piece:is(:hover, :focus-visible) .nh-art {
 	filter: brightness(1.12) drop-shadow(0 0 5px #ffd995c2);
 }
+.nh-art {
+	filter: drop-shadow(0 .4cqh .5cqh #2a140f42);
+}
 .nh-room.nh-day .nh-art {
-	filter: saturate(1.16) brightness(1.06);
+	filter: saturate(1.16) brightness(1.06) drop-shadow(0 .4cqh .5cqh #2a140f38);
 }
 .nh-room .nh-piece[data-piece][data-unlit] svg {
 	filter: brightness(0.53) saturate(0.62);

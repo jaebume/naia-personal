@@ -166,6 +166,14 @@ function BookWall({ id, side }: { id: string; side: number }) {
 				/>
 			))}
 			<rect x="210" y="44" width="48" height="628" fill={`url(#${id}column)`} />
+			<rect
+				x="210"
+				y="44"
+				width="48"
+				height="628"
+				fill={`url(#${id}pillarGlow)`}
+				opacity=".88"
+			/>
 			<path
 				d="M216 83V653H251V83M222 86V647H245V86"
 				stroke="#dcb371"
@@ -282,8 +290,8 @@ export const StudyScene = memo(function StudyScene({
 				{[
 					["sky", sky, haze, sun],
 					["lake", water, haze, water],
-					["oak", "#a5603e", "#75402b", "#49262a"],
-					["plank", "#74402c", "#c28653", "#814632"],
+					["oak", "#b8724a", "#7d4730", "#43222a"],
+					["plank", "#835039", "#d19766", "#7a3f2f"],
 					["alcove", "#21181b", "#38232a", "#68412f"],
 				].map(([key, a, b, c]) => (
 					<linearGradient key={key} id={id + key} x2="0" y2="1">
@@ -317,6 +325,28 @@ export const StudyScene = memo(function StudyScene({
 					<stop stopColor={sun} stopOpacity=".57" />
 					<stop offset="1" stopColor={sun} stopOpacity="0" />
 				</linearGradient>
+				{/* Rounds the flat oak posts into lit, lathe-turned columns. */}
+				<linearGradient id={`${id}pillarGlow`} x2="1" y2="0">
+					<stop offset="0" stopColor="#24110f" stopOpacity=".6" />
+					<stop offset=".2" stopColor="#ffe6ac" stopOpacity=".52" />
+					<stop offset=".48" stopColor="#ffe6ac" stopOpacity="0" />
+					<stop offset=".8" stopColor="#ffe6ac" stopOpacity=".3" />
+					<stop offset="1" stopColor="#1b0d0c" stopOpacity=".65" />
+				</linearGradient>
+				{/* A warm pool of reflected window light settling on the lacquered floor. */}
+				<linearGradient id={`${id}floorSheen`} x2="0" y2="1">
+					<stop offset="0" stopColor={sun} stopOpacity={night ? 0.07 : dusk ? 0.22 : 0.3} />
+					<stop offset=".55" stopColor={sun} stopOpacity="0" />
+				</linearGradient>
+				<filter
+					id={`${id}blurS`}
+					x="-60%"
+					y="-60%"
+					width="220%"
+					height="220%"
+				>
+					<feGaussianBlur stdDeviation="9" />
+				</filter>
 				<pattern
 					id={`${id}lattice`}
 					width="54"
@@ -531,6 +561,13 @@ export const StudyScene = memo(function StudyScene({
 					/>
 					<rect x="246" width="153" height="659" fill={paint("lattice")} />
 					<rect x="389" width="31" height="659" fill={paint("column")} />
+					<rect
+						x="389"
+						width="31"
+						height="659"
+						fill={`url(#${id}pillarGlow)`}
+						opacity=".82"
+					/>
 					<path
 						d="M260 505H399M260 525H399M260 569H399M260 585H399"
 						stroke="#64322a"
@@ -545,6 +582,13 @@ export const StudyScene = memo(function StudyScene({
 						strokeWidth="3"
 					/>
 					<rect x="634" width="16" height="570" fill={paint("column")} />
+					<rect
+						x="634"
+						width="16"
+						height="570"
+						fill={`url(#${id}pillarGlow)`}
+						opacity=".78"
+					/>
 					<path
 						d="M453 657V605H627V653M677 657V605H793V653"
 						stroke="#42222a"
@@ -562,6 +606,13 @@ export const StudyScene = memo(function StudyScene({
 				strokeWidth="4"
 			/>
 			<path d="M0 658H1600V1000H0Z" fill={paint("plank")} />
+			<rect
+				x="0"
+				y="658"
+				width="1600"
+				height="230"
+				fill={`url(#${id}floorSheen)`}
+			/>
 			{Array.from({ length: 17 }, (_, i) => {
 				const dx = (i - 8) * 116;
 				return (
@@ -629,6 +680,26 @@ export const StudyScene = memo(function StudyScene({
 				ry="210"
 				fill={paint("aura")}
 				opacity=".14"
+				filter={`url(#${id}blurS)`}
+			/>
+			{/* Soft contact shadows anchoring the alcove shelving to the floor. */}
+			<ellipse
+				cx="130"
+				cy="664"
+				rx="150"
+				ry="20"
+				fill="#140b0c"
+				opacity=".3"
+				filter={`url(#${id}blurS)`}
+			/>
+			<ellipse
+				cx="1470"
+				cy="664"
+				rx="150"
+				ry="20"
+				fill="#140b0c"
+				opacity=".3"
+				filter={`url(#${id}blurS)`}
 			/>
 			<path
 				d="M0 0H1600V51L1382 32L1308 20H291L229 43L0 60Z"

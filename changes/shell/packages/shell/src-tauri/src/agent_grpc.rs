@@ -611,9 +611,27 @@ impl AgentGrpc {
     pub async fn chat<F: FnMut(String)>(
         &mut self,
         req: ChatRequest,
+        emit: F,
+    ) -> Result<(), tonic::Status> {
+        self.chat_routed(req, None, emit).await
+    }
+
+    pub async fn chat_routed<F: FnMut(String)>(
+        &mut self,
+        req: ChatRequest,
+        route: Option<&str>,
         mut emit: F,
     ) -> Result<(), tonic::Status> {
-        let mut stream = self.client.chat(req).await?.into_inner();
+        let mut request = tonic::Request::new(req);
+        if let Some(route) = route {
+            if !request.get_ref().session_id.as_deref().unwrap_or("").starts_with("avatar-")
+                || route.len() > 100 || route.is_empty() {
+                return Err(tonic::Status::invalid_argument("Invalid avatar route"));
+            }
+            request.metadata_mut().insert("naia-avatar-route", route.parse()
+                .map_err(|_| tonic::Status::invalid_argument("Invalid avatar model"))?);
+        }
+        let mut stream = self.client.chat(request).await?.into_inner();
         while let Some(ev) = stream.message().await? {
             emit(agent_event_to_ui_json(&ev).to_string());
         }

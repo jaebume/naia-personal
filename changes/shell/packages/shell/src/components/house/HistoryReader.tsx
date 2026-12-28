@@ -5,7 +5,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { type Job, statusText } from "./house-jobs";
+import { type Job, workStatus } from "./house-jobs";
 
 // Each workspace owns a short-lived set of reading positions. No answers or
 // task descriptions are copied into the position map or persisted to disk.
@@ -83,7 +83,7 @@ export function HistoryReader({
 			: head.id !== mark.head
 				? "새 작업"
 				: head.state !== mark.state
-					? statusText[head.state]
+					? workStatus(head)
 					: "";
 	const clear = useCallback(() => {
 		restoredTop.current = null;

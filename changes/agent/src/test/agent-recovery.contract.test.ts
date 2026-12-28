@@ -2,8 +2,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { ChatTurnHandler, type HandlerDeps } from "../main/app/chat-turn-handler.js";
 import { makeInMemoryApproval } from "../main/adapters/approval.js";
-import { TurnProgress } from "../main/adapters/turn-progress.js";
-import { makeClaudeCodeProvider } from "../main/adapters/claude-code-provider.js";
+import { TurnProgress, requestsBuild } from "../main/adapters/turn-progress.js";
+import { makeClaudeCodeProvider, houseFileAllowed } from "../main/adapters/claude-code-provider.js";
 import { makeBudgetedConversation } from "../main/adapters/budgeted-conversation.js";
 import { makeFileConversationLog } from "../main/adapters/conversation-log-store.js";
 import { makeReloadableMemory, type ReloadableMemoryDelegate } from "../main/adapters/reloadable-memory.js";
@@ -16,6 +16,27 @@ const req: ChatRequest = {
   messages: [{ role: "user", content: question }],
 };
 const tool = { name: "demo", parameters: {}, description: "demo" };
+
+describe("UC-HOUSE-WORK", () => {
+  it("holds the shared build slot only for an actual build instruction", () => {
+    expect(requestsBuild("이동 효과를 구현해줘. 빌드 및 실행 검증은 통합 후 내가 할게")).toBe(false);
+    expect(requestsBuild("빌드하지 마. 가구만 수정해 줘")).toBe(false);
+    expect(requestsBuild("빌드하지 마.\n다른 폴더는 빌드해 줘")).toBe(true);
+    expect(requestsBuild("소스를 빌드해줘")).toBe(true);
+    expect(codexServerArgs(true).includes("features.prefer_mxc=true")).toBe(process.platform==="win32");
+  });
+  it("constrains worker file tools to their configured working tree", async () => {
+    const root=process.cwd();
+    expect(await houseFileAllowed(root,"Read",{file_path:"package.json"})).toBe(true);
+    expect(await houseFileAllowed(root,"Write",{file_path:"new-source.ts"})).toBe(true);
+    for(const file_path of ["../outside","naia-settings/config.json",".git/config",".env.local","node_modules/.bin/tool"]){
+      expect(await houseFileAllowed(root,"Read",{file_path})).toBe(false);
+      expect(await houseFileAllowed(root,"Write",{file_path})).toBe(false);
+    }
+    expect(await houseFileAllowed(root,"Glob",{pattern:"../*.json"})).toBe(false);
+    expect(await houseFileAllowed(root,"Bash",{file_path:"package.json"})).toBe(false);
+  });
+});
 const call = { name: tool.name, args: {}, id: "t" };
 function fixture(rounds: number, overrides: Partial<HandlerDeps> = {}) {
   let n = 0;

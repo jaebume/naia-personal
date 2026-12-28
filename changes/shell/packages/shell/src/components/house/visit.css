@@ -1,0 +1,57 @@
+@media (prefers-reduced-motion: no-preference) {
+	.house-stage .house-seat[data-resting][data-visit]:not(.busy, [data-pet-smile]) {
+		transform-origin: 50% 100%;
+		animation: visit-trip 6s ease-in-out;
+	}
+	.house-seat[data-visit][data-resting]::before {
+		content: attr(data-visit-note);
+		position: absolute;
+		z-index: 2;
+		bottom: calc(100% + 6px);
+		width: max-content;
+		max-width: 98%;
+		padding: 5px 12px;
+		border: 1px solid #e3bf80;
+		border-radius: 16px 16px 16px 4px;
+		color: var(--green);
+		background: var(--cream);
+		box-shadow: 0 3px 10px #40291830;
+		font-size: 15px;
+		font-weight: 600;
+		pointer-events: none;
+		opacity: 0;
+		animation: visit-note 6s ease-in-out;
+	}
+	.house-seat[data-visit="read"] { --gesture: translateY(3%) rotate(3deg); }
+	.house-seat[data-visit="sip"] { --gesture: translateY(-2%) rotate(-4deg); }
+	.house-seat[data-visit="flower"] { --gesture: rotate(4deg); }
+	.house-seat[data-visit="pet"] { --gesture: scaleY(.93) rotate(-3deg); }
+	.house-seat[data-visit][data-resting] .house-character {
+		animation: visit-steps 6s ease-in-out;
+	}
+	.nh-visit .nh-piece[data-visited]:not([data-reacting]) .nh-art {
+		animation: visit-glow 6s ease-in-out;
+	}
+	.house-stage .house-seat[data-visit]:active {
+		animation-play-state: paused !important;
+	}
+}
+
+@keyframes visit-trip {
+	0%, 100% { transform: translate(0, 0) scale(1); }
+	28%, 72% { transform: translate(var(--visit-x), var(--visit-y)) scale(.84); }
+}
+@keyframes visit-steps {
+	0%, 14%, 28%, 50%, 72%, 86%, 100% { transform: none; }
+	7%, 79% { transform: translateY(-5px) rotate(1deg); }
+	21%, 93% { transform: translateY(-5px) rotate(-1deg); }
+	40%, 61% { transform: var(--gesture); }
+}
+@keyframes visit-note {
+	26%, 73% { opacity: 0; transform: translateY(6px); }
+	33%, 66% { opacity: 1; transform: translateY(0); }
+}
+@keyframes visit-glow {
+	26%, 73% { filter: none; }
+	38%, 62% { filter: brightness(1.15) drop-shadow(0 0 6px #ffe398); }
+}

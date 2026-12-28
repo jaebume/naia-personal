@@ -7,13 +7,13 @@
     {
       "repo": "shell",
       "path": "docs/requirements.md",
-      "sha256": "11f3a63047bc042689b9e9d33223fd3660e3a886ac33ccd2261bc22e6b4bc2f3",
+      "sha256": "5929f801e7134b0d93185ee227823a137a8d266b706c7db160041888bfd86573",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "docs/user-scenarios.md",
-      "sha256": "962cfb84ea0ca5b5ed61ae2bd340f40123b38aaebaa11b6bb5ff5741a4c6df71",
+      "sha256": "9d5259faf7b3c7eabe10c6dbb6b3d413a62b07186b58d82f89008b02a625052d",
       "modified": true
     },
     {
@@ -37,7 +37,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/e2e/chat-tools.spec.ts",
-      "sha256": "a10ece32d8754ca39ca5ebaacb36030e27f2406fb507827f6f05a1d031a5e8c4",
+      "sha256": "680b44d454e61f08ab38c8212b0fbe816e0b23a7eafdc0974bd9bcc74b2c481a",
       "modified": true
     },
     {
@@ -55,7 +55,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src-tauri/src/agent_grpc.rs",
-      "sha256": "7478c2ad44f35c0d8b9bb7c796016a28e39a8847de4453cc399eb61c4e7cffca",
+      "sha256": "c3133261c65ee02c46945e74bf33d3933e301e14519733aa985a2eb9e0230efc",
       "modified": true
     },
     {
@@ -67,7 +67,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src-tauri/src/lib.rs",
-      "sha256": "b9fe48f60e9e76e2daca2ab000f7a81366b162cee6c33e6a1591dc6a41aab01d",
+      "sha256": "8ad24541998d80b89112f0c83168e4d572cc25fe97d24c6c53922f06b320fd45",
       "modified": true
     },
     {
@@ -271,13 +271,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/Furnishings.tsx",
-      "sha256": "2049d4571d608ce3237d71dd1e06b272ff795c2ebc5a56d1a569f9a865723ac7",
+      "sha256": "8d220e8c527bcbbe2113e73528e2c78a49d0532abc0844125cf7f33f546de3e0",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HistoryReader.tsx",
-      "sha256": "d998fa4f47d8502b0802b9cd0e1985a5e7a08bc97b96e366a58179c01d51555c",
+      "sha256": "4ccf70216eeabfe061289a1ee3864aaeebf8129df03d4899ee8c886e4de5c445",
       "modified": false
     },
     {
@@ -295,7 +295,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseRoom.tsx",
-      "sha256": "4104ae6574e4bf827698ea0c32a620c8ad105759b8d5de65101d5011bdc4f982",
+      "sha256": "24126a3f482ab0997d278982f0e7de4b7386bd36f06de22ba190552408f39c2f",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/HouseVisit.tsx",
+      "sha256": "e8ff7ec8096bcafbd8d774c2552a8c4a028fc19fb16d4201dac94683293ca292",
       "modified": false
     },
     {
@@ -307,7 +313,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/StudyScene.tsx",
-      "sha256": "2280d1c504efc7b78b37fd0b269a890d222202dba199ff99c31814e5b2f53171",
+      "sha256": "cae822e529bccaad6308d6cb3f34f782e620af8b1ba21af413a21ca1b061a135",
       "modified": false
     },
     {
@@ -319,13 +325,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/__tests__/house-jobs.test.ts",
-      "sha256": "6f9527104edb5911a84df5f5e8190ef8bdcb28eca17b8954e28dc35eda0389c4",
+      "sha256": "55fee50c78924c30a799fec3fc4b09719ff1eea62d0b90269ab1d2fed4b9c737",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/__tests__/house-recipients.test.tsx",
-      "sha256": "636715bf221a5ad86b85447cca0d79f2c6b6226aa1614cf9ddee76a3928c8c48",
+      "sha256": "f3ec7a5e6646b1053b14ef6b217ed0373df8b2f48a51f13eae3747754cda078b",
       "modified": false
     },
     {
@@ -349,13 +355,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/house-jobs.ts",
-      "sha256": "ae7cf41330bb9fafdc6a10c1c4900aab094434d95ea39837315a54741d30cb7c",
+      "sha256": "86108a65918949ce972076e48187a0fe19a5f6d9161a7677e7cfb4f4f4fe9ae8",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/house-room.css",
-      "sha256": "9316758e9f62a56ab13e6e57e30a5acc17234b67b18e32013ea752f82a0f012d",
+      "sha256": "5dff64fd06af4093f7ff4972430021c75c8f7f7cead47e2a1d0a7294a7d200a4",
       "modified": false
     },
     {
@@ -367,7 +373,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/house.css",
-      "sha256": "0b70a7fa9962bd966e9628c91e6562c4a53ff8ad26977e7bf325e8ae07e38a67",
+      "sha256": "293c81943de01b13f05c8020bc0c3b48e15769e65b64e26d02101ace6c55457a",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/visit.css",
+      "sha256": "1acfdcce58472faa9629b0ea2264f9d76e5a847ef2e4f569d6cd6818a7f9cb64",
       "modified": false
     },
     {
@@ -559,7 +571,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/chat-service.ts",
-      "sha256": "17f12a542ec824b89f753e15af8a0f07184e643edf385abe714e46da5ce17f47",
+      "sha256": "4175cd0f4c7ef7e925ff5588509f0d7fe41dc692275038995b510fd639837744",
       "modified": true
     },
     {
@@ -709,13 +721,13 @@
     {
       "repo": "agent",
       "path": "docs/requirements.md",
-      "sha256": "d18c63123d0f2c825560771d4539cb031b21f3bafd55f212082fae07aedbe25b",
+      "sha256": "0ab1fd202b05706c343c18a5b2f42a6a7f35557653b5f655018e15827bc46390",
       "modified": true
     },
     {
       "repo": "agent",
       "path": "docs/user-scenarios.md",
-      "sha256": "91c2a58e2e4cddb0520b9a689feaaf6c813fd780758a618b7af6eae1b4aa4e2c",
+      "sha256": "288c06baa29ed366b14a5dd1648757f914da3320ab58d5598b3b4e8495abd3dd",
       "modified": true
     },
     {
@@ -739,13 +751,13 @@
     {
       "repo": "agent",
       "path": "src/main/adapters/claude-code-provider.ts",
-      "sha256": "43d7ef465c08df17dcbe5fb9f46c82fab16d713128f52021ea89e7846c35de04",
+      "sha256": "78b04746f941eaccd0f6c42b93a71f65813873e73effa38e774a3bbe3ada50ee",
       "modified": true
     },
     {
       "repo": "agent",
       "path": "src/main/adapters/codex-app-server-provider.ts",
-      "sha256": "fba187293def12aa416a826e949a1663d2912cedd4b063cfb0db4a1450ba0716",
+      "sha256": "c13cda5b7fe0a5dcdff4fababeb025bf8036152ab62a2a1f68ba1b197ff1f452",
       "modified": true
     },
     {
@@ -763,7 +775,7 @@
     {
       "repo": "agent",
       "path": "src/main/adapters/grpc/grpc-server.ts",
-      "sha256": "fc999fdc2cc1b0b93b455ac13fb975c4203a3c030dc774df05dcfe1c43d68de9",
+      "sha256": "18599485d63d8d2beae762ca437eb760e126f8a483c644c0e0359457a398e0d3",
       "modified": true
     },
     {
@@ -786,6 +798,12 @@
     },
     {
       "repo": "agent",
+      "path": "src/main/adapters/provider-resolver.ts",
+      "sha256": "da59ffec8eec5cb07be4c8f4d9ccf28d59f6ec1c12710c6856fd7008b054bc1d",
+      "modified": true
+    },
+    {
+      "repo": "agent",
       "path": "src/main/adapters/reloadable-memory.ts",
       "sha256": "249a86f87b213a8fec39bec1f4e248346a1de75e780ba318f59619bbd06349ba",
       "modified": true
@@ -793,13 +811,13 @@
     {
       "repo": "agent",
       "path": "src/main/adapters/turn-progress.ts",
-      "sha256": "3d003d7a795e212dcec4d1c1737be50ff64aabb76783e131c2489d8a2b90ddcc",
+      "sha256": "192eaf7f75c22bf03fde4b2e762538c494c0c5182f3207a7c5ddef3b99671f8b",
       "modified": false
     },
     {
       "repo": "agent",
       "path": "src/main/app/chat-turn-handler.ts",
-      "sha256": "1e4feb79cf2ac3a714cd2c780029fbe8d317942b8b8704a785a94ba3ed9c0d68",
+      "sha256": "349a7be63ea4ea8028893f4cab57789526bf5215285e4ce6e9da9f21d16fc0b7",
       "modified": true
     },
     {
@@ -811,7 +829,7 @@
     {
       "repo": "agent",
       "path": "src/main/domain/chat.ts",
-      "sha256": "f43e99aeee31d21f3721ae8b68f18e2963a383de8513528b7b33ecff91bee017",
+      "sha256": "b218286077001cf7b586688115f479d2d1f2e414e36e852e3a15be69c6a78428",
       "modified": true
     },
     {
@@ -829,7 +847,7 @@
     {
       "repo": "agent",
       "path": "src/test/agent-recovery.contract.test.ts",
-      "sha256": "54de99605bade8053e3a45e73b13fe007ec3333e7d93b4c0de34de7dfd7028c6",
+      "sha256": "a4c8404fd0b084e77c5a02820a98041be2589a2b9b5995cb386d69639259350e",
       "modified": false
     },
     {
@@ -853,7 +871,7 @@
     {
       "repo": "agent",
       "path": "src/test/grpc-stream-ownership.contract.test.ts",
-      "sha256": "7065fc4d1acbc81368b48e5542ef069a92ef1a0fc653a63ad8f8d182ea3fe085",
+      "sha256": "9a11e4f7b1b9bdec2bde7e7c3cd2f79794e0a6c9832fcbb262f8c78d607a8b25",
       "modified": false
     },
     {

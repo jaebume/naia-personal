@@ -13,6 +13,7 @@ import { VideoAvatarCanvas } from "../VideoAvatarCanvas";
 import { HistoryReader, type ReadingMark } from "./HistoryReader";
 import { HouseIdeas } from "./HouseIdeas";
 import { HouseInterior, type PendingDecor } from "./HouseInterior";
+import { useHouseVisit } from "./HouseVisit";
 import {
 	type Job,
 	active,
@@ -20,7 +21,9 @@ import {
 	badgeExpiry,
 	createBoard,
 	elapsed,
-	statusText,
+	workerChoice,
+	workerModels,
+	workStatus,
 } from "./house-jobs";
 import "./house-room.css";
 
@@ -54,7 +57,26 @@ const name = (id: string) =>
 const file = (s: string) => s.split(/[/\\]/).filter(Boolean).at(-1) ?? "";
 const modelLabel = (job: Job) =>
 	([job.provider, job.model].filter(Boolean).join(" · ") || "모델 확인 중") +
-	(job.reported ? "" : " (설정)");
+	(job.reported ? "" : " (설정)") +
+	(job.reported &&
+	job.requested &&
+	job.requested !== job.provider + ":" + job.model
+		? " · 요청 " + job.requested
+		: "");
+type Routes = { choices: Record<string, string>; project: boolean };
+function readRoutes(key: string): Routes {
+	try {
+		const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
+		const choices = Object.fromEntries(
+			Object.entries<string>(saved.choices ?? {}).filter(
+				([, v]) => !!workerChoice(v),
+			),
+		);
+		return { choices, project: saved.project === true };
+	} catch {
+		return { choices: {}, project: false };
+	}
+}
 const limitLabel = (job: Job) =>
 	job.truncated === "unknown" ? "저장 한도" : "답변 일부";
 type Drafts = Record<string, string>;
@@ -130,7 +152,7 @@ function duration(job: Job) {
 function Status({ job }: { job: Job }) {
 	return (
 		<span className={"house-status is-" + job.state} role="status">
-			<b>{job.approval ? "승인 대기" : statusText[job.state]}</b>
+			<b>{job.approval ? "승인 대기" : workStatus(job)}</b>
 			{active(job) && (
 				<span>{job.model || job.provider || "모델 확인 중"}</span>
 			)}
@@ -197,7 +219,25 @@ function Room({
 	const [limit, setLimit] = useState(0);
 	const [loading, setLoading] = useState(false);
 	const [reload, refresh] = useState(0);
-	const [panel, setPanel] = useState<"invite" | "history" | "">("");
+	const [panel, setPanel] = useState<"invite" | "history" | "models" | "">("");
+	const panelTitle =
+		panel === "models"
+			? "작업 모델과 폴더"
+			: panel === "invite"
+				? "아바타 초대"
+				: "작업 내역";
+	const routeKey = "naia.house.routes.v1/" + adk;
+	const [routes, setRoutes] = useState(() => readRoutes(routeKey));
+	const [saveIssue, setSaveIssue] = useState(false);
+	function changeRoutes(next: Routes) {
+		setRoutes(next);
+		try {
+			localStorage.setItem(routeKey, JSON.stringify(next));
+			setSaveIssue(false);
+		} catch {
+			setSaveIssue(true);
+		}
+	}
 	const [focus, setFocus] = useState("");
 	const reading = useRef(new Map<string, ReadingMark>());
 	const [drafts, write] = useState<Drafts>({});
@@ -499,6 +539,8 @@ function Room({
 		if (!ctrl || posting || !sending.length || !limit) return;
 		const batch = sending.map((who) => ({
 			who,
+			choice: routes.choices[who],
+			project: !shared && routes.project,
 			task: drafts[shared ? "*" : who],
 		}));
 		if (
@@ -538,6 +580,18 @@ function Room({
 		() => (panel === "history" ? jobs.filter((j) => j.who === focus) : []),
 		[panel, jobs, focus],
 	);
+	const visitRoom = useHouseVisit(
+		members,
+		visible &&
+			!editing &&
+			!panel &&
+			!loading &&
+			!posting &&
+			!count &&
+			!dirty &&
+			!talker &&
+			!petFriend,
+	);
 	if (!visible) return null;
 	const choices = [...new Set([...members, ...jobs.map((j) => j.who)])];
 	const historyAlert = storageIssue ? (
@@ -555,6 +609,7 @@ function Room({
 	) : null;
 	return (
 		<div
+			ref={visitRoom}
 			className={"house-room" + (editing ? " is-editing" : "")}
 			role="region"
 			aria-label="나이아의 집"
@@ -825,11 +880,26 @@ function Room({
 									>
 										공통 질문
 									</button>
+									<button
+										type="button"
+										disabled={posting}
+										aria-haspopup="dialog"
+										onClick={(e) => {
+											returnTarget.current = e.currentTarget;
+											setPanel("models");
+										}}
+									>
+										{routes.project && !shared
+											? "모델 · 나이아 소스"
+											: "모델·폴더"}
+									</button>
 								</div>
 								<span>
 									{shared
 										? "모두에게 같은 질문 · 도구 사용 안 함"
-										: "이름으로 선택 · 캐릭터를 누르면 내역"}
+										: routes.project
+											? "소스 직접 수정 · 서로 다른 파일을 맡겨 주세요"
+											: "이름으로 선택 · 캐릭터를 누르면 내역"}
 								</span>
 								<button
 									type="button"
@@ -849,7 +919,9 @@ function Room({
 											<span>
 												{id === "*"
 													? recipients.map(name).join(", ") || "받는 사람 선택"
-													: name(id)}
+													: [name(id), workerChoice(routes.choices[id])?.[2]]
+															.filter(Boolean)
+															.join(" · ")}
 											</span>
 											<textarea
 												data-owner={id}
@@ -920,7 +992,7 @@ function Room({
 						}
 						role="dialog"
 						aria-modal="true"
-						aria-label={panel === "invite" ? "아바타 초대" : "작업 내역"}
+						aria-label={panelTitle}
 						onKeyDown={(e) => {
 							if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
 							const controls = e.currentTarget.querySelectorAll<HTMLElement>(
@@ -936,14 +1008,84 @@ function Room({
 					>
 						<header>
 							<h2>
-								{panel === "invite" ? "아바타 초대" : "작업 내역"}
+								{panelTitle}
 								{panel === "history" && <small>{items.length}건</small>}
 							</h2>
 							<button ref={closePanel} type="button" onClick={close}>
 								닫기 ×
 							</button>
 						</header>
-						{panel === "invite" ? (
+						{panel === "models" ? (
+							<div className="house-models">
+								<p>
+									다음 지시부터 선택한 구독으로 실행해요. 메인 대화 설정은
+									유지됩니다.
+								</p>
+								{members.map((id) => (
+									<label key={id}>
+										{name(id)}
+										<select
+											aria-label={name(id) + " 작업 모델"}
+											disabled={active(current(id)) || posting}
+											value={routes.choices[id] ?? ""}
+											onChange={(e) =>
+												changeRoutes({
+													...routes,
+													choices: {
+														...routes.choices,
+														[id]: e.target.value,
+													},
+												})
+											}
+										>
+											<option value="">메인 모델 사용</option>
+											{["codex", "claude-code-cli"].map((p) => (
+												<optgroup
+													key={p}
+													label={p === "codex" ? "Codex 구독" : "Claude 구독"}
+												>
+													{workerModels
+														.filter(([provider]) => p === provider)
+														.map(([, m, title]) => (
+															<option key={m} value={p + ":" + m}>
+																{title}
+															</option>
+														))}
+												</optgroup>
+											))}
+										</select>
+									</label>
+								))}
+								<label>
+									개별 지시를 실행할 폴더
+									<select
+										aria-label="작업 폴더"
+										value={routes.project ? "project" : "workspace"}
+										onChange={(e) =>
+											changeRoutes({
+												...routes,
+												project: e.target.value === "project",
+											})
+										}
+									>
+										<option value="workspace">기본 작업공간</option>
+										<option value="project">나이아 소스</option>
+									</select>
+								</label>
+								<p>
+									{routes.project
+										? "PC 앱의 소스를 직접 수정할 수 있어요. 동시에 작업할 때는 담당 파일을 나눠 주세요. 변경 내용은 빌드와 배포 후에 반영됩니다."
+										: "나이아 자체를 개발할 때는 나이아 소스를 선택하세요."}
+								</p>
+								<p>
+									Claude는 파일 읽기와 편집을 지원해요. 공통 질문은 도구를
+									사용하지 않아요.
+								</p>
+								{saveIssue && (
+									<p role="alert">이 창을 닫을 때까지만 설정이 유지됩니다.</p>
+								)}
+							</div>
+						) : panel === "invite" ? (
 							<>
 								<p>
 									{limit
@@ -1102,9 +1244,10 @@ function Room({
 											</small>
 											<h3>{j.task}</h3>
 											<div className="house-meta">
-												<b>{statusText[j.state]}</b> · {modelLabel(j)}
+												<b>{workStatus(j)}</b> · {modelLabel(j)}
+												{j.project && " · 나이아 소스"}
 											</div>
-											{j.phase !== statusText[j.state] && <p>{j.phase}</p>}
+											{j.phase !== workStatus(j) && <p>{j.phase}</p>}
 											{j.approval && (
 												<section
 													key={j.approval.id}

@@ -25,6 +25,9 @@ vi.mock("../../../lib/adk-store", () => ({
 vi.mock("../../../lib/task-progress", () => ({ houseCapacity: fake.capacity }));
 vi.mock("../../VideoAvatarCanvas", () => ({ VideoAvatarCanvas: () => null }));
 vi.mock("../HouseInterior", () => ({ HouseInterior: () => null }));
+// No furniture or movement clock in the recipient/badge fixture. The
+// UC-HOUSE idle visits browser test exercises the real layout and timers.
+vi.mock("../HouseVisit", () => ({ useHouseVisit: () => null }));
 vi.mock("../HouseIdeas", () => ({ HouseIdeas: fake.menu }));
 vi.mock("../house-jobs", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../house-jobs")>()),
@@ -593,7 +596,7 @@ it("retains the chosen recipient until the draft and active task finish", async 
 		click("1명에게 보내기 ↑");
 	});
 	expect(fake.start).toHaveBeenCalledWith(
-		[{ who: "B", task: "synthetic" }],
+		[{ who: "B", task: "synthetic", choice: undefined, project: false }],
 		true,
 	);
 	expect(screen.queryByRole("button", { name: "C 선택" })).toBeNull();
@@ -617,7 +620,7 @@ it("does not add a busy avatar back into an existing common question", async () 
 		click("1명에게 보내기 ↑");
 	});
 	expect(fake.start).toHaveBeenCalledWith(
-		[{ who: "B", task: "synthetic" }],
+		[{ who: "B", task: "synthetic", choice: undefined, project: false }],
 		true,
 	);
 });

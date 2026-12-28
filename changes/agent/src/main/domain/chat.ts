@@ -5,6 +5,8 @@
 export type ThinkingLevel = "off" | "low" | "high" | "xhigh";
 
 export interface ProviderConfig {
+  /** Per-turn local project alias. Never carries a path from the chat. */
+  readonly avatarProject?: boolean;
   readonly provider: string;
   readonly model: string;
 	readonly ollamaHost?: string;
