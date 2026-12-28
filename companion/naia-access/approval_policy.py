@@ -32,15 +32,25 @@ PRIVATE_OR_ACTION=re.compile(
 DOWNLOAD=re.compile(r'(?i)\.(?:exe|msi|bat|cmd|ps1|apk|zip|7z|rar|scr|dmg|js|vbs|reg|'
                     r'jar|dll|lnk|iso|bin|tar|gz|bz2|xz|cab|sh|pkg|deb|rpm|pdf|docx?|xlsx?|pptx?|hwpx?|csv|'
                     r'msix|appx|torrent|epub|mp3|mp4|wav|mkv|mov|avi|m4a|flac)(?:/|$)')
-TERMS={'q','query','search','keyword','keywords','search_query','term','s','text','p'}
+TERMS={'q','query','search','keyword','keywords','search_query','term','s','text','p',
+       'querytext','searchword','searchtext','searchkeyword','searchterm','search_word','search_keyword','word','stx'}
 READ_FIELDS={
     'page':r'\d{1,5}', 'start':r'\d{1,5}', 'first':r'\d{1,5}', 'num':r'\d{1,3}',
     'hl':r'[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?', 'gl':r'[a-zA-Z]{2}',
     'lang':r'[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?', 'ie':r'(?i)utf-?8',
     'tbm':r'nws|isch|vid|bks|shop', 'udm':r'\d{1,2}', 'safe':r'active|strict|moderate',
-    'sort':r'date|recent|relevance|new|popular|asc|desc', 'type':r'web|news|images?|videos?|repositories|issues|code',
+    'sort':r'date|recent|relevance|new|popular|asc|desc|latest|oldest|newest|score|accuracy|time|title',
+    'type':r'web|news|images?|videos?|repositories|issues|code|articles?|posts?|blog|all|search',
     'id':r'\d{1,9}', 'no':r'\d{1,9}', 'idx':r'\d{1,9}', 'article_id':r'\d{1,9}',
-    'articleId':r'\d{1,9}', 'v':r'[a-zA-Z0-9_-]{11}',
+    'v':r'[a-zA-Z0-9_-]{11}',
+    **dict.fromkeys(('idxno','articleid','articleno','article_no','newsid','news_id','postid','post_id',
+                     'docid','boardno','board_no','wr_id','seq','nttid','bbsid','oid','aid','sid','sid1','sid2',
+                     'pageindex','pagesize','pageno','page_no','page_num','page_size','pg','paged','pageid',
+                     'limit','offset','per_page','perpage','rows','count','size','year','month','day'),r'[0-9]{1,9}'),
+    **dict.fromkeys(('category','category_id','cat','categoryid','section','sectionid','topic','tag','genre',
+                     'board','bo_table','field','sfield','sfl','channel','locale','region','country','filter',
+                     'utm_source','utm_medium','utm_campaign','utm_content','utm_term'),r'[\w.-]{1,30}'),
+    **dict.fromkeys(('from','to','date','startdate','enddate','start_date','end_date'),r'[0-9]{4}(?:-?[0-9]{2}){0,2}'),
 }
 
 def public_query(u,path):
@@ -48,9 +58,9 @@ def public_query(u,path):
     # query, control characters, or unrecognized action parameters.
     if not u.query:return True
     try:
-        pairs=parse_qsl(u.query,keep_blank_values=True,strict_parsing=True,errors='strict',max_num_fields=8)
+        pairs=parse_qsl(u.query,keep_blank_values=True,strict_parsing=True,errors='strict',max_num_fields=16)
     except ValueError:return False
-    fields=dict(pairs)
+    fields={key.lower():value for key,value in pairs}
     if not fields or len(fields)!=len(pairs):return False
     if path=='/search.naver':
         if u.hostname not in ('search.naver.com','m.search.naver.com') or 'query' not in fields:return False
@@ -62,8 +72,18 @@ def public_query(u,path):
     if len(terms)>1:return False
     if terms:
         term=fields.pop(terms.pop())
-        if not term.strip() or not re.fullmatch(r'[가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z0-9 .,!?"()+_~·-]{1,150}',term):return False
+        if not term.strip() or not re.fullmatch(r'[\w .,!?"()+~·-]{1,150}',term):return False
     return all(name in READ_FIELDS and re.fullmatch(READ_FIELDS[name],value) for name,value in fields.items())
+
+def article_path(host,path):
+    # Mask only a known news site's numeric article identifier for the
+    # phone-number check. Never change the URL sent to Chrome or its query.
+    if host in ('n.news.naver.com','news.naver.com','m.news.naver.com') and re.fullmatch(
+            r'/(?:mnews/)?article/[0-9]{3}/[0-9]{10}/?',path):
+        return '/article/id'
+    if host=='v.daum.net' and re.fullmatch(r'/v/[0-9]{15,18}/?',path):
+        return '/v/id'
+    return path
 
 def read_kind(item,site):
     if not site:return 'ask'
@@ -71,14 +91,14 @@ def read_kind(item,site):
     u=urlsplit(url)
     try:
         path=unquote(u.path or '/',errors='strict')
-        rest=path+'?'+unquote(u.query,errors='strict')
+        rest=article_path(u.hostname,path)+'?'+unquote(u.query,errors='strict')
     except ValueError:return 'review'
-    if (len(rest)>220 or u.fragment or '#' in url or SENSITIVE.search(u.hostname+rest)
+    if (len(rest)>420 or u.fragment or '#' in url or SENSITIVE.search(u.hostname+rest)
         or PRIVATE_OR_ACTION.search(u.hostname+rest) or DOWNLOAD.search(path)
         or re.search(r'[\x00-\x1f\x7f\\@%#]|[a-zA-Z0-9_]{32,}|[0-9]{10,}',rest)
         or '..' in path or '//' in path or 'xn--' in u.hostname
         or len(u.hostname)>80 or re.search(r'[a-z0-9]{28,}',u.hostname)
-        or not re.fullmatch(r'/[A-Za-z0-9가-힣_./~()-]*',path)
+        or not re.fullmatch(r'/[\w./~()-]*',path)
         or not public_query(u,path)):
         return 'review'
     if site_grants.allowed(site):return 'remembered'
