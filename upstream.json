@@ -7,13 +7,13 @@
     {
       "repo": "shell",
       "path": "docs/requirements.md",
-      "sha256": "5929f801e7134b0d93185ee227823a137a8d266b706c7db160041888bfd86573",
+      "sha256": "e6a05ed8f1e71e82946bfa9cd1a53ddf2ac6f3f3307c32152049b089abbefec9",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "docs/user-scenarios.md",
-      "sha256": "9d5259faf7b3c7eabe10c6dbb6b3d413a62b07186b58d82f89008b02a625052d",
+      "sha256": "6d6239e83082bac7fe5cce3de9538cceb2656bfda213a1df7f72c7edfff7bd3b",
       "modified": true
     },
     {
@@ -37,7 +37,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/e2e/chat-tools.spec.ts",
-      "sha256": "680b44d454e61f08ab38c8212b0fbe816e0b23a7eafdc0974bd9bcc74b2c481a",
+      "sha256": "6e6229eb7c8e6222f424dddd3f3a064b42877aef7d87bcb51d14f556fe84b74b",
       "modified": true
     },
     {
@@ -66,8 +66,20 @@
     },
     {
       "repo": "shell",
+      "path": "packages/shell/src-tauri/src/house_build.ps1",
+      "sha256": "d04b0672a26534258dbec9b3b9984ebca9b034b3fef61a4671c7c205736a4c04",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src-tauri/src/house_build.rs",
+      "sha256": "3159528ff40ee835d2faa9d64f977ca05005ec84e740369f1d7d3714e0b5e511",
+      "modified": false
+    },
+    {
+      "repo": "shell",
       "path": "packages/shell/src-tauri/src/lib.rs",
-      "sha256": "8ad24541998d80b89112f0c83168e4d572cc25fe97d24c6c53922f06b320fd45",
+      "sha256": "36c1309224d2683be03577f6396c8f214a5baa5eebf6d0afe20ae9c932e0124a",
       "modified": true
     },
     {
@@ -283,7 +295,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseIdeas.tsx",
-      "sha256": "de538d60faaee39edcd2981170ca972318145aaf05bc3ec176c41db1a1787674",
+      "sha256": "49e1053ad0f39807b7b776a454a5acf1f999a3e22c72013cf782cdf77f4f44e3",
       "modified": false
     },
     {
@@ -295,13 +307,19 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseRoom.tsx",
-      "sha256": "24126a3f482ab0997d278982f0e7de4b7386bd36f06de22ba190552408f39c2f",
+      "sha256": "6618f4ee48c6ae03181384fc11cad8e0031899607c0f60a635f8c1b02411a0e0",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/HouseUpdate.tsx",
+      "sha256": "957f15a0209cfac793d93667429add779d9a65420d07400b8d842bff6db940a2",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseVisit.tsx",
-      "sha256": "e8ff7ec8096bcafbd8d774c2552a8c4a028fc19fb16d4201dac94683293ca292",
+      "sha256": "b1e4923d04b7f1cb5864880a3aeca1e695e68e03570fe27c555eaa9b3bc77d1f",
       "modified": false
     },
     {
@@ -319,19 +337,19 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/__tests__/HouseInterior.test.tsx",
-      "sha256": "3d3318ff2a6aeafb7f73494c8663d6d0a459f250edc9cb7f3ded1bb9e51daca3",
+      "sha256": "d0caf396b85f58b1c37b057768cfb27bd2f33e4ee98f94cd9016d4b0cccf0545",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/__tests__/house-jobs.test.ts",
-      "sha256": "55fee50c78924c30a799fec3fc4b09719ff1eea62d0b90269ab1d2fed4b9c737",
+      "sha256": "5bce2530636312f558db29c0f613342ac39f7780466976d2f2f710ff8b30927a",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/__tests__/house-recipients.test.tsx",
-      "sha256": "f3ec7a5e6646b1053b14ef6b217ed0373df8b2f48a51f13eae3747754cda078b",
+      "sha256": "a514e4dd2d58514b140f184738272bcd0529239f3c945430dd7ef6eb51a2b474",
       "modified": false
     },
     {
@@ -355,13 +373,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/house-jobs.ts",
-      "sha256": "86108a65918949ce972076e48187a0fe19a5f6d9161a7677e7cfb4f4f4fe9ae8",
+      "sha256": "681c003086aef1d33d319c2fde51cd96f13e69a6bfafe6f1c77c84a138ea9a25",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/house-room.css",
-      "sha256": "5dff64fd06af4093f7ff4972430021c75c8f7f7cead47e2a1d0a7294a7d200a4",
+      "sha256": "3942519539b5f997c31447ee31b7afc98b4d491d2c8d74171983f096b30839e8",
       "modified": false
     },
     {
@@ -379,7 +397,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/visit.css",
-      "sha256": "1acfdcce58472faa9629b0ea2264f9d76e5a847ef2e4f569d6cd6818a7f9cb64",
+      "sha256": "9981a205de22b9bb57fd114069db0c31d86639e85f5908343e9c826e63b22e37",
       "modified": false
     },
     {
@@ -602,6 +620,12 @@
       "repo": "shell",
       "path": "packages/shell/src/lib/lab-sync.ts",
       "sha256": "a06f23fe61d6b6e36620efaedaaf47c33ede33959f027030acb67269ba8bb781",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/llm/model-defaults.ts",
+      "sha256": "31aa52c80548b5accfe83c9e8c7a09a8fb400052e4b1ef5c6ecfbd8cb7fccf34",
       "modified": true
     },
     {

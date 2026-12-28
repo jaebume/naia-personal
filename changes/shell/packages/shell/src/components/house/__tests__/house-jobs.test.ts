@@ -1,6 +1,13 @@
 import {describe,it,expect} from "vitest";
 import {badge,elapsed,hideFinished,mergeHistory,receive,retainJobs,workStatus,type Job} from "../house-jobs";
-import {nextIdea,suggestion} from "../HouseIdeas";
+import {conversationPartner,nextIdea,suggestion} from "../HouseIdeas";
+
+it("UC-HOUSE pairs a speaker with a different current seat, wrapping at the end",()=>{
+	expect(conversationPartner(["A","B","C"],"B")).toBe("C");
+	expect(conversationPartner(["A","B"],"B")).toBe("A");
+	for(const seats of [[],["A"],["A","A"],["B","C"]])
+		expect(conversationPartner(seats,"A")).toBeUndefined();
+});
 
 const job=(state:Job["state"]="running",id="A",who=id):Job=>({
 	id,who,task:"모바일 디자인",start:1000,model:"configured",provider:"local",answer:"",phase:"",state,

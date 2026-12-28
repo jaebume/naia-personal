@@ -309,6 +309,12 @@ async function prepareHouse(page:Page, baseURL:string|undefined) {
 				if(cmd==="read_naia_config")return call(cmd,args);
 			}
 			if(cmd==="list_naia_assets"&&args.subdir==="nva-files")return ids;
+				if(cmd==="house_build_status")return w.houseBuild??null;
+				if(cmd==="house_build_start"){
+					w.starts=(w.starts??0)+1;
+					w.houseBuild={phase:"types",state:"running",started:Date.now(),at:Date.now()};
+					return true;
+				}
 			if(cmd==="read_local_binary"&&args.path.includes("nva-files/"))return fetch("/fixture-art/"+args.path.split("nva-files/")[1]).then(r=>r.text());
 			if(cmd==="send_to_agent_command"){
 				const r=JSON.parse(args.message);
@@ -423,6 +429,12 @@ test("UC-HOUSE idle suggestions skip older repeats and vary the next assignment"
 		await page.waitForFunction(()=>window.dispatchEvent(new Event("naia-before-deploy",{cancelable:true})));
 		await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
 	};
+	await button("휴식 제안").click();
+	await button("서로 인사하기").click();
+	await expect(room.locator(".house-options [role=status]")).toContainText("월백 안녕하세요, 화연!");
+	await expect(room.locator(".house-options [role=status]")).toContainText("화연 반가워요!");
+	await page.keyboard.press("Escape");
+	await expect(button("휴식 제안")).toBeFocused();
 	const advance=async(ms:number)=>page.evaluate(delay=>{
 		const clock=Date.now;
 		Date.now=()=>clock()+delay;
@@ -434,6 +446,7 @@ test("UC-HOUSE idle suggestions skip older repeats and vary the next assignment"
 	await advance(185000);
 	await expect(card).toContainText("키보드",{timeout:17000});
 	await expect(card).toContainText("화연의 제안");
+	await expect(card.locator(".house-peer")).toContainText("월백 글씨를 키운 상태에서도 봐요.");
 	await button("제안 닫기").click();
 	await advance(1810000);
 	await page.waitForTimeout(11000);
@@ -442,6 +455,7 @@ test("UC-HOUSE idle suggestions skip older repeats and vary the next assignment"
 	await advance(185000);
 	await expect(card).toContainText("가로",{timeout:17000});
 	await expect(card).toContainText("월백의 제안");
+	await expect(card.locator(".house-peer b")).toHaveText("화연");
 	await expect(card).not.toContainText("PRIVATE");
 	await page.setViewportSize({width:360,height:480});
 	await page.screenshot({path:info.outputPath("new-followup.png")});
@@ -1028,7 +1042,8 @@ test("UC-HOUSE separate subscriptions route source edits and distinguish failure
 	await room.getByText("모델·폴더",{exact:true}).click();
 	const panel=room.getByRole("dialog",{name:"작업 모델과 폴더"});
 	await panel.getByLabel("월백 작업 모델").selectOption("codex:gpt-6.3-astra");
-	await panel.getByLabel("화연 작업 모델").selectOption("claude-code-cli:claude-sonnet-5");
+	await panel.getByLabel("화연 작업 모델").selectOption("claude-code-cli:claude-opus-5-6");
+	await panel.getByLabel("화연 작업 모델").selectOption("claude-code-cli:claude-sonnet-5-6");
 	await panel.getByLabel("작업 폴더").selectOption("project");
 	await page.screenshot({path:info.outputPath("models.png")});
 	await panel.getByRole("button",{name:/닫기/}).click();
@@ -1036,7 +1051,7 @@ test("UC-HOUSE separate subscriptions route source edits and distinguish failure
 	await room.locator(".house-send .house-primary").click();
 	await expect(room.locator(".house-status.is-running")).toHaveCount(2);
 	expect(await page.evaluate(()=>(window as any).houseTest.map((r:any)=>[r.avatarRoute,r.enableTools]))).toEqual([
-		["project:codex:gpt-6.3-astra",true],["project:claude-code-cli:claude-sonnet-5",true],
+		["project:codex:gpt-6.3-astra",true],["project:claude-code-cli:claude-sonnet-5-6",true],
 	]);
 	await page.evaluate(()=>{
 		const w=window as any;
@@ -1055,8 +1070,50 @@ test("UC-HOUSE separate subscriptions route source edits and distinguish failure
 	await room.locator(".house-send .house-primary").click();
 	await expect(room.locator(".house-status.is-running")).toHaveCount(2);
 	expect(await page.evaluate(()=>(window as any).houseTest.slice(2).map((r:any)=>[r.avatarRoute,r.enableTools]))).toEqual([
-		["workspace:codex:gpt-6.3-astra",false],["workspace:claude-code-cli:claude-sonnet-5",false],
+		["workspace:codex:gpt-6.3-astra",false],["workspace:claude-code-cli:claude-sonnet-5-6",false],
 	]);
+});
+
+test("UC-HOUSE apply source checks drafts, blocks repeated launches and reports results",async({page,baseURL})=>{
+	await prepareHouse(page,baseURL);
+	await page.goto("/");
+	const room=page.locator(".house-room");
+	await page.locator('[title="나이아의 집 열기"]').click();
+	await room.locator("textarea").first().fill("저장 대기");
+	await room.getByText("모델·폴더",{exact:true}).click();
+	await room.getByLabel("작업 폴더").selectOption("project");
+	const action=room.locator(".house-update button");
+	await expect(action).toBeDisabled();
+	await room.getByRole("button",{name:/닫기 ×/}).click();
+	await room.locator("textarea").first().fill("");
+	await room.getByText("모델 · 나이아 소스",{exact:true}).click();
+	await action.click();
+	await expect(room.locator(".house-update")).toContainText("타입 검사");
+	await expect(action).toBeDisabled();
+	await page.evaluate(()=>{ (window as any).houseBuild.state="failed"; });
+	await expect(room.locator(".house-update")).toContainText("중단됐어요");
+	await expect(action).toBeEnabled();
+	expect(await page.evaluate(()=>(window as any).starts)).toBe(1);
+});
+
+test("UC-HOUSE idle neighbors greet each other and stop for reduced motion",async({page,baseURL},info)=>{
+	await prepareHouse(page,baseURL);
+	await page.setViewportSize({width:1080,height:760});
+	await page.emulateMedia({reducedMotion:"no-preference"});
+	await page.goto("/");
+	const room=page.locator(".house-room");
+	await page.locator('[title="나이아의 집 열기"]').click();
+	await expect(room.locator(".house-actor")).toHaveCount(1,{timeout:12000});
+	await room.getByText("＋ 초대",{exact:true}).first().click();
+	await room.locator(".house-guests button").filter({hasText:"화연"}).click();
+	await room.locator(".house-side .house-primary").click();
+	await page.mouse.move(2,2);
+	await expect(room.locator('[data-visit="greet"]')).toHaveCount(1,{timeout:41000});
+	await expect(room.locator('[data-visit="reply"]')).toHaveCount(1);
+	await page.waitForTimeout(2550);
+	await page.screenshot({path:info.outputPath("neighbors.png")});
+	await page.emulateMedia({reducedMotion:"reduce"});
+	await expect(room.locator("[data-visit]")).toHaveCount(0);
 });
 
 test("UC-HOUSE idle visits move near a furnishing then stop on interaction",async({page,baseURL},info)=>{

@@ -27,7 +27,7 @@ vi.mock("../../VideoAvatarCanvas", () => ({ VideoAvatarCanvas: () => null }));
 vi.mock("../HouseInterior", () => ({ HouseInterior: () => null }));
 // No furniture or movement clock in the recipient/badge fixture. The
 // UC-HOUSE idle visits browser test exercises the real layout and timers.
-vi.mock("../HouseVisit", () => ({ useHouseVisit: () => null }));
+vi.mock("../HouseVisit", () => ({ useHouseVisit: () => null, VisitProps: () => null }));
 vi.mock("../HouseIdeas", () => ({ HouseIdeas: fake.menu }));
 vi.mock("../house-jobs", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../house-jobs")>()),

@@ -5,11 +5,11 @@ import "./visit.css";
 const reactions: Partial<Record<Kind, [string, string]>> = {
 	books: ["read", "📖 한 장 더…"],
 	desk: ["read", "✎ 잠깐 메모"],
-	tea: ["sip", "🍵 호로록"],
-	treats: ["sip", "한 입 냠냠"],
-	pine: ["flower", "🌿 새잎이 났네"],
-	peony: ["flower", "✿ 향긋해"],
-	tulips: ["flower", "✿ 활짝 폈네"],
+	tea: ["sip", "차 향이 좋네"],
+	treats: ["snack", "한 입 냠냠"],
+	pine: ["water", "새잎이 났네"],
+	peony: ["water", "물 좀 줄까?"],
+	tulips: ["water", "쑥쑥 자라렴"],
 	jar: ["flower", "✿ 매화 향기"],
 	cat: ["pet", "♡ 쓰담쓰담"],
 	rabbit: ["pet", "♡ 쫑긋쫑긋"],
@@ -17,14 +17,157 @@ const reactions: Partial<Record<Kind, [string, string]>> = {
 };
 
 const center = (r: DOMRect) => r.left + r.width / 2;
+// One lightweight overlay per room, anchored to the current piece. Nothing
+// in the overlay receives pointer events or becomes an avatar click target.
+export function VisitProps() {
+	return (
+		<div aria-hidden="true" className="visit-props">
+			<svg className="visit-cup" viewBox="0 0 64 72">
+				<g stroke="#fff9e5" strokeWidth="3" fill="none" strokeLinecap="round">
+					<path d="M24 28C12 18 34 17 22 5" />
+					<path d="M39 29C28 20 47 14 39 6" />
+				</g>
+				<path
+					d="M23 58h18v7H23z"
+					fill="#e4a859"
+					stroke="#7d5134"
+					strokeWidth="2"
+				/>
+				<path
+					d="M6 37Q11 64 32 62Q54 62 58 37"
+					fill="#acd9ca"
+					stroke="#5c4942"
+					strokeWidth="2"
+				/>
+				<path
+					d="M13 49Q32 60 51 49M22 54l11-9 9 9"
+					fill="none"
+					stroke="#308078"
+					strokeWidth="3"
+				/>
+				<ellipse
+					cx="32"
+					cy="37"
+					rx="26"
+					ry="7"
+					fill="#c08032"
+					stroke="#fff1bd"
+					strokeWidth="4"
+				/>
+				<path d="M15 37l11-2" stroke="#ffeca4" strokeWidth="2" />
+			</svg>
+			<svg className="visit-water" viewBox="0 0 130 110">
+				<g stroke="#414c45" strokeWidth="2.4" strokeLinejoin="round">
+					<path
+						d="M72 41C62 -6 117 -6 107 43M104 37C138 29 130 71 102 67"
+						fill="none"
+						stroke="#dab06b"
+						strokeWidth="7"
+					/>
+					<path d="M71 57L27 44 26 52 72 74Z" fill="#67aa96" />
+					<path d="M21 39L34 52 18 61 11 50Z" fill="#e2b26a" />
+					<path d="M61 32H110L115 72Q89 84 58 72Z" fill="#4d9b8b" />
+					<ellipse
+						cx="86"
+						cy="33"
+						rx="25"
+						ry="6"
+						fill="#195a56"
+						stroke="#ffdd94"
+					/>
+					<path
+						d="M61 68Q85 76 113 68M86 44l4 8 8 3-8 3-4 8-4-8-8-3 8-3Z"
+						fill="#ffedac"
+						stroke="#e5ba73"
+					/>
+				</g>
+			</svg>
+			<span className="visit-rain">
+				<i />
+				<i />
+				<i />
+			</span>
+			<svg className="visit-stroke" viewBox="0 0 84 48" fill="none" strokeLinecap="round">
+				<path d="M6 35 Q32 1 74 23" stroke="#7b4223" strokeWidth="5" opacity=".35"/>
+				<path d="M6 35 Q32 1 74 23" stroke="#fff6cc" strokeWidth="3"/>
+				<path d="M20 14 Q39 2 59 8" stroke="#ffe797" strokeWidth="3"/>
+			</svg>
+			<span className="visit-purr">♥</span>
+		</div>
+	);
+}
 const clamp = (n: number, lo: number, hi: number) =>
 	Math.max(lo, Math.min(hi, n));
 
-function startVisit(stage: HTMLElement, room: HTMLElement, turn: number) {
+function move(
+	seat: HTMLElement,
+	x: number,
+	y: number,
+	action: string,
+	note: string,
+) {
+	seat.style.setProperty("--visit-x", x + "px");
+	seat.style.setProperty("--visit-y", y + "px");
+	seat.dataset.visit = action;
+	if (note) seat.dataset.visitNote = note;
+	return () => {
+		delete seat.dataset.visit;
+		delete seat.dataset.visitNote;
+		seat.style.removeProperty("--visit-x");
+		seat.style.removeProperty("--visit-y");
+	};
+}
+
+function available(seat: HTMLElement) {
+	return (
+		seat.matches("[data-resting]:not(.busy, [data-pet-smile], :hover)") &&
+		!seat.querySelector(
+			":focus-visible, .house-status, [data-video-avatar-status]",
+		)
+	);
+}
+
+function startVisit(
+	stage: HTMLElement,
+	room: HTMLElement,
+	turn: number,
+	pair: number | null,
+) {
 	const area = room.getBoundingClientRect();
 	const floor = stage.getBoundingClientRect();
 	if (area.width < 640 || area.height < 480 || floor.height < 320) return;
 	const seats = Array.from(stage.querySelectorAll<HTMLElement>(".house-seat"));
+	// Adjacent seats shrink by 8% on each side during the trip. Keep both
+	// hit areas in their own lanes, including on the way back.
+	if (pair !== null && seats.length > 1) {
+		for (let offset = 0; offset < seats.length - 1; offset++) {
+			const i = (pair + offset) % (seats.length - 1);
+			const left = seats[i];
+			const right = seats[i + 1];
+			if (!available(left) || !available(right)) continue;
+			const a = left.getBoundingClientRect();
+			const b = right.getBoundingClientRect();
+			if (
+				Math.min(a.width, b.width) < 140 ||
+				Math.min(a.height, b.height) < 120
+			)
+				continue;
+			const hello = [
+				["산책할래?", "응, 같이 가자!"],
+				["오늘 어때?", "기분 좋은걸!"],
+				["차 한잔할까?", "좋아, 고마워!"],
+			][pair % 3];
+			const back = move(left, a.width * 0.075, -14, "greet", hello[0]);
+			const reply = move(right, -b.width * 0.075, -14, "reply", hello[1]);
+			return {
+				nextPair: pair + offset + 1,
+				stop() {
+					back();
+					reply();
+				},
+			};
+		}
+	}
 	const pieces = Array.from(
 		room.querySelectorAll<HTMLElement>(".nh-visit .nh-piece[data-piece]"),
 	).flatMap((piece) => {
@@ -44,27 +187,21 @@ function startVisit(stage: HTMLElement, room: HTMLElement, turn: number) {
 	for (let offset = 0; offset < seats.length; offset++) {
 		const index = (turn + offset) % seats.length;
 		const seat = seats[index];
-		if (
-			!seat.matches("[data-resting]:not(.busy, [data-pet-smile], :hover)") ||
-			seat.querySelector(
-				":focus-visible, .house-status, [data-video-avatar-status]",
-			)
-		)
-			continue;
+		if (!available(seat)) continue;
 		const r = seat.getBoundingClientRect();
-		if (r.width < 140 || r.height < 145) continue;
+		if (r.width < 140 || r.height < (seats.length > 1 ? 120 : 145)) continue;
 
 		// Scale and translation share the same easing. Even at full stride
 		// the seat stays inside its lane plus any empty space at the ends.
 		const left = index ? r.left : area.left + 12;
 		const right = index + 1 < seats.length ? r.right : area.right - 12;
-		const stride = Math.min(105, area.width * 0.1);
+		const stride = Math.min(210, area.width * 0.18);
 		const inset = r.width * 0.08;
 		const options = pieces.flatMap(({ piece, box, reaction }) => {
 			const dx = center(box) - center(r);
 			const dy = box.top + box.height * 0.65 - (r.bottom - 36);
 			const distance = Math.hypot(dx, dy);
-			if (distance > Math.min(480, area.width * 0.41)) return [];
+			if (distance > Math.min(630, area.width * 0.49)) return [];
 			const x = clamp(
 				dx * 0.65,
 				Math.max(-stride, left - r.left - inset),
@@ -72,24 +209,55 @@ function startVisit(stage: HTMLElement, room: HTMLElement, turn: number) {
 			);
 			const y = clamp(dy * 0.45, -36, Math.min(8, floor.bottom + 8 - r.bottom));
 			if (Math.hypot(x, y) < 10) return [];
-			return [{ piece, reaction, x, y, score: distance + Math.random() * 100 }];
+			return [
+				{ piece, box, reaction, x, y, score: distance + Math.random() * 360 },
+			];
 		});
 		const target = options.sort((a, b) => a.score - b.score)[0];
-		if (!target) continue;
-		const { piece, reaction, x, y } = target;
-		seat.style.setProperty("--visit-x", x + "px");
-		seat.style.setProperty("--visit-y", y + "px");
-		seat.dataset.visit = reaction[0];
-		seat.dataset.visitNote = reaction[1];
+		if (!target) {
+			const x = seats.length === 1 ? (turn % 2 ? -1 : 1) : index === 0 ? -1 : 1;
+			return {
+				next: seats.length === 1 ? turn + 1 : index + 1,
+				stop: move(
+					seat,
+					x * (seats.length === 1 ? stride : inset),
+					-32,
+					"stroll",
+					"",
+				),
+			};
+		}
+		const { piece, box, reaction, x, y } = target;
+		const back = move(seat, x, y, ...reaction);
+		const overlay = room.querySelector<HTMLElement>(".visit-props");
+		if (overlay) {
+			const pet = piece.dataset.piece === "cat";
+			const px = center(box) - area.left - (pet ? box.width * 0.22 : 0);
+			const py = box.top - area.top + box.height * (pet ? 0.32 : 0.21);
+			overlay.style.setProperty("--px", px + "px");
+			overlay.style.setProperty("--py", py + "px");
+			overlay.style.setProperty(
+				"--mouth-x",
+				center(r) + x - area.left - px - r.height * 0.022 + "px",
+			);
+			overlay.style.setProperty(
+				"--mouth-y",
+				r.bottom + y - r.height * 0.735 - area.top - py + "px",
+			);
+			overlay.style.setProperty("--face", px > area.width * 0.76 ? "-1" : "1");
+			overlay.dataset.action = reaction[0];
+			if (pet) overlay.dataset.cat = "";
+		}
 		piece.dataset.visited = "";
 		return {
 			next: index + 1,
 			stop() {
 				delete piece.dataset.visited;
-				delete seat.dataset.visit;
-				delete seat.dataset.visitNote;
-				seat.style.removeProperty("--visit-x");
-				seat.style.removeProperty("--visit-y");
+				if (overlay) {
+					delete overlay.dataset.action;
+					delete overlay.dataset.cat;
+				}
+				back();
 			},
 		};
 	}
@@ -98,11 +266,20 @@ function startVisit(stage: HTMLElement, room: HTMLElement, turn: number) {
 export function useHouseVisit(members: readonly string[], enabled: boolean) {
 	const root = useRef<HTMLDivElement>(null);
 	const turn = useRef(0);
+	const pair = useRef(0);
+	const social = useRef(true);
 	useLayoutEffect(() => {
 		const room = root.current;
 		const stage = room?.querySelector<HTMLElement>(".house-stage");
-		if (!room || !stage || !enabled || !members.length ||
-			typeof ResizeObserver === "undefined" || !window.matchMedia) return;
+		if (
+			!room ||
+			!stage ||
+			!enabled ||
+			!members.length ||
+			typeof ResizeObserver === "undefined" ||
+			!window.matchMedia
+		)
+			return;
 		const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 		let visit: ReturnType<typeof startVisit>;
 		let timer: number;
@@ -110,7 +287,7 @@ export function useHouseVisit(members: readonly string[], enabled: boolean) {
 			document.hidden ||
 			reduced.matches ||
 			room.querySelector(
-				"input:focus, textarea:focus, [contenteditable]:focus",
+				"input:focus, textarea:focus, [contenteditable]:focus, .house-options, .house-idea",
 			);
 
 		function reset() {
@@ -119,16 +296,31 @@ export function useHouseVisit(members: readonly string[], enabled: boolean) {
 			visit = undefined;
 			if (!blocked())
 				timer = window.setTimeout(begin, 12000 + Math.random() * 14000);
+			else if (!document.hidden && !reduced.matches)
+				timer = window.setTimeout(reset, 5000);
 		}
 		const begin = () => {
-			if (blocked()) return;
+			if (blocked()) return reset();
 			if (
 				!room.querySelector(
 					".nh-piece[data-reacting], .nh-reply, .house-seat:active",
 				)
 			) {
-				visit = startVisit(stage, room, turn.current);
-				if (visit) turn.current = visit.next;
+				visit = startVisit(
+					stage,
+					room,
+					turn.current,
+					social.current ? pair.current : null,
+				);
+				if (visit) {
+					if (visit.nextPair !== undefined) {
+						pair.current = visit.nextPair;
+						social.current = false;
+					} else {
+						turn.current = visit.next;
+						social.current = true;
+					}
+				}
 			}
 			timer = window.setTimeout(reset, visit ? 6200 : 3000);
 		};
@@ -145,6 +337,20 @@ export function useHouseVisit(members: readonly string[], enabled: boolean) {
 			reset();
 		}
 		const resize = new ResizeObserver(reset);
+		// A job or speech can start without a click in this room.
+		const activity = new MutationObserver(() => {
+			if (
+				visit &&
+				stage.querySelector(
+					"[data-visit]:not([data-resting]), [data-visit].busy",
+				)
+			)
+				reset();
+		});
+		activity.observe(stage, {
+			subtree: true,
+			attributeFilter: ["data-resting", "class"],
+		});
 		resize.observe(stage);
 		resize.observe(room);
 		for (const type of events) room.addEventListener(type, interrupt, true);
@@ -153,6 +359,7 @@ export function useHouseVisit(members: readonly string[], enabled: boolean) {
 		reset();
 		return () => {
 			resize.disconnect();
+			activity.disconnect();
 			for (const type of events)
 				room.removeEventListener(type, interrupt, true);
 			document.removeEventListener("visibilitychange", reset);

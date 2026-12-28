@@ -10,6 +10,11 @@ def load_engine():
     for line in (ROOT/'engine.sha256').read_text('utf8').splitlines():
         digest,name=line.split('  ',1)
         if hashlib.sha256((ENGINE/name).read_bytes()).hexdigest()!=digest: raise RuntimeError('PulipTTS integrity check failed')
+    # The Windows desktop launcher may start in the base interpreter with -I.
+    # Use the existing Pulip environment without loading user sites or .pth hooks.
+    packages=ROOT/'env'/'Lib'/'site-packages'
+    if sys.platform=='win32' and packages.is_dir() and str(packages) not in sys.path:
+        sys.path.insert(0,str(packages))
     sys.path.insert(0,str(ENGINE))
     import infer_python as t,numpy as np,onnxruntime as ort,lameenc
     opts=ort.SessionOptions()

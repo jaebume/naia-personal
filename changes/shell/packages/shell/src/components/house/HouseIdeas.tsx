@@ -7,7 +7,7 @@ import { useAvatarStore } from "../../stores/avatar";
 import { useChatStore } from "../../stores/chat";
 import type { Job } from "./house-jobs";
 
-type Idea = { who: string; end: number; line: string; id: string };
+type Idea = { who: string; end: number; line: string; id: string; reply: string };
 type Preference = "off" | "text" | "voice";
 function read(key: string) {
 	try {
@@ -34,46 +34,54 @@ function blocked() {
 }
 // Only fixed, locally authored lines reach the local voice. No task, answer
 // or topic label is copied into the prompt history.
-const topics: [RegExp, string, string][] = [
+const topics: [RegExp, string, string, string][] = [
 	[
 		/백업|데이터 복원|파일 복원/,
 		"백업한 자료가 잘 열리는지 별도 폴더에서 복원해 볼까요?",
 		"가장 최근에 저장한 내용도 백업에 들어갔는지 볼까요?",
+		"좋아요. 원본과 파일 수도 맞춰 봐요.",
 	],
 	[
 		/음성|발음|녹음|\b(?:tts|stt)\b/i,
 		"날짜와 시간이 들어간 문장으로 발음을 들어 볼까요?",
 		"짧은 문장을 말해 보고 받아쓴 내용과 비교해 볼까요?",
+		"숫자와 단위도 함께 읽어 봐요.",
 	],
 	[
 		/모바일|휴대폰|스마트폰|작은 화면/,
 		"휴대폰에서 키보드를 열면 마지막 답변이 잘 보일까요?",
 		"휴대폰을 가로로 돌려도 읽던 줄이 그대로 보일까요?",
+		"글씨를 키운 상태에서도 봐요.",
 	],
 	[
 		/배포|설치|업데이트/,
 		"다시 열었을 때 이전 설정이 그대로 남아 있는지 살펴볼까요?",
 		"이전 버전으로 돌아가는 방법도 확인해 둘까요?",
+		"새로 설치한 경우도 비교해 봐요.",
 	],
 	[
 		/아바타|표정|캐릭터|모델링/,
 		"말할 때와 쉴 때 아바타의 표정이 어떻게 달라지는지 볼까요?",
 		"긴 대사를 읽을 때 입 모양이 목소리와 잘 맞는지 볼까요?",
+		"말이 끝날 때 표정도 살펴봐요.",
 	],
 	[
 		/(?:^|\s)집(?:에|을|의|에서|\s|$)|가구|조명|집꾸미기|서재/,
 		"우리 집을 달밤으로 바꾸면 글씨가 잘 보일까요?",
 		"창을 줄여도 소품이 아바타 얼굴을 가리지 않는지 볼까요?",
+		"낮과 밤을 번갈아 보면 좋겠어요.",
 	],
 	[
 		/병렬|동시|작업 내역/,
 		"여러 작업이 동시에 끝나도 각자 내역에 남는지 확인해 볼까요?",
 		"한 작업이 멈춰도 다른 작업이 계속되는지 확인해 볼까요?",
+		"끝나는 순서도 바꿔 봐요.",
 	],
 	[
 		/코드|빌드|분석|검토|테스트|버그|오류/,
 		"지난번과 순서를 바꿔 시험해 보면 놓친 부분을 찾을 수 있을까요?",
 		"빈 값이나 긴 문장을 넣었을 때도 잘 되는지 살펴볼까요?",
+		"수정 전후에 같은 예시를 써 봐요.",
 	],
 ];
 const general = [
@@ -82,6 +90,11 @@ const general = [
 ];
 function topic(job: Job) {
 	return topics.find(([pattern]) => pattern.test(job.task));
+}
+export function conversationPartner(members: string[], who: string) {
+	const seat = members.indexOf(who);
+	if (seat < 0) return;
+	return members.slice(seat + 1).concat(members.slice(0, seat)).find(id => id !== who);
 }
 export function suggestion(
 	job: Job,
@@ -170,6 +183,9 @@ export function HouseIdeas({
 	});
 	const [idea, show] = useState<Idea | null>(null);
 	const [open, toggle] = useState(false);
+	const [greet, setGreet] = useState(false);
+	const friend = conversationPartner(members, members[0]);
+	const peer = idea && conversationPartner(members, idea.who);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const card = useRef<HTMLDivElement>(null);
 	const settings = useRef<HTMLDivElement>(null);
@@ -252,7 +268,8 @@ export function HouseIdeas({
 			seen.current = new Set([...seen.current].slice(-120));
 			remember(`${key}/seen`, JSON.stringify([...seen.current]));
 			prompts.recordIdea(now);
-			show({ who: job.who, id: job.id, end: job.end, line });
+			const reply = topic(job)?.[3] ?? "가장 중요한 결과부터 같이 봐요.";
+			show({ who: job.who, id: job.id, end: job.end, line, reply });
 			return true;
 		};
 		const unregister = prompts.register(offer);
@@ -349,7 +366,11 @@ export function HouseIdeas({
 				type="button"
 				ref={trigger}
 				aria-expanded={open}
-				onClick={() => toggle(!open)}
+				data-track-id="house.ideas.settings"
+				onClick={() => {
+					setGreet(false);
+					toggle(!open);
+				}}
 				title="쉴 때 건네는 제안 설정"
 			>
 				휴식 제안
@@ -364,7 +385,7 @@ export function HouseIdeas({
 					<p>
 						3분 이상 쉬면 지난 일주일 동안 완료한 작업 중 같은 주제의 최신
 						작업만 골라요. 제안은 30분에 한 번까지, 공통 질문은 한 번만 다뤄요.
-						휴대폰을 쓸 때는 기다려요.
+						둘 이상이면 옆 친구가 글로 의견을 보태요. 휴대폰을 쓸 때는 기다려요.
 					</p>
 					{(["off", "text", "voice"] as const).map((p, i) => (
 						<button
@@ -385,6 +406,26 @@ export function HouseIdeas({
 						이 집에서만 오전 8시부터 밤 10시까지 로컬 풀잎 음성을 사용해요. 음성
 						출력이 꺼져 있으면 글로만 보여요.
 					</p>
+					{available && friend && (
+						<>
+							<button
+								type="button"
+								data-track-id="house.ideas.greet"
+								aria-expanded={greet}
+								onClick={() => setGreet(!greet)}
+							>
+								{greet ? "인사 접기" : "서로 인사하기"}
+							</button>
+							<div role="status">
+								{greet && (
+									<>
+										<p><b>{display(members[0])}</b> 안녕하세요, {display(friend)}!</p>
+										<p><b>{display(friend)}</b> 반가워요! 오늘도 잘 부탁해요.</p>
+									</>
+								)}
+							</div>
+						</>
+					)}
 				</section>
 			)}
 			{idea && available && (
@@ -425,6 +466,7 @@ export function HouseIdeas({
 						닫기
 					</button>
 					<p>{idea.line}</p>
+					{peer && <p className="house-peer"><b>{display(peer)}</b> {idea.reply}</p>}
 				</div>
 			)}
 		</>

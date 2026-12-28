@@ -4539,6 +4539,8 @@ static DEPLOY_CLOSE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::M
 #[cfg(windows)]
 static DEPLOY_SAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+mod house_build;
+
 #[tauri::command]
 fn deployment_saved(webview: tauri::Webview) {
     #[cfg(windows)]
@@ -15183,6 +15185,8 @@ pub fn run() {
             delete_naia_asset,
             read_naia_config,
             deployment_saved,
+            house_build::house_build_status,
+            house_build::house_build_start,
             write_naia_config,
             write_slots_manifest,
             voxcpm2_installation_status,

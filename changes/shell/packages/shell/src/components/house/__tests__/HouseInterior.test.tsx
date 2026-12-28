@@ -10,10 +10,57 @@ import { afterEach, expect, it, vi } from "vitest";
 import { kinds, objects } from "../Furnishings";
 import { HouseInterior, type PendingDecor } from "../HouseInterior";
 import { placeReply } from "../furnishing-reply";
+import { useHouseVisit } from "../HouseVisit";
 
 const key = "naia-house-interior-v1";
 const room = () => JSON.parse(localStorage.getItem(key) ?? "{}");
 const button = (name: string) => screen.getByRole("button", { name });
+
+it("rotates idle pairs and walks without furniture, leaving busy seats alone", async () => {
+	const members = ["a", "b", "c", "d"];
+	function Stage() {
+		return (
+			<div ref={useHouseVisit(members, true)}>
+				<div className="house-stage">
+					{members.map((id, i) => (
+						<div key={id} className={i ? "house-seat" : "house-seat busy"}
+							data-resting={i ? id : undefined} />
+					))}
+				</div>
+			</div>
+		);
+	}
+	vi.useFakeTimers();
+	try {
+		vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+		vi.stubGlobal("matchMedia", () => new EventTarget());
+		vi.spyOn(Math, "random").mockReturnValue(0);
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+			function (this: HTMLElement) {
+				return this.matches(".house-seat")
+					? new DOMRect(0, 200, 180, 200)
+					: new DOMRect(0, 0, 960, 640);
+			},
+		);
+		const { container, unmount } = render(<Stage />);
+		const seats = Array.from(container.querySelectorAll<HTMLElement>(".house-seat"));
+		const actions = () => seats.map((s) => s.dataset.visit ?? "-").join(" ");
+		vi.advanceTimersByTime(12000);
+		expect(actions()).toBe("- greet reply -");
+		vi.advanceTimersByTime(18200);
+		expect(actions()).toBe("- stroll - -");
+		vi.advanceTimersByTime(18200);
+		expect(actions()).toBe("- - greet reply");
+		delete seats[2].dataset.resting;
+		await Promise.resolve();
+		expect(actions()).toBe("- - - -");
+		expect(container.querySelector("[data-visit-note]")).toBeNull();
+		unmount();
+	} finally {
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	}
+});
 
 afterEach(() => {
 	cleanup();

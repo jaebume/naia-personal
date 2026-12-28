@@ -13,7 +13,8 @@ import { VideoAvatarCanvas } from "../VideoAvatarCanvas";
 import { HistoryReader, type ReadingMark } from "./HistoryReader";
 import { HouseIdeas } from "./HouseIdeas";
 import { HouseInterior, type PendingDecor } from "./HouseInterior";
-import { useHouseVisit } from "./HouseVisit";
+import { useHouseVisit, VisitProps } from "./HouseVisit";
+import { HouseUpdate } from "./HouseUpdate";
 import {
 	type Job,
 	active,
@@ -587,9 +588,8 @@ function Room({
 			!panel &&
 			!loading &&
 			!posting &&
-			!count &&
+			count < members.length &&
 			!dirty &&
-			!talker &&
 			!petFriend,
 	);
 	if (!visible) return null;
@@ -800,6 +800,7 @@ function Room({
 					);
 				})}
 			</div>
+			{!editing && <VisitProps />}
 			{!editing && (
 				<div
 					className="house-dock"
@@ -1018,8 +1019,8 @@ function Room({
 						{panel === "models" ? (
 							<div className="house-models">
 								<p>
-									다음 지시부터 선택한 구독으로 실행해요. 메인 대화 설정은
-									유지됩니다.
+									다음 지시부터 선택한 모델을 사용해요. Fable은 추가 크레딧이
+									필요할 수 있어요.
 								</p>
 								{members.map((id) => (
 									<label key={id}>
@@ -1077,6 +1078,17 @@ function Room({
 										? "PC 앱의 소스를 직접 수정할 수 있어요. 동시에 작업할 때는 담당 파일을 나눠 주세요. 변경 내용은 빌드와 배포 후에 반영됩니다."
 										: "나이아 자체를 개발할 때는 나이아 소스를 선택하세요."}
 								</p>
+								{routes.project && (
+									<HouseUpdate
+										busy={
+											!!count ||
+											dirty ||
+											posting ||
+											!!historyIssue ||
+											!!decorIssue
+										}
+									/>
+								)}
 								<p>
 									Claude는 파일 읽기와 편집을 지원해요. 공통 질문은 도구를
 									사용하지 않아요.
@@ -1248,6 +1260,17 @@ function Room({
 												{j.project && " · 나이아 소스"}
 											</div>
 											{j.phase !== workStatus(j) && <p>{j.phase}</p>}
+											{j === items[0] && j.project && j.state === "done" && (
+												<HouseUpdate
+													busy={
+														!!count ||
+														dirty ||
+														posting ||
+														!!historyIssue ||
+														!!decorIssue
+													}
+												/>
+											)}
 											{j.approval && (
 												<section
 													key={j.approval.id}

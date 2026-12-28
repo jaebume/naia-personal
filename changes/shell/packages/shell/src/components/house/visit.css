@@ -1,9 +1,81 @@
+.visit-props {
+	position: absolute;
+	left: var(--px);
+	top: var(--py);
+	z-index: 4;
+	pointer-events: none;
+	width: 0;
+	height: 0;
+}
+.visit-props > * { display: none; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
+	.visit-props[data-action="sip"] .visit-cup,
+	.visit-props[data-action="water"] :is(.visit-water, .visit-rain),
+	.visit-props[data-cat] .visit-stroke,
+	.visit-props[data-action="pet"] .visit-purr {
+		display: block;
+		position: absolute;
+		overflow: visible;
+		opacity: 0;
+		filter: drop-shadow(0 2px 2px #49181154);
+	}
+	.visit-cup {
+		width: clamp(24px, 4.8cqh, 45px);
+		translate: -50% -55%;
+		animation: visit-taste 6s ease-in-out;
+	}
+	.visit-water {
+		width: clamp(62px, 11cqh, 95px);
+		translate: -13% -113%;
+		transform-origin: 13% 50%;
+		scale: var(--face) 1;
+		animation: visit-pour 6s ease-in-out;
+	}
+	.visit-rain {
+		top: -5.5cqh;
+		animation: visit-stream 6s ease-in-out;
+	}
+	.visit-rain i {
+		position: absolute;
+		width: 4px;
+		height: 9px;
+		border-radius: 90% 30% 70% 50%;
+		background: #a1effe;
+		border: 1px solid #efffff;
+		animation: visit-drop .59s ease-in 10;
+	}
+	.visit-rain i:first-child {left:-7px; animation-delay:.18s;}
+	.visit-rain i:last-child {left:6px; animation-delay:.34s;}
+	.visit-purr {
+		font: bold 25px/1 system-ui;
+		top: -1.4em;
+		left: 8px;
+		color: #f97073;
+		-webkit-text-stroke: 1px #fff7da;
+		animation: visit-love 1.15s 1.65s ease-out 2;
+	}
+	.visit-stroke {
+		width: clamp(35px, 8cqh, 78px);
+		translate: -55% -80%;
+		animation: visit-caress .96s 1.68s ease-in-out 3;
+	}
+	.nh-room .nh-piece[data-visited] .nh-cat-awake {animation: visit-awake 6s ease;}
+	.nh-room .nh-piece[data-visited] .nh-cat-asleep {animation: visit-doze 6s ease;}
+	.nh-room .nh-piece[data-visited] .nh-cat-head {
+		transform-origin: 96px 232px;
+		animation: nh-purr 1.45s 1.6s ease-in-out 2;
+	}
+	.nh-room .nh-piece[data-visited] .nh-cat-tail {
+		transform-origin: 268px 205px;
+		animation: nh-tail .7s 1.6s ease-in-out 4;
+	}
+	.house-seat[data-visit="water"] {--gesture: rotate(5deg) translateY(2%);}
+	.house-seat[data-visit="snack"] {--gesture: translateY(-4%) rotate(3deg);}
 	.house-stage .house-seat[data-resting][data-visit]:not(.busy, [data-pet-smile]) {
 		transform-origin: 50% 100%;
 		animation: visit-trip 6s ease-in-out;
 	}
-	.house-seat[data-visit][data-resting]::before {
+	.house-seat[data-visit-note][data-resting]::before {
 		content: attr(data-visit-note);
 		position: absolute;
 		z-index: 2;
@@ -22,10 +94,16 @@
 		opacity: 0;
 		animation: visit-note 6s ease-in-out;
 	}
+	.house-seat[data-visit="greet"] { --gesture: rotate(6deg); }
+	.house-seat[data-visit="reply"] { --gesture: rotate(-6deg); }
+	.house-seat[data-visit="reply"][data-resting]::before {
+		animation: visit-note 4.8s 1s ease-in-out;
+	}
+	.house-seat[data-visit="stroll"] { --gesture: translateY(-4px); }
 	.house-seat[data-visit="read"] { --gesture: translateY(3%) rotate(3deg); }
 	.house-seat[data-visit="sip"] { --gesture: translateY(-2%) rotate(-4deg); }
 	.house-seat[data-visit="flower"] { --gesture: rotate(4deg); }
-	.house-seat[data-visit="pet"] { --gesture: scaleY(.93) rotate(-3deg); }
+	.house-seat[data-visit="pet"] { --gesture: translateY(1%) scaleY(.89) rotate(4deg); }
 	.house-seat[data-visit][data-resting] .house-character {
 		animation: visit-steps 6s ease-in-out;
 	}
@@ -41,6 +119,37 @@
 	0%, 100% { transform: translate(0, 0) scale(1); }
 	28%, 72% { transform: translate(var(--visit-x), var(--visit-y)) scale(.84); }
 }
+@keyframes visit-taste {
+	20%, 81% {opacity:0; transform: translate(0,0) scale(.7);}
+	28%, 73% {opacity:1;}
+	39%, 64% {opacity:1; transform:translate(var(--mouth-x),var(--mouth-y)) rotate(0);}
+	48%, 56% {opacity:1; transform:translate(var(--mouth-x),calc(var(--mouth-y) - 4px)) rotate(-14deg);}
+}
+@keyframes visit-pour {
+	23%, 77% {opacity:0; transform:translateY(12px) rotate(16deg);}
+	32%, 68% {opacity:1; transform:rotate(5deg);}
+	39%, 60% {opacity:1; transform:rotate(-24deg);}
+}
+@keyframes visit-stream {
+	34%, 68% {opacity:0;}
+	41%, 61% {opacity:1;}
+}
+@keyframes visit-drop {
+	from {transform:translateY(0) scale(.6);}
+	to {transform:translateY(6cqh) scale(1.1);}
+}
+@keyframes visit-love {
+	from {opacity:0;transform:translate(-40%,0) scale(.4);}
+	28%,60% {opacity:1;}
+	to {opacity:0;transform:translate(-60%,-180%) scale(1.2);}
+}
+@keyframes visit-caress {
+	0% {opacity:0; transform:translate(-24%,16%) rotate(-20deg) scaleX(.6);}
+	32%,65% {opacity:1;}
+	100% {opacity:0;transform:translate(32%,-3%) rotate(18deg) scaleX(.82);}
+}
+@keyframes visit-awake {0%,17%,33%,100% {opacity:0;} 20%,28% {opacity:1;}}
+@keyframes visit-doze {0%,17%,33%,100% {opacity:1;} 20%,28% {opacity:0;}}
 @keyframes visit-steps {
 	0%, 14%, 28%, 50%, 72%, 86%, 100% { transform: none; }
 	7%, 79% { transform: translateY(-5px) rotate(1deg); }

@@ -1,4 +1,5 @@
 import { getAdkPath } from "../../lib/adk-store";
+import { CLAUDE_CODE_MODELS } from "../../lib/llm/model-defaults";
 import {
 	cancelChat,
 	sendApprovalResponse,
@@ -44,9 +45,9 @@ export const workerModels = [
 	["codex", "gpt-6-sol", "GPT-6 Sol"],
 	["codex", "gpt-6-luna", "GPT-6 Luna"],
 	["codex", "gpt-5.6-luna", "GPT-5.6 Luna"],
-	["claude-code-cli", "claude-sonnet-5", "Claude Sonnet 5"],
-	["claude-code-cli", "claude-opus-4-8", "Claude Opus 4.8"],
-	["claude-code-cli", "claude-haiku-4-5-20251001", "Claude Haiku 4.5"],
+	...CLAUDE_CODE_MODELS.map(
+		({ id, label }) => ["claude-code-cli", id, label] as const,
+	),
 ] as const;
 export type Assignment = {
 	who: string;

@@ -652,6 +652,27 @@
 	background: #fffaef;
 	overscroll-behavior: contain;
 }
+.house-update {
+	padding: 12px;
+	border: 1px solid #bdcfbf;
+	border-radius: 12px;
+	background: #ecf3ea;
+	color: #27483a;
+	font-size: 13px;
+	line-height: 1.5;
+	word-break: keep-all;
+}
+.house-room .house-side .house-update button {
+	width: 100%;
+	min-height: 39px;
+	color: #fff;
+	background: #20594c;
+	border-radius: 9px;
+	margin-bottom: 7px;
+	font-weight: 650;
+}
+.house-room .house-side .house-update button:hover:not(:disabled) {background:#154638;}
+.house-room .house-side .house-update button:disabled {opacity:.65;}
 .house-models p {
 	word-break: keep-all;
 	text-wrap: pretty;
@@ -1124,6 +1145,12 @@
 .house-top:has(.house-idea) + .house-stage:is([data-count="1"], [data-count="2"]) {
 	--menu-space: 148px;
 }
+.house-top:has(.house-peer) + .house-stage[data-count="2"] {
+	--menu-space: 178px;
+}
+.house-peer b {
+	color: #214e40;
+}
 @container house (max-width: 490px) {
 	.house-idea {
 		grid-template-columns: 1fr auto auto;
@@ -1141,6 +1168,9 @@
 	}
 	.house-top:has(.house-idea) + .house-stage:is([data-count="1"], [data-count="2"]) {
 		--menu-space: 104px;
+	}
+	.house-top:has(.house-peer) + .house-stage[data-count="2"] {
+		--menu-space: 148px;
 	}
 }
 @container (max-width: 630px) {
