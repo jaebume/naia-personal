@@ -9,6 +9,7 @@ const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
 const pauseKey='naia.manualLock';
 let resumeOnShow=true, idleAt=0, absoluteAt=0,warningTimer,releaseLogin,closingLogin;
 let reconnectTimer,attempt=0,returnUntil=0,queuedReturn=false,lastResume=0;
+const sessionRequests=new Set();
 function cancelRetry(){clearTimeout(reconnectTimer);reconnectTimer=null}
 function scheduleRetry(){
  cancelRetry();
@@ -30,20 +31,24 @@ function manualLock(){
 addEventListener('storage',e=>{
  if(e.key===pauseKey&&e.newValue==='1')lock('다른 탭에서 잠갔습니다.');
 });
+let noticeId=0;
 function notice(msg='',ms=0){
  clearTimeout(timer);$('status').textContent=msg;$('status').hidden=!msg;
  if(ms)timer=setTimeout(()=>notice(),ms);
+ return ++noticeId;
 }
 function on(id,fn){$(id).onclick=()=>run(fn)}
 async function run(fn){
  if(pending)return;
+ cancelCheckin();
+ const generation=seq;
  pending=true;notice();
- const buttons=Array.from(document.querySelectorAll('button:not(#lock):not(#silence):not(#permit):not(#decline):not(#rememberSite):not(#portraitZoom):not(#job button):not(#bgmOpen):not(#bgmToggle):not(#bgmRefresh)'));
+ const buttons=Array.from(document.querySelectorAll('button:not(#lock):not(#silence):not(#permit):not(#decline):not(#rememberSite):not(#portraitZoom):not(#jumpLatest):not(#job button):not(#bgmOpen):not(#bgmToggle):not(#bgmRefresh)'));
  buttons.forEach(b=>b.disabled=true);
  try{await fn()}
- catch(e){notice(e.message||'다시 시도하세요.',6500)}
+ catch(e){if(generation===seq)notice(e.message||'다시 시도하세요.',6500)}
  finally{pending=false;buttons.forEach(b=>b.disabled=false);
-  if(queuedReturn&&!document.hidden){queuedReturn=false;if(!token&&resumeOnShow&&!pairing)queueMicrotask(foreground)}
+  if(queuedReturn&&!document.hidden){queuedReturn=false;if(token||resumeOnShow&&!pairing)queueMicrotask(foreground)}
  }
 }
 function warnBeforeLock(){
@@ -64,13 +69,25 @@ function expiry(start=Date.now()){
  sessionTimer=setTimeout(()=>{if(token)lock('사용 시간이 지나 잠겼습니다.',true)},Math.max(0,idleAt-Date.now()));
 }
 async function api(path,payload={},type='application/json',requestId='',cancelSignal){
+ const controller=new AbortController(),abort=()=>controller.abort();
+ const limit=['approvals','progress','interrupt','bgm-stop'].includes(path)?6500:
+  ['challenge','login','status','decide','avatar','avatars','bgm-prepare','bgm-library','poll','history'].includes(path)?20000:135000;
+ const timer=setTimeout(abort,limit);
+ sessionRequests.add(controller);
+ if(cancelSignal?.aborted)abort();
+ else cancelSignal?.addEventListener('abort',abort,{once:true});
+ try{return await requestData(path,payload,type,requestId,controller.signal)}
+ finally{
+  clearTimeout(timer);sessionRequests.delete(controller);
+  cancelSignal?.removeEventListener('abort',abort);
+ }
+}
+async function requestData(path,payload,type,requestId,signal){
  const generation=seq,started=Date.now();
  const headers={'Content-Type':type,'X-Naia':'1'};
  if(path==='chat')headers['X-Naia-Request']=requestId;
  if(token)headers.Authorization='Bearer '+token;
  let res;
- const timeout=AbortSignal.timeout(['approvals','progress','interrupt','bgm-stop'].includes(path)?6500:['challenge','login','status','decide','avatar','avatars','bgm-prepare','bgm-library'].includes(path)?20000:135000);
- const signal=cancelSignal&&AbortSignal.any?AbortSignal.any([timeout,cancelSignal]):timeout;
  try{res=await fetch('/'+path,{method:'POST',headers,body:type==='application/json'?JSON.stringify(payload):payload,cache:'no-store',redirect:'error',credentials:path==='bgm-prepare'?'same-origin':'omit',signal})}
  catch(e){throw Object.assign(Error('Tailscale 연결과 PC의 나이아 모바일 창을 확인하세요.'),{connection:true})}
  if(seq!==generation)throw Error('잠금 상태입니다.');
@@ -103,6 +120,7 @@ function showAction(data){
  hideAction();
  const a=JSON.parse(data.payload);
  if(!['AIChat 일반방 게시','Chrome 페이지 열기','AIChat 작업 수락','AIChat 답변 전송'].includes(a.Title))return;
+ cancelCheckin();
  ballot={...data,until:performance.now()+Math.min(58000,data.ms)};
  $('actionTitle').textContent=a.Title;
  $('actionOrigin').textContent='나이아 · '+a.Source+' 요청';
@@ -257,7 +275,7 @@ async function loginHere(automatic){
  $('start').hidden=true;$('app').hidden=$('lock').hidden=false;
  portrait?.select(status.portrait);
  watchActions();
- try{await syncChat('latest')}catch{if(token)$('syncState').textContent='기록 연결 실패 · 동기화를 누르세요.'}
+ try{await syncChat('latest')}catch{if(token)syncMessage(resumeTarget!==null?'PC 기록 연결 대기 · 자동으로 다시 확인합니다.':'기록 연결 실패 · 동기화를 누르세요.')}
  if(token&&generation===seq)await watchProgress(true);
  }catch(e){
   if(seq!==generation)return;
@@ -267,11 +285,25 @@ async function loginHere(automatic){
   if(e.connection&&!paused()){resumeOnShow=true;scheduleRetry()}
  }
 }
-function stop(){playId++;if(source){try{source.stop()}catch{}source=null}$('silence').hidden=true;portrait?.quiet();bgm.mix()}
+let preparingSpeech=null;
+function clearSpeechNotice(request){
+ if(request?.noticeId===noticeId)notice();
+}
+function stop(){
+ const request=preparingSpeech;
+ preparingSpeech=null;playId++;
+ request?.controller.abort();
+ clearSpeechNotice(request);
+ if(source){try{source.stop()}catch{}source=null}
+ $('silence').hidden=true;portrait?.quiet();bgm.mix();
+}
 function lock(message,resume=false){
  releaseLogin?.();releaseLogin=null;
+ // Release pending UI waits immediately. This does not interrupt any PC job.
+ for(const request of sessionRequests)request.abort();
+ sessionRequests.clear();
  clearTimeout(warningTimer);$('expiryWarning').hidden=true;
- draftOwner=null;historyRetry=null;interrupted=null;
+ draftOwner=null;historyRetry=null;interrupted=null;editorPending=false;$('dirty').textContent='';
  bgm.reset();
  clearProgress();
  clearFile();
@@ -461,28 +493,57 @@ const bgm=(()=>{
  document.addEventListener('visibilitychange',()=>{if(document.hidden)reset()});
  return {mix,reset};
 })();
-async function say(text,mood){
+async function say(text,mood,checkin=null){
  if(!token||document.hidden||desk)return;
- const a=audio();stop();const id=playId;notice('음성을 준비하고 있어요.');
- portrait?.response(mood);
- const data=await api('tts',{text});
- const buffer=await a.decodeAudioData(data);
- if(!token||id!==playId||document.hidden||desk)return;
- if(a.state!=='running'){notice('답변 아래의 다시 듣기를 눌러 주세요.',5000);return}
- const s=a.createBufferSource();source=s;s.buffer=buffer;s.connect(a.destination);
- s.onended=()=>{if(source===s){source=null;$('silence').hidden=true;portrait?.quiet();bgm.mix()}};
- bgm.mix();
- const start=a.currentTime;s.start(start);notice();$('silence').hidden=false;
- portrait?.speak(a,buffer,start,mood);
+ const a=audio();
+ const request={checkin,controller:checkin?.controller??new AbortController()};
+ const signal=request.controller.signal;
+ if(!checkin){
+  stop();request.noticeId=notice('음성을 준비하고 있어요.');
+  $('silence').textContent='음성 취소';$('silence').hidden=false;
+  portrait?.response(mood);
+ }
+ preparingSpeech=request;
+ const id=playId;
+ const valid=()=>preparingSpeech===request&&id===playId&&token&&!document.hidden&&!desk&&
+  (!checkin||canReadCheckin(checkin));
+ try{
+  const data=await api('tts',{text},'application/json','',signal);
+  if(!valid())return;
+  // Web Audio cannot stop decoding. Release the composer immediately on
+  // cancellation and ignore the late buffer, even if a new replay has started.
+  const cancelled=new Promise(resolve=>signal.addEventListener('abort',()=>resolve(null),{once:true}));
+  const buffer=await Promise.race([a.decodeAudioData(data),cancelled]);
+  if(!buffer||!valid())return;
+  if(a.state!=='running'){notice('답변 아래의 다시 듣기를 눌러 주세요.',5000);return}
+  const start=a.currentTime;
+  // Only a successful start may duck BGM or mark the phone as speaking.
+  try{
+   const s=a.createBufferSource();s.buffer=buffer;s.connect(a.destination);
+   s.onended=()=>{if(source===s){source=null;$('silence').hidden=true;portrait?.quiet();bgm.mix()}};
+   s.start(start);source=s;
+  }catch{throw Error('음성을 재생하지 못했어요. 다시 듣기를 눌러 주세요.')}
+  bgm.mix();
+  $('silence').textContent='재생 중지';$('silence').hidden=false;
+  portrait?.speak(a,buffer,start,mood);
+ }catch(error){
+  if(!signal.aborted)throw error;
+ }finally{
+  if(preparingSpeech===request){
+   preparingSpeech=null;
+   clearSpeechNotice(request);
+   if(!source){$('silence').hidden=true;if(!checkin)portrait?.quiet()}
+  }
+ }
 }
-function bubble(text,mine,scroll=true,emotion){
+function bubble(text,mine,scroll=true,emotion,parent=$('history')){
  if(initial){$('history').replaceChildren();initial=false}
  const line=mine?{text}:speechLine(text,emotion);
  text=line.text;
  const el=document.createElement('div');el.className='bubble'+(mine?' mine':'');el.textContent=text;
  if(!mine){const replay=document.createElement('button');replay.textContent='▷ 다시 듣기';replay.className='play';replay.onclick=()=>run(()=>say(text,line.mood));el.append(replay)}
- $('history').append(el);
- if(scroll)$('history').scrollTop=$('history').scrollHeight;
+ parent.append(el);
+ if(scroll)jumpToLatest();
 }
 async function readChatFile(file,details={}) {
  if (!file.size || file.size > 12 * 1024 * 1024) throw Error("빈 파일이거나 12MB를 넘습니다.");
@@ -528,9 +589,12 @@ function trackDraft(){
  if(desk||!token||(!$('msg').value&&!selectedFile))draftOwner=null;
  else if(draftOwner===null)draftOwner=thread;
 }
-$('msg').addEventListener('input',trackDraft);
+$('msg').addEventListener('focus',cancelCheckin);
+$('msg').addEventListener('compositionstart',cancelCheckin);
+$('msg').addEventListener('input',()=>{cancelCheckin();trackDraft()});
 const pickers={camera:'pickCamera',gallery:'pickPhoto',document:'pickFile'};
 function fileMenu(open){
+ if(open)cancelCheckin();
  $('attachMenu').hidden=!open;
  $('addFile').setAttribute('aria-expanded',String(open));
 }
@@ -662,6 +726,7 @@ function showProgress(next,own=false){
  }
  job=next;jobAt=performance.now();
  const active=activeJob();
+ if(active)cancelCheckin();
  if(jobDraft&&(jobDraft.id!==job.id||job.state==='done'))forgetDraft();
  $('jobRestore').hidden=active||!jobDraft;
  if(!active&&!own&&fresh&&next.state!=='unsaved'){
@@ -692,7 +757,7 @@ function showProgress(next,own=false){
  notice(job.step,4500);
  const generation=seq,id=job.id;
  if(job.state!=='done'){
-  if(ownJob===id&&!desk&&thread===job.session)renderHistory(true);
+  if(ownJob===id&&!desk&&thread===job.session)renderHistory(!readingHistory(),rows);
   return;
  }
  // A recovered task may refresh the current thread, never navigate to another.
@@ -708,7 +773,7 @@ function showProgress(next,own=false){
  const speak=!desk&&ownJob===id&&$('aloud').checked&&!source;
  synced=false;
  if(!desk)portrait?.response(line.mood);
- historyRetry={generation,id,target:job.session,from:thread,line,speak,busy:false,first,selection};
+ historyRetry={generation,id,target:job.session,from:thread,line,speak,playId,busy:false,first,selection};
  void retryHistory();
 }
 // This is only a history read. Never submit a second chat to recover a reply.
@@ -718,24 +783,24 @@ async function retryHistory(){
  if(thread!==h.from||h.selection!==selection){historyRetry=null;return}
  if(!h.first&&h.target!==thread&&(selectedFile||$('msg').value)){
   historyRetry=null;
-  $('syncState').textContent='기존 입력은 유지했습니다. 상세에서 결과 대화를 열거나 현재 대화를 동기화하세요.';
+  syncMessage('기존 입력은 유지했습니다. 상세에서 결과 대화를 열거나 현재 대화를 동기화하세요.');
   return;
  }
  h.busy=true;
  try{
-  const ok=await syncChat(h.target,false,false,h.first?h:null);
+  const ok=await syncChat(h.target,{first:h.first?h:null,recovery:true});
   if(historyRetry!==h||h.generation!==seq||!ok||thread!==h.target)return;
   historyRetry=null;
-  if(h.speak&&job?.id===h.id&&!record&&!pending&&!desk&&!source&&!document.hidden){
+  if(h.speak&&h.playId===playId&&$('aloud').checked&&job?.id===h.id&&!record&&!pending&&!desk&&!source&&!document.hidden){
    try{await say(h.line.text,h.line.mood)}catch{if(seq===h.generation)notice('답변 아래의 다시 듣기를 눌러 주세요.',4500)}
   }
  }catch{
-  if(historyRetry===h)$('syncState').textContent='답변 저장 완료 · 대화 기록 연결을 다시 시도합니다.';
+  if(historyRetry===h)syncMessage('답변 저장 완료 · 대화 기록 연결을 다시 시도합니다.');
  }finally{h.busy=false}
 }
 async function watchProgress(force=false,claim=''){
  if(!token||document.hidden||jobPoll||record||(!force&&(pending||!activeJob())))return;
- const serial=++jobSerial,previous=job?.id;
+ const serial=++jobSerial,previous=job?.id,probe=interrupted;
  jobPoll=serial;
  try{
   const next=await api('progress');
@@ -746,6 +811,7 @@ async function watchProgress(force=false,claim=''){
   }else if(activeJob()){
    clearProgress();portrait?.quiet();notice('PC의 작업 정보를 찾지 못했어요. 대화 기록을 확인하세요.',5000);
   }
+  if(probe?.checks&&interrupted===probe)probe.checks--;
  }catch{if(serial===jobSerial&&activeJob())$('jobStep').textContent='연결 대기 · 자동으로 다시 확인합니다.'}
  finally{if(jobPoll===serial)jobPoll=0}
 }
@@ -790,7 +856,7 @@ async function send(manual=false){
   if(token){
    if(!$('msg').value)$('msg').value=draft;trackDraft();
    renderHistory(true);synced=false;
-   try{await syncChat(here)}catch{ $('syncState').textContent='연결 확인 필요 · 동기화를 누르세요.' }
+   try{await syncChat(here)}catch{if(token)syncMessage(resumeTarget!==null?'PC 연결 대기 · 전송 결과를 다시 확인합니다.':'연결 확인 필요 · 동기화를 누르세요.')}
    if(token)await watchProgress(true,requestId);
    if(token&&job?.id===requestId){
     interrupted=null;
@@ -799,7 +865,7 @@ async function send(manual=false){
     if(activeJob()){ownJob=requestId;ownThread=here;ownSelection=selection;notice('PC에서 요청을 접수한 것을 확인했습니다.',3200)}
     return;
    }
-   if(token&&e.connection)interrupted=backup;
+   if(token&&e.connection)interrupted={...backup,checks:3};
   }
   throw e;
  }finally{$('threads').disabled=false;$('msg').readOnly=false}
@@ -807,17 +873,22 @@ async function send(manual=false){
  portrait?.response(line.mood);
  thread=out.session;rev='';synced=false;rows=prior.concat([{role:'user',content:display},{role:'assistant',content:line.text,emotion:line.mood}]);renderHistory(true);
  try{await syncChat(thread)}
- catch{ $('syncState').textContent='PC 저장 완료 · 기록을 다시 동기화하세요.' }
+ catch{if(token)syncMessage(resumeTarget!==null?'PC 저장 완료 · 기록 연결을 다시 시도합니다.':'PC 저장 완료 · 기록을 다시 동기화하세요.')}
  notice();if(token&&$('aloud').checked)await say(line.text,line.mood);
 }
 let thread='',rev='',catalog='',rows=[],synced=false,epoch=0,shown=50,polling=false;
+// Only a transient read failure can schedule a passive recovery. An empty
+// string is a new chat, distinct from null (no retry) and the newest chat.
+let resumeTarget=null,editorPending=false;
 const pageId=crypto.randomUUID();
-let followPC=true,seenPC=0,spoken=0,latestPC,readingCheckin=false;
-function mobileBusy(){
- return Boolean(record||desk||source||readingCheckin||activeJob()||selectedFile||$('msg').value.trim());
+let followPC=true,seenPC=0,spoken=0,latestPC;
+function mobileBusy(){return !!preparingSpeech||otherActivity()}
+function otherActivity(){
+ return Boolean(record||desk||editorPending||source||activeJob()||interrupted?.checks||selectedFile||$('msg').value.trim());
 }
 function syncPresence(){
- return {client:pageId,audio:$('aloud').checked&&ctx?.state==='running',busy:mobileBusy(),follow:followPC,since:seenPC};
+ const reading=readingHistory();
+ return {client:pageId,audio:$('aloud').checked&&ctx?.state==='running',busy:mobileBusy()||reading,follow:followPC&&!reading,since:seenPC};
 }
 function showCheckin(pc){
  latestPC=pc;
@@ -839,31 +910,283 @@ async function unlockCheckin(){
 $('checkinAudio').onclick=()=>{$('aloud').checked=true;unlockCheckin().catch(()=>notice('다시 듣기를 눌러 음성을 시작하세요.',3500))};
 $('aloud').addEventListener('change',()=>{if($('aloud').checked)unlockCheckin().catch(()=>{});else{stop();showCheckin(latestPC);watchPC()}});
 document.addEventListener('pointerup',()=>{if(token&&!desk&&$('aloud').checked&&ctx?.state!=='running')unlockCheckin().catch(()=>{})},{passive:true});
+// Passive speech may yield to the user without interrupting requested speech.
+// A cancelled greeting stays in history and never restarts on a later poll.
+const checkinWindow=25000;
+function cancelCheckin(){
+ const checkin=preparingSpeech?.checkin;
+ if(!checkin)return;
+ preparingSpeech=null;
+ checkin.controller.abort();
+}
+function canReadCheckin(checkin){
+ const last=rows.at(-1);
+ if(checkin.controller.signal.aborted||performance.now()>=checkin.until)return false;
+ if(!latestPC?.enabled||latestPC.session!==thread||latestPC.working||
+    latestPC.at-checkin.stamp>=checkinWindow)return false;
+ return token&&!document.hidden&&!pending&&!ballot&&!otherActivity()&&!readingHistory()&&
+  $('attachMenu').hidden&&$('aloud').checked&&ctx?.state==='running'&&
+  checkin.thread===thread&&checkin.selection===selection&&last?.timestamp===checkin.stamp&&
+  last.proactive&&last.playOn===pageId;
+}
 async function readCheckin(m,now){
- if(!m?.proactive||!now||m.playOn!==pageId||m.timestamp<=spoken||now<m.timestamp||now-m.timestamp>25000)return;
+ if(!m?.proactive||m.playOn!==pageId||!Number.isSafeInteger(now)||!Number.isSafeInteger(m.timestamp)||
+    m.timestamp<=spoken||now<m.timestamp||now-m.timestamp>=checkinWindow)return;
  spoken=m.timestamp;
- if(!token||document.hidden||pending||mobileBusy()||!syncPresence().audio||!latestPC?.enabled)return;
- readingCheckin=true;
- try{await say(m.content,m.emotion)}catch{notice('먼저 온 메시지는 다시 듣기로 들을 수 있어요.',4500)}
- finally{readingCheckin=false}
+ if(preparingSpeech)return;
+ const remaining=checkinWindow-(now-m.timestamp);
+ const checkin={thread,selection,stamp:m.timestamp,until:performance.now()+remaining,controller:new AbortController()};
+ if(!canReadCheckin(checkin))return;
+ const timeout=setTimeout(()=>{
+  if(preparingSpeech?.checkin===checkin)cancelCheckin();
+ },remaining);
+ try{await say(m.content,m.emotion,checkin)}
+ catch{if(!preparingSpeech&&canReadCheckin(checkin))notice('먼저 온 메시지는 다시 듣기로 들을 수 있어요.',4500)}
+ finally{clearTimeout(timeout)}
 }
 function dropHistory(){
+ resumeTarget=null;
+ threadMarks.clear();
  followPC=true;seenPC=0;showCheckin(null);
- epoch++;thread='';rev='';catalog='';rows=[];synced=false;shown=50;
+ epoch++;thread='';rev='';catalog='';rows=[];synced=false;shown=50;historyStart=0;
  $('threads').replaceChildren(new Option('새 대화',''));$('recent').hidden=$('earlier').hidden=true;
- $('syncState').textContent='';$('history').replaceChildren();
+ syncMessage('');$('history').replaceChildren();resetReading();
 }
-function renderHistory(bottom){
- const box=$('history'),pos=box.scrollTop;box.replaceChildren();initial=false;
- $('earlier').hidden=rows.length<=shown;
+function syncMessage(text,current=false){
+ const state=$('syncState');
+ state.classList.toggle('current',current);
+ if(state.textContent!==text)state.textContent=text;
+}
+// Keep a reading position only in this view. Never put a transcript, message
+// identifier or scroll position in device storage.
+let unread=0,readingAnchor=null,atLatest=true,historyStart=0;
+// A tab-local bookmark contains numbers only. Never keep a detached bubble,
+// text, or a DOM Range after leaving a conversation.
+const threadMarks=new Map();
+let historyWidth=0,historyHeight=0;
+function trackSize(box){
+ historyWidth=box.clientWidth;historyHeight=box.clientHeight;
+}
+function readingHistory(){
+ const box=$('history');
+ return !!thread&&!!rows.length&&!!box.clientHeight&&box.scrollHeight-box.clientHeight-box.scrollTop>=24;
+}
+function updateJump(){
+ const jump=$('jumpLatest');
+ if(jump.hidden!==atLatest)jump.hidden=atLatest;
+ const text=unread?'↓ 새 메시지 '+unread+'개':'↓ 최신으로';
+ if(jump.textContent!==text)jump.textContent=text;
+ jump.classList.toggle('has-new',unread>0);
+}
+function resetReading(){
+ unread=0;readingAnchor=null;atLatest=true;updateJump();
+}
+function jumpToLatest(){
+ resetReading();
+ const box=$('history');
+ box.scrollTop=box.scrollHeight;
+ // Hiding the shortcut can resize the composer synchronously. A scroll
+ // immediately after this point already belongs to the new layout.
+ trackSize(box);
+}
+// Collapsing the keyboard on pointerdown can move a control before the
+// browser delivers its click. Keep focus here and use only normal clicks.
+for(const id of ['jumpLatest','dropFile','send']){
+ $(id).onpointerdown=e=>{
+  if(e.button===0&&!desk&&document.activeElement===$('msg'))e.preventDefault();
+ };
+}
+$('jumpLatest').onclick=()=>{
+ if(desk)return;
+ if(document.activeElement!==$('msg'))$('history').focus({preventScroll:true});
+ jumpToLatest();
+};
+function glyphTop(node,index){
+ if(!node||node.nodeType!==Node.TEXT_NODE||index<0||index>=node.length)return null;
+ const range=document.createRange();
+ range.setStart(node,index);range.setEnd(node,index+1);
+ const rect=range.getBoundingClientRect();
+ return rect.height?rect.top:null;
+}
+// Text can reflow inside one very tall reply. Store only a character offset
+// and its on-screen height, never a selection or a copy of the text.
+function visibleLine(item,rect,top){
+ if(rect.top>top-36||rect.bottom<top+16)return null;
+ const x=rect.left+rect.width*.36,y=top+11;
+ const caret=document.caretPositionFromPoint?.(x,y)??document.caretRangeFromPoint?.(x,y);
+ const node=caret?.offsetNode??caret?.startContainer;
+ if(!node||node!==item.firstChild||node.nodeType!==Node.TEXT_NODE)return null;
+ const index=Math.min(node.length-1,caret.offset??caret.startOffset);
+ const pos=glyphTop(node,index);
+ return pos!==null&&Math.abs(pos-y)<40?{index,offset:pos-top}:null;
+}
+function visibleMessage(box){
+ // The top visible bubble may be a narrow, right-aligned question. Hit
+ // testing just the centre of the screen can miss it entirely.
+ const top=box.getBoundingClientRect().top,items=box.children;
+ let first=0,end=items.length;
+ while(first<end){
+  const mid=(first+end)>>1;
+  if(items[mid].getBoundingClientRect().bottom<=top+1)first=mid+1;
+  else end=mid;
+ }
+ const item=items[first];
+ if(!item)return null;
+ // Repeated rotation must not pick a different word on each pass.
+ if(readingAnchor?.item===item&&readingAnchor.scroll===box.scrollTop&&readingAnchor.line)
+  return {...readingAnchor,index:first};
+ const rect=item.getBoundingClientRect();
+ return {item,index:first,offset:rect.top-top,line:visibleLine(item,rect,top),scroll:box.scrollTop};
+}
+function alignMessage(box,anchor){
+ if(anchor&&box.contains(anchor.item)){
+  const {item,line}=anchor,top=box.getBoundingClientRect().top;
+  const pos=line?glyphTop(item.firstChild,line.index):null;
+  box.scrollTop+=pos===null?item.getBoundingClientRect().top-top-anchor.offset:pos-top-line.offset;
+  readingAnchor={...anchor,scroll:box.scrollTop};
+ }
+}
+function bookmarkThread(){
+ if(!thread)return;
+ threadMarks.delete(thread);
+ const box=$('history');
+ // A history response may land between rotation and ResizeObserver. The new
+ // layout still has the old scrollTop, so use the last confirmed line.
+ const resizing=box.clientWidth!==historyWidth||box.clientHeight!==historyHeight;
+ const anchor=resizing?readingAnchor:readingHistory()&&visibleMessage(box);
+ if(!anchor||!box.contains(anchor.item))return;
+ const index=historyStart+anchor.index,row=rows[index],tail=rows.at(-1);
+ if(!Number.isSafeInteger(row?.timestamp)||row.timestamp<=0||!Number.isSafeInteger(tail?.timestamp))return;
+ threadMarks.set(thread,{
+  stamp:row.timestamp,mine:Number(row.role==='user'),offset:anchor.offset,before:anchor.index,
+  char:anchor.line?.index??-1,lineOffset:anchor.line?.offset??0,
+  after:rows.length-index-1,end:tail.timestamp,endMine:Number(tail.role==='user'),unread
+ });
+ if(threadMarks.size>8)threadMarks.delete(threadMarks.keys().next().value);
+}
+function locateBookmark(mark){
+ if(!mark)return null;
+ // Both sides of a turn can share a timestamp. Don't guess if the matching
+ // row was removed or there is more than one possible destination.
+ const matches=m=>m.timestamp===mark.stamp&&Number(m.role==='user')===mark.mine;
+ const index=rows.findIndex(matches);
+ if(index<0||rows.findLastIndex(matches)!==index)return null;
+ const tailIndex=index+mark.after,tail=rows[tailIndex];
+ const count=tail?.timestamp===mark.end&&Number(tail.role==='user')===mark.endMine?
+  Math.min(rows.length,mark.unread+rows.length-1-tailIndex):0;
+ const shortened=mark.char>=rows[index].content.length;
+ const line=mark.char<0||shortened?null:{index:mark.char,offset:mark.lineOffset};
+ return {index,offset:shortened?0:mark.offset,line,count,shown:Math.max(50,rows.length-index+mark.before)};
+}
+function sameMessage(a,b){
+ return a&&b&&a.timestamp===b.timestamp&&a.role===b.role&&a.content===b.content&&a.emotion===b.emotion;
+}
+function messageBatch(from,to){
+ const fragment=document.createDocumentFragment();
+ for(let i=from;i<to;i++){
+  const m=rows[i];
+  bubble(m.content,m.role==='user',false,m.emotion,fragment);
+ }
+ return fragment;
+}
+function renderHistory(bottom,previous=null,bookmark=null){
+ const box=$('history'),pos=box.scrollTop,anchor=!bottom&&visibleMessage(box);
+ const oldStart=historyStart;
+ const added=previous?rows.length-previous.length:0;
+ // The default window holds 50 messages. Preserve its leading edge when
+ // reading, then resume the requested window size on the next live update.
+ const normalStart=Math.max(0,rows.length-shown);
+ const start=previous&&!bottom?Math.min(oldStart,normalStart):normalStart;
+ const reuse=previous&&previous.length>0&&added>=0&&start>=oldStart&&start<previous.length&&
+  box.childElementCount===previous.length-oldStart&&
+  previous.slice(oldStart).every((row,i)=>sameMessage(row,rows[oldStart+i]));
+ initial=false;
+ if(reuse){
+  for(let i=oldStart;i<start;i++)box.firstElementChild.remove();
+ }else box.replaceChildren();
+ historyStart=start;
+ $('earlier').hidden=start===0;
  if(!rows.length){
   const empty=document.createElement('div');empty.className='welcome';
   empty.textContent='새 대화입니다. 첫 답변이 끝나면 PC에도 저장됩니다.';box.append(empty);
  }
- for(const m of rows.slice(-shown))bubble(m.content,m.role==='user',false,m.emotion);
- box.scrollTop=bottom?box.scrollHeight:pos;
+ box.append(messageBatch(reuse?previous.length:start,rows.length));
+ if(bookmark){
+  const index=bookmark.index-start;
+  alignMessage(box,{item:box.children[index],index,offset:bookmark.offset,line:bookmark.line});
+  unread=bookmark.count;
+  trackSize(box);rememberReading();return;
+ }
+ if(bottom||!rows.length){jumpToLatest();return}
+ if(reuse)alignMessage(box,anchor);
+ else{
+  box.scrollTop=pos;
+  if(previous&&anchor){
+   const index=oldStart+anchor.index,old=previous[index];
+   const match=sameMessage(old,rows[index])?index:rows.findIndex(m=>sameMessage(m,old));
+   if(match>=start)alignMessage(box,{...anchor,item:box.children[match-start],index:match-start});
+  }
+ }
+ unread=Math.min(rows.length,unread+Math.max(0,added));
+ rememberReading();
+}
+function rememberReading(){
+ const box=$('history');
+ if(!box.clientHeight)return;
+ if(!readingHistory()){resetReading();return}
+ cancelCheckin();
+ atLatest=false;readingAnchor=visibleMessage(box);updateJump();
+}
+// Only a display preference is persisted. Keep the log anchored at the latest
+// message when the keyboard, avatar or a task panel changes its usable height.
+function fitConversation(){
+ const room=document.querySelector('main'),box=$('history'),size=$('portraitSize');
+ const key='naia.portraitSize';
+ try{
+  const saved=localStorage.getItem(key);
+  if(['small','normal','tall'].includes(saved))size.value=saved;
+ }catch{}
+ function apply(){ $('portrait').dataset.size=size.value }
+ apply();
+ size.onchange=()=>{apply();try{localStorage.setItem(key,size.value)}catch{}};
+ function remember(){
+  // A browser may dispatch a scroll for layout clamping before its resize
+  // notification. Don't mistake that for a user scrolling up to read.
+  if(!historyHeight||box.clientHeight!==historyHeight||box.clientWidth!==historyWidth)return;
+  rememberReading();
+ }
+ box.addEventListener('scroll',remember,{passive:true});
+ if(window.ResizeObserver)new ResizeObserver(()=>{
+  if(!box.clientHeight)return;
+  if(atLatest)box.scrollTop=box.scrollHeight;
+  else alignMessage(box,readingAnchor);
+  trackSize(box);remember();
+ }).observe(box);
+ const viewport=window.visualViewport;
+ function fit(){
+  const height=viewport&&Math.abs(viewport.scale-1)<.01?Math.round(viewport.height):innerHeight;
+  // Read focus before either write. A layout between the two can temporarily
+  // enlarge the history and clamp its scroll position as the keyboard closes.
+  const typing=document.activeElement===$('msg')&&!desk&&!$('app').hidden&&
+   (height<520||height<innerHeight-110);
+  const changed=room.hasAttribute('data-typing')!==typing;
+  room.style.setProperty('--room-height',height+'px');
+  room.toggleAttribute('data-typing',typing);
+  // With a file preview both modes can have the same final log size. In
+  // that case ResizeObserver won't run. Keep the original reading position.
+  if(changed&&historyHeight&&box.clientHeight===historyHeight&&box.clientWidth===historyWidth){
+   if(atLatest)box.scrollTop=box.scrollHeight;
+   else alignMessage(box,readingAnchor);
+  }
+ }
+ viewport?.addEventListener('resize',fit);
+ addEventListener('resize',fit);
+ $('msg').addEventListener('focus',fit);
+ $('msg').addEventListener('blur',fit);
+ fit();
 }
 function threadOptions(list){
+ for(const id of threadMarks.keys())if(!list.some(item=>item.id===id))threadMarks.delete(id);
  const el=$('threads'),opts=[new Option('＋ 새 대화','')];
  for(const item of list){
   const when=new Date(item.updated).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
@@ -872,28 +1195,57 @@ function threadOptions(list){
  el.replaceChildren(...opts);el.value=thread;
  $('recent').hidden=!list.length||list[0].id===thread;
 }
-async function syncChat(id=thread,quiet=false,discard=false,first=null){
+// Quiet polls only update an idle view. Recovery reads also request the
+// complete revision without following the PC or extending the idle timeout.
+async function syncChat(id=thread,{quiet=false,discard=false,first=null,recovery=false,resumeReading=false}={}){
  const expected=++epoch, current=thread, old=rev, avatarBefore=avatarRevision;
- if(!quiet)$('syncState').textContent='PC 기록을 확인 중…';
+ if(!quiet)syncMessage('PC 기록을 확인 중…');
  const sync=syncPresence();
- if(!quiet&&id!=='latest')sync.follow=false;
- const result=await api(quiet?'poll':'history',{session:id,rev:id===thread?rev:'',catalog:quiet?catalog:'',sync});
+ if(recovery||(!quiet&&id!=='latest'))sync.follow=false;
+ let result;
+ try{
+  result=await api(quiet||recovery?'poll':'history',{
+   session:id,rev:!recovery&&id===thread?rev:'',catalog:quiet&&!recovery?catalog:'',sync
+  });
+ }catch(e){
+  if(token&&expected===epoch&&e.connection&&!synced&&!discard&&!historyRetry&&(id===current||id==='latest'))resumeTarget=id;
+  throw e;
+ }
  if(!token||expected!==epoch||(quiet&&(pending||record||desk||document.hidden)))return;
- if(quiet&&result.session!==thread&&mobileBusy())return;
+ if(result.missing)threadMarks.delete(id);
+ if(result.missing&&!discard&&((id===thread&&thread)||(first&&historyRetry===first))){
+  synced=false;resumeTarget=null;historyRetry=null;
+  rev='';catalog='';rows=[];shown=50;historyStart=0;
+  $('earlier').hidden=true;$('history').replaceChildren();resetReading();
+  syncMessage('기록이 삭제되거나 변경됐습니다. 대화를 다시 선택하세요.');return false;
+ }
+ if(!synced&&!discard&&id==='latest'&&result.session!==thread&&($('msg').value||selectedFile)){
+  resumeTarget=thread;syncMessage('입력한 새 대화를 유지합니다.');return;
+ }
+ const reading=readingHistory();
+ if(quiet&&result.session!==thread&&(mobileBusy()||(reading&&!result.missing)))return;
  if(first&&(historyRetry!==first||first.selection!==selection||thread!==''||
     first.target!==result.session||result.missing))return;
  if(!first&&!discard&&result.session!==thread&&($('msg').value||selectedFile))return;
  showCheckin(result.pc);
  if(result.pc&&!mobileBusy())seenPC=Math.max(seenPC,result.pc.at);
  if(avatarBefore===avatarRevision)portrait?.select(result.portrait);
- const view=$('history'),bottom=view.scrollHeight-view.scrollTop-view.clientHeight<70;
  const changed=current!==result.session||old!==(result.rev||'');
- thread=result.session;rev=result.rev||'';synced=!result.missing;
+ // Job links, automatic PC following and "recent" always open the latest reply.
+ const mark=resumeReading&&id===result.session&&current!==id?threadMarks.get(id):null;
+ if(current!==result.session){
+  threadMarks.delete(result.session);
+  if(!(result.missing&&current===id))bookmarkThread();
+ }
+ resumeTarget=null;thread=result.session;rev=result.rev||'';synced=!result.missing;
  if(first&&draftOwner==='')draftOwner=thread;
  if(result.missing||result.rows||!thread){
-  if(thread!==current)shown=50;
+  const same=thread&&thread===current&&!result.missing;
+  const previous=same?rows:null;
   rows=result.rows||[];
-  if(changed||!quiet||result.missing)renderHistory(!quiet||bottom);
+  const bookmark=locateBookmark(mark);
+  if(!same)shown=bookmark?.shown??50;
+  if(changed||!quiet||result.missing)renderHistory(!same||discard||!reading,previous,bookmark);
  }
  if(result.sessions){
   if(changed||!quiet||catalog!==result.catalog||$('threads').options.length!==result.sessions.length+1||
@@ -905,48 +1257,80 @@ async function syncChat(id=thread,quiet=false,discard=false,first=null){
   synced=false;catalog='';
   throw Error('대화 목록을 새로고침해 주세요.');
  }
- $('syncState').textContent=result.missing?'기록이 삭제되거나 변경됐습니다. 대화를 다시 선택하세요.':thread?
-   'PC와 동기화됨 · 메시지 '+rows.length+'개':'새 대화 · PC에 함께 저장';
+ syncMessage(result.missing?'기록이 삭제되거나 변경됐습니다. 대화를 다시 선택하세요.':thread?
+   'PC와 동기화됨 · 메시지 '+rows.length+'개':'새 대화 · PC에 함께 저장',!result.missing);
+ if(preparingSpeech?.checkin&&!canReadCheckin(preparingSpeech.checkin))cancelCheckin();
  if(quiet&&changed&&!result.missing){
-  notice('PC에서 추가한 대화를 불러왔습니다.',2600);
-  if(result.rows)await readCheckin(rows.at(-1),result.pc?.at);
+  if(!reading&&!recovery)notice('PC에서 추가한 대화를 불러왔습니다.',2600);
+  // Keep the next PC presence check independent of delayed audio.
+  if(result.rows)void readCheckin(rows.at(-1),result.pc?.at);
  }
  return synced;
 }
+// A visible editor may remain open for longer than the deployment guard's
+// freshness window. Report presence only, never editor contents or filenames.
+async function reportBusy(){
+ polling=true;
+ try{
+  const sync={...syncPresence(),busy:true,follow:false,audio:false};
+  const state=await api('poll',{session:thread,presenceOnly:true,sync});
+  if(token)showCheckin(state.pc);
+ }catch{}finally{polling=false}
+}
 async function watchPC(){
- if(!token||desk||document.hidden||polling||document.activeElement===$('threads'))return;
- if(historyRetry&&!pending&&!record)return retryHistory();
- if(!synced)return;
- if(pending||record||activeJob()){
-  polling=true;
-  try{const state=await api('poll',{session:thread,presenceOnly:true,sync:{...syncPresence(),busy:true}});if(token)showCheckin(state.pc)}catch{}finally{polling=false}
+ if(!token||document.hidden||polling)return;
+ if(desk||pending||record||activeJob()||document.activeElement===$('threads')){
+  if(synced||mobileBusy())return reportBusy();
+  return;
+ }
+ if(historyRetry)return retryHistory();
+ // A network transition need not produce an online event. Reconcile the
+ // original ID on the existing timer, without replaying a chat or attachment.
+ if(interrupted?.checks&&!jobPoll)void watchProgress(true);
+ const recovering=!synced&&resumeTarget!==null;
+ if(!synced&&!recovering){
+  if(mobileBusy())return reportBusy();
   return;
  }
  polling=true;
- try{await syncChat(thread,true)}catch{if(token)$('syncState').textContent='PC 재연결 대기 중'}finally{polling=false}
+ const target=recovering?resumeTarget:thread;
+ const keepDraft=target==='latest'&&($('msg').value||selectedFile);
+ try{await syncChat(keepDraft?thread:target,{quiet:true,recovery:recovering})}
+ catch{if(token)syncMessage('PC 재연결 대기 중')}finally{polling=false}
 }
-function changeSession(id){
+function changeSession(id,resumeReading=false){
  if(pending||record){$('threads').value=thread;return}
  if(($('msg').value.trim()||selectedFile)&&!confirm('입력 중인 메시지와 첨부를 지우고 대화를 전환할까요?')){$('threads').value=thread;return}
   run(async()=>{stop();$('threads').disabled=true;$('msg').readOnly=true;
     const previous=followPC;
     try{
      followPC=id==='latest';
-     if(await syncChat(id,false,true)){selection++;historyRetry=null;interrupted=null;$('msg').value='';clearFile()}
+     if(await syncChat(id,{discard:true,resumeReading})){selection++;historyRetry=null;interrupted=null;$('msg').value='';clearFile()}
      else followPC=previous;
     }catch(e){followPC=previous;throw e}
     finally{$('threads').value=thread;$('threads').disabled=false;$('msg').readOnly=false}
  });
 }
-$('threads').onchange=()=>changeSession($('threads').value);
+$('threads').onchange=()=>changeSession($('threads').value,true);
 $('recent').onclick=()=>changeSession('latest');
 on('sync',()=>historyRetry?retryHistory():syncChat(thread));
-on('earlier',()=>{const box=$('history'),prev=box.scrollHeight,before=box.scrollTop;shown+=50;renderHistory(false);box.scrollTop=before+box.scrollHeight-prev});
+on('earlier',()=>{
+ // Prepend only. The last bubble may be a submitted question that isn't
+ // yet in the committed transcript while the PC prepares its answer.
+ if(!historyStart)return;
+ const box=$('history'),anchor=visibleMessage(box),start=Math.max(0,historyStart-50);
+ box.prepend(messageBatch(start,historyStart));
+ historyStart=start;
+ shown=rows.length-start;
+ $('earlier').hidden=start===0;
+ alignMessage(box,anchor);
+ rememberReading();
+});
 setInterval(watchPC,8000);
 function foreground(){
  if(document.hidden){cancelRetry();return}
- if(pending){queuedReturn=true;return}
  if(token&&Date.now()>=idleAt)lock('사용 시간이 지나 잠겼습니다.',true);
+ if(pending){queuedReturn=true;return}
  if(!token&&resumeOnShow&&!pairing)run(()=>login(true));
  else if(token){returnUntil=Date.now()+15000;watchActions();watchProgress(true);watchPC()}
 }
@@ -1046,7 +1430,10 @@ function fileBody(value){
  let i=0;
  return value.replace(/\n/g,()=>endings[i++]??endings[0]);
 }
-function dirty(){$('dirty').textContent=editorOriginal()!==$('body').value?'저장 전':version==='new'?'새 파일':'저장됨'}
+function dirty(){
+ editorPending=editorOriginal()!==$('body').value;
+ $('dirty').textContent=editorPending?'저장 전':version==='new'?'새 파일':'저장됨';
+}
 async function openFile(){
  const name=$('filename').value.trim();
  const before=$('body').value;
@@ -1098,7 +1485,7 @@ on('talkTab',async()=>{
 });
 on('workTab',async()=>{
  if(!desk&&($('msg').value.trim()||selectedFile)&&!confirm('작성 중인 메시지와 첨부를 지우고 작업실로 이동할까요?'))return;
- stop();if(!desk)tab(true);await refresh();
+ stop();if(!desk){tab(true);void watchPC()}await refresh();
 });
 $('files').onchange=()=>{$('filename').value=$('files').value};
 $('body').oninput=dirty;$('lock').onclick=manualLock;
@@ -1107,5 +1494,6 @@ document.addEventListener('click',e=>{if(record&&e.target.closest('button')&&!['
 document.addEventListener('visibilitychange',()=>{if(document.hidden){discardMic();stop()}});
 addEventListener('pagehide',()=>{if(token||pending)lock('다시 연결하세요.',true)});
 addEventListener('online',()=>{if(!pairing&&!paused()){attempt=0;resumeOnShow=true;foreground()}});
+fitConversation();
 foreground();
 

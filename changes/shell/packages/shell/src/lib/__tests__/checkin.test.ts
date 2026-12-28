@@ -1,8 +1,54 @@
 import {describe,expect,it} from "vitest";
-import {checkinLine,checkinPlan,phoneTail} from "../checkin";
+import {checkinLine,checkinPlan,phoneTail,IdlePrompts,type SharedStatus} from "../checkin";
 import {toSpeechProfileCommandInput} from "../proactive-speech-settings";
 const c={proactiveSpeechProfile:"personal_checkin" as const,proactiveSpeechPermitted:true,proactiveSpeechTimezone:"Asia/Seoul"};
 const now=Date.parse("2026-12-26T10:00:00+09:00");
+const ready: SharedStatus = {at:now,size:0,mobile:"",target:"",mobileBusy:false,last:0};
+describe("UC-HOUSE and UC-CHECKIN idle coordination", () => {
+ it("requires fresh phone presence for speech, and a new quiet interval after activity", () => {
+  for(const busy of [{mobileBusy:true},{phoneWorking:now-4000}]) {
+   const prompts=new IdlePrompts("test/phone");
+   expect(prompts.mayVoiceIdea(now)).toBe(false);
+   prompts.observe({...ready,...busy});
+   prompts.observe({...ready,at:now+175000});
+   expect(prompts.maySuggest(now+179999)).toBe(false);
+   expect(prompts.mayVoiceIdea(now+179999)).toBe(false);
+   expect(prompts.maySuggest(now+180000)).toBe(true);
+   expect(prompts.mayVoiceIdea(now+180000)).toBe(true);
+   expect(prompts.mayVoiceIdea(now+190000)).toBe(false);
+  }
+ });
+ it("reserves the channel across IPC and observes the committed greeting", async () => {
+  const prompts=new IdlePrompts("test/reservation");
+  const posting=prompts.post(async()=>ready);
+  expect(prompts.maySuggest(now)).toBe(false);
+  expect(await prompts.post(async()=>{throw new Error("duplicate")})).toBeUndefined();
+  await posting;
+  expect(prompts.maySuggest(now+1799999)).toBe(false);
+  expect(prompts.maySuggest(now+1800000)).toBe(true);
+ });
+ it("allows another try after a native failure and after the house closes", async () => {
+  const prompts=new IdlePrompts("test/retry");
+  const unregister=prompts.register(()=>true);
+  expect(await prompts.post(async()=>ready)).toBeUndefined();
+  unregister();
+  await expect(prompts.post(async()=>{throw new Error("busy")})).rejects.toThrow("busy");
+  expect(prompts.maySuggest(now)).toBe(true);
+  expect(await prompts.post(async()=>ready)).toBe(ready);
+ });
+ it("delays ordinary greetings after an idea without muting that idea's own voice", () => {
+  const prompts=new IdlePrompts("test/idea");
+  prompts.observe(ready);
+  prompts.recordIdea(now);
+  expect(prompts.mayVoiceIdea(now)).toBe(true);
+  expect(prompts.maySuggest(now)).toBe(false);
+  expect(checkinPlan(c,now+1799999,now-600000,prompts.lastPrompt(0)).due).toBe(false);
+  expect(checkinPlan(c,now+1800000,now-600000,prompts.lastPrompt(0)).due).toBe(true);
+  expect(prompts.lastPrompt(now+3)).toBe(now+3);
+  prompts.observe({...ready,at:now+1000,mobileBusy:true});
+  expect(prompts.mayVoiceIdea(now+1000)).toBe(false);
+ });
+});
 describe("personal check-in",()=>{
  it("waits for both idle and last broadcast",()=>{
   expect(checkinPlan(c,now,now-599999,0).due).toBe(false);

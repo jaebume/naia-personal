@@ -1,5 +1,9 @@
-<!-- Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0 -->
+<!-- Naia Personal · Modified 2026-12-28 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0 -->
 # Requirements (P03) — FR / NFR
+
+## FR-AGENT-RECOVERY-ORDER · 장시간 병렬 작업의 결과 재조회 (Done)
+
+에이전트가 보관하는 종료 기록은 시작 순서와 관계없이 가장 최근에 종료한 32건으로 한정한다. 같은 밀리초에도 종료를 처리한 순서대로 보관한다. 완료와 실패, 취소를 포함하며, 한 시간의 보관 기한과 진행 중 작업 보호 및 재접수 방지를 유지한다. 집의 저장 내역과 별개이다.
 
 FR-LOCAL-FACT · 로컬 기억은 현재 에이전트가 단독으로 변경한다. 전용 제어 채널에서 동일 작업공간과 활성 요청을 확인하고 기존 저장·회상 중에는 대기한다. 선택한 사실과 해당 벡터만 제거하며 디스크 반영 전 실패하면 메모리에서도 복원한다. 별도의 보관 처리와 구분한다.
 

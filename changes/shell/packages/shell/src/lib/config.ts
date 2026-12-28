@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
 import type { EnvironmentAwareness } from "@nextain/naia-os-core/composition";
 import type { VramTierId } from "./capabilities/vram-tiers";
 import type { Locale } from "./i18n";
@@ -284,6 +284,8 @@ export interface AppConfig {
 	locale?: Locale;
 	theme?: ThemeId;
 	backgroundImage?: string;
+	/** Default for a room without an explicit lighting mode. */
+	houseAutoLight?: boolean;
 	vrmModel?: string;
 	avatarProvider?: "vrm" | "naia-video-avatar";
 	nvaModel?: string;

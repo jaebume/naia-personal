@@ -29,14 +29,14 @@ function bind(root: Object3D, key: string) {
 	const mesh = root.getObjectByName(key) as Mesh;
 	const pos = mesh.geometry.getAttribute("position") as BufferAttribute;
 	const tex = mesh.geometry.getAttribute("uv");
-	const side = key === "Silk",
-		train = key === "Train";
-	const positions = pos.array as Float32Array,
-		base = positions.slice();
+	const side = key === "Silk" || key === "FigureSilk";
+	const train = key === "Train" || key === "FigureTrain";
+	const positions = pos.array as Float32Array;
+	const base = positions.slice();
 	const rows: number[] = [];
 	for (let i = 0; i < pos.count; i++) {
-		const x = 1254 * tex.getX(i),
-			y = 1254 * tex.getY(i);
+		const x = 1254 * tex.getX(i);
+		const y = 1254 * tex.getY(i);
 		const ear = side
 			? rise(y, 646, 693) *
 				(1 - rise(y, 787, 815)) *
@@ -55,8 +55,8 @@ function bind(root: Object3D, key: string) {
 			? rise(y, 180, 690) * (1 - rise(x, 380, 440)) * (1 - cord)
 			: 0;
 		if (Math.max(ear, cord, curl, tail) < 0.0001) continue;
-		const d = Math.max(0, (y - 222) / 220),
-			h = Math.min(d, 1.47);
+		const d = Math.max(0, (y - 222) / 220);
+		const h = Math.min(d, 1.47);
 		rows.push(
 			3 * i,
 			(ear * (y - 646)) / 220,
@@ -72,8 +72,8 @@ function bind(root: Object3D, key: string) {
 		let peak = 0;
 		for (let i = 0; i < table.length; i += 7) {
 			const k = table[i];
-			let x = 0,
-				y = 0;
+			let x = 0;
+			let y = 0;
 			for (let j = 0; j < 5; j++) {
 				const weight = table[i + 1 + j];
 				x += weight * s[j];
@@ -90,6 +90,22 @@ function bind(root: Object3D, key: string) {
 }
 export class PearlMotion {
 	private readonly paint;
+	private figurePaint?: ReturnType<typeof bind>;
+	private longHair?: Object3D;
+	private fringePaint?: ReturnType<typeof bind>;
+	// Restore the bind pose before copying hair to a lazily built figure.
+	// Otherwise the turn at the moment of zoom would be baked into the mesh.
+	resetStrands() {
+		const zero = [0, 0, 0, 0, 0];
+		this.paint[0](zero, zero);
+		this.paint[1](zero, zero);
+	}
+	fitFigure(root: Object3D) {
+		this.longHair = root.getObjectByName("FigureTrain");
+		if (root.getObjectByName("FigureSilk"))
+			this.fringePaint = bind(root, "FigureSilk");
+		if (this.longHair) this.figurePaint = bind(root, "FigureTrain");
+	}
 	private readonly filters = [
 		[20, 0.28],
 		[13, 0.36],
@@ -97,32 +113,33 @@ export class PearlMotion {
 		[9, 0.49],
 		[7, 0.56],
 	].map(([f, d]) => new DampedAngle(f, d));
-	private before = -Infinity;
+	private before = Number.NEGATIVE_INFINITY;
 	private drive = 0;
 	hair = 0;
 	constructor(root: Object3D) {
 		this.paint = ["Train", "Silk", "Diadem"].map((key) => bind(root, key));
 	}
 	step(ms: number, target: number, reduce: boolean) {
-		if (reduce && this.hair === 0 && this.before === -Infinity) return;
+		if (reduce && this.hair === 0 && this.before === Number.NEGATIVE_INFINITY)
+			return;
 		if (reduce || ms - this.before > 280) {
 			for (const f of this.filters) f.reset(target);
 			this.before = ms;
 			this.drive = target;
 		}
-		const dt = Math.max(0, ms - this.before) * 0.001,
-			n = Math.max(1, Math.ceil(dt * 144));
+		const dt = Math.max(0, ms - this.before) * 0.001;
+		const n = Math.max(1, Math.ceil(dt * 144));
 		const [ear, cord, curl, top, tip] = this.filters;
 		for (let i = 1; i <= n; i++) {
-			const goal = this.drive + ((target - this.drive) * i) / n,
-				h = dt / n;
+			const goal = this.drive + ((target - this.drive) * i) / n;
+			const h = dt / n;
 			ear.step(h, goal);
 			cord.step(h, goal);
 			curl.step(h, goal);
 			tip.step(h, top.step(h, goal));
 		}
 		this.drive = target;
-		this.before = reduce ? -Infinity : ms;
+		this.before = reduce ? Number.NEGATIVE_INFINITY : ms;
 		const lag = (f: DampedAngle, g: number, l: number) =>
 			l * Math.tanh((g * (f.angle - target)) / l);
 		const a = [
@@ -132,10 +149,14 @@ export class PearlMotion {
 			lag(top, 0.27, 0.07),
 			lag(tip, 0.37, 0.106),
 		];
-		const s = a.map(Math.sin),
-			c = a.map((x) => 1 - Math.cos(x));
-		this.hair = this.paint[0](s, c);
-		this.paint[1](s, c);
+		const s = a.map(Math.sin);
+		const c = a.map((x) => 1 - Math.cos(x));
+		this.hair =
+			this.longHair?.visible && this.figurePaint
+				? this.figurePaint(s, c)
+				: this.paint[0](s, c);
+		if (this.longHair?.visible && this.fringePaint) this.fringePaint(s, c);
+		else this.paint[1](s, c);
 		this.paint[2](s, c);
 	}
 }

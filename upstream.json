@@ -7,19 +7,19 @@
     {
       "repo": "shell",
       "path": "docs/requirements.md",
-      "sha256": "93b13b40d34651c6d0cca1c0159c3bd428cde827bc4438d00abff756fdfcc6e7",
+      "sha256": "e261c0273a262da2dda11733d0e1efc795f5d15cf190e601a0153476c5aadf2d",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "docs/user-scenarios.md",
-      "sha256": "326c5baff1bb4b365a166e28588d5a80133be6f182ef451b9035b922b8953cdf",
+      "sha256": "a31901e4ef59d92e17175e9cdd80c66c7830f4d2e899bdb81232c7f2dc2e0cfb",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/e2e/chat-tools.spec.ts",
-      "sha256": "ee72dc7bac3017c17f3a28aa43c6c7b89b49341a698af25819562976f664ad28",
+      "sha256": "1507d83cc9b6fac49bbc1845b292c6e8ce5bd020336a78b642e63c5af26ea8b7",
       "modified": true
     },
     {
@@ -61,13 +61,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/AppMainContent.tsx",
-      "sha256": "2062e9908ca76b4313f54282f05c9068201d56d5e4fd13e330048d1072f6a98b",
+      "sha256": "f629bbb767573c6dfa01e190a61a236e076d7259b9f7f15f60761fb2d129d3f2",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/ChatArea.tsx",
-      "sha256": "dbfa0e6992bd154cb1ffdf07c0f64a1a0fc867b8a17740820c7f277d36b3ed54",
+      "sha256": "83c391daa255f75bf2ec998f34a1889b86474d5188785e31159af572f4a66722",
       "modified": true
     },
     {
@@ -109,13 +109,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/VideoAvatarCanvas.tsx",
-      "sha256": "ef0e2295c3f8fd17d9473f6730c3dfcb5db1fe900220dc757e557d8da19f0a0d",
+      "sha256": "8d15809f31c1d7e7bb0ddab30f0649de15dbf9c6c3ea1b999c34f7c5d36e314c",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/__tests__/checkin.test.ts",
-      "sha256": "048826ac5615617a310a058405e33c3bd2d05f126a0563ff1573eb88b6832a83",
+      "sha256": "7bc98adff0e938103dc6a4f830580bd641a51714fbbf4607fbad46b387b3c64e",
       "modified": false
     },
     {
@@ -139,7 +139,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/adk-store.ts",
-      "sha256": "4c4679001cc537f05667bc404fb488ac96667760167778c92a973551eee8ec2f",
+      "sha256": "986feff0dc500ad674ce4a0f491698d2128ffbfcae94323888bab6562fca5909",
       "modified": true
     },
     {
@@ -151,7 +151,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/avatar/gnm-bust.ts",
-      "sha256": "cc9cba8215448e792c4f381b7a9af380faf0fba2035c6e7debc9ddac811f878c",
+      "sha256": "7f4e07cc5a517d2d82b2cb3043e7dd7ef46427267c921a043ac6e838686cc8c6",
       "modified": false
     },
     {
@@ -175,25 +175,25 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/avatar/prebaked-renderer.ts",
-      "sha256": "c31a1b78e47478b7e61c18fa7531bb2d71b6488fc7a2dff20d6e4dee1c3ebdb9",
+      "sha256": "d730f43d247ed53f4db2641af084ab5b230024dc25e68ae8666144c7e85c0ca7",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/chat-service.ts",
-      "sha256": "18ed77f07af683e65e77942e05c0f5a91f05cdb8edf3913c10b267d81b7b5e2e",
+      "sha256": "c9fd66c49b28402579819cd73c8e99fbc526e8cc383deedc327d7afcf36f7367",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/checkin.ts",
-      "sha256": "b13e299536d9bdecc0348c279c43388b1614ed35a0431ee4c1851c01e1fe04a5",
+      "sha256": "791a7f58da999b34e0d24de961cd9f3086ade7d1568e8d39d9e537018035d8bc",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/config.ts",
-      "sha256": "e6251784785900a2b471bf352ad307be6b5456e627d6fe677757dfc124df9211",
+      "sha256": "db7da3b4ac4358329ae78228152a773cd1b0c8d294c9110e312a214c94acc5d0",
       "modified": true
     },
     {
@@ -223,7 +223,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/task-progress.ts",
-      "sha256": "f207678bc3af7b5bd77daa402db201b2c71ab23823fde641993de3f7a03da553",
+      "sha256": "20469cc00f806248b2b3b483ff596a83259a0280f149f95de84f478322de76d9",
       "modified": false
     },
     {
@@ -259,19 +259,19 @@
     {
       "repo": "agent",
       "path": "docs/requirements.md",
-      "sha256": "c589b52b614efc1a72e5fe8abd8f31ca4299f767c8acf19f687303791cd85298",
+      "sha256": "3c6d25186f60bc51c64b8132eacd0c32da9fa808e7bcf5a74ef231363de67dd9",
       "modified": true
     },
     {
       "repo": "agent",
       "path": "docs/user-scenarios.md",
-      "sha256": "66365474b99d2de57e7c226efc8317c9f10ec8fe21c375ee4091bb5dd8eeb3d3",
+      "sha256": "ff7498cada59690b7ab226bf288683f6592d3b86e9f31d10fcd4aad3f213ee48",
       "modified": true
     },
     {
       "repo": "agent",
       "path": "src/main/adapters/codex-app-server-provider.ts",
-      "sha256": "39247ce6dc13ee05fd4f53cc91e926f9701ca59a11ef4d43307d6d5d1448c918",
+      "sha256": "4a2f5568c4b5408f8b14830b4347bdd8385608126eadddbeb7981c05531ca900",
       "modified": true
     },
     {
@@ -283,7 +283,7 @@
     {
       "repo": "agent",
       "path": "src/main/adapters/grpc/grpc-server.ts",
-      "sha256": "312be737ee4eed287cdd60dfdd0af8745676af6d2ebd62ef21566eb1f0a97b50",
+      "sha256": "d1d53b91c07ebddcaa21d3bb7e93df140caff4bd384ea2d0dddc4813d79debb6",
       "modified": true
     },
     {
@@ -295,13 +295,13 @@
     {
       "repo": "agent",
       "path": "src/main/adapters/turn-progress.ts",
-      "sha256": "05ec8407ec338fc74dd6a48e9e82147fcaba92c3c93c51d50d851fedef21dd00",
+      "sha256": "3d003d7a795e212dcec4d1c1737be50ff64aabb76783e131c2489d8a2b90ddcc",
       "modified": false
     },
     {
       "repo": "agent",
       "path": "src/main/app/chat-turn-handler.ts",
-      "sha256": "16f876d2c8c0b054a38a771beb7f254a45a392f2cf29cd4bbab207eea1f20588",
+      "sha256": "a1f91d361dd9db5e671e09b8710c1feb2c3b024d6beacae5f18753ba7b7f1aee",
       "modified": true
     },
     {
@@ -313,7 +313,7 @@
     {
       "repo": "agent",
       "path": "src/main/ports/uc1.ts",
-      "sha256": "72a48d094fb0d03a4b38604d16792a912ffe4294ef09038512ea5b2d2497812f",
+      "sha256": "504c0e08d5475f300b67e7def3a402ec9c9fbc626ccc16638279d37b080da90d",
       "modified": true
     },
     {
@@ -338,7 +338,7 @@
       "repo": "shell",
       "path": "packages/shell/src/lib/avatar/gnm-motion.ts",
       "modified": false,
-      "sha256": "1af9c52d24a535e7c0b9d012ecda7d205bfa10c1b26d4fe0a3c3b156e9c0ff3c"
+      "sha256": "430378409c572cc41f20f3c109f0056c19938eb11afc5ee27d401ebeccbfc6ed"
     },
     {
       "repo": "shell",
@@ -350,7 +350,7 @@
       "repo": "shell",
       "path": "packages/shell/src/components/__tests__/BgmPlayer.test.tsx",
       "modified": true,
-      "sha256": "e2ed26f7c843e30600bce905b331d78929fee096313c73bdef7fa52585348889"
+      "sha256": "a9e06285802415d6aff5a08fd0acc8a2016b5bda8c796a7d0036a911308f1a9a"
     },
     {
       "repo": "shell",
@@ -392,7 +392,7 @@
       "repo": "shell",
       "path": "packages/shell/src/components/SettingsTab.tsx",
       "modified": true,
-      "sha256": "056ea38ea924a2a59d3ee3c1683104b32f820f3770d2613fb28be09104fa5b48"
+      "sha256": "492ab20c989623b038061d4426dca710c652422781019e3781b57f3539176707"
     },
     {
       "repo": "shell",
@@ -410,7 +410,7 @@
       "repo": "shell",
       "path": "packages/shell/src/components/__tests__/ChatArea.test.tsx",
       "modified": true,
-      "sha256": "ea283ff8b6dc9bdee027eea5bc838ad700e3df23fd9d67d92fc117d3177d7158"
+      "sha256": "59fd3fb3dda203797fdcc570f92a342b34f2c4fc314898f9f6899a7c09ec0b39"
     },
     {
       "repo": "shell",
@@ -518,7 +518,7 @@
       "repo": "agent",
       "path": "src/test/agent-recovery.contract.test.ts",
       "modified": false,
-      "sha256": "95b209861558bb85694adfc4997511fb03984d2397f028e88531234d0b370971"
+      "sha256": "54de99605bade8053e3a45e73b13fe007ec3333e7d93b4c0de34de7dfd7028c6"
     },
     {
       "repo": "shell",
@@ -590,7 +590,7 @@
       "repo": "agent",
       "path": "src/test/grpc-stream-ownership.contract.test.ts",
       "modified": false,
-      "sha256": "e5cd158bcdbb8959a0f437c72e5f3c6130b6593b6f9e97c9d53fcc1d3ab34eed"
+      "sha256": "7065fc4d1acbc81368b48e5542ef069a92ef1a0fc653a63ad8f8d182ea3fe085"
     },
     {
       "repo": "shell",
@@ -651,6 +651,192 @@
       "path": "packages/shell/src/lib/voice/__tests__/sentence-chunker.test.ts",
       "modified": true,
       "sha256": "a54a1e0e912f39454e1f7eba98e4784d187d9c6228dedc6bf859b79fbdd13857"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/AppBar.tsx",
+      "modified": true,
+      "sha256": "be3beca5aff53ddc4ce233f56341a1dadd57b0c2a4c1edc7e3ac2f1ad20806df"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/TitleBar.tsx",
+      "modified": true,
+      "sha256": "168ee26954bd40386c7d724c10204a1673d6cb1bb63e96055c25caa1b2b6b66f"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/Furnishings.tsx",
+      "modified": false,
+      "sha256": "2049d4571d608ce3237d71dd1e06b272ff795c2ebc5a56d1a569f9a865723ac7"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/HouseIdeas.tsx",
+      "modified": false,
+      "sha256": "de538d60faaee39edcd2981170ca972318145aaf05bc3ec176c41db1a1787674"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/HouseInterior.tsx",
+      "modified": false,
+      "sha256": "d4deecfbcad0e4734b49572d2975b3c798dc4e0ff050a8ff45a922d4b9a5acd6"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/HouseRoom.tsx",
+      "modified": false,
+      "sha256": "8cc1019192e57a69364772d975a2b4e61b8549b73023b434e04394725a978a55"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/StudyScene.tsx",
+      "modified": false,
+      "sha256": "2280d1c504efc7b78b37fd0b269a890d222202dba199ff99c31814e5b2f53171"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/__tests__/HouseInterior.test.tsx",
+      "modified": false,
+      "sha256": "3d3318ff2a6aeafb7f73494c8663d6d0a459f250edc9cb7f3ded1bb9e51daca3"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/__tests__/house-jobs.test.ts",
+      "modified": false,
+      "sha256": "6f9527104edb5911a84df5f5e8190ef8bdcb28eca17b8954e28dc35eda0389c4"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/__tests__/house-recipients.test.tsx",
+      "modified": false,
+      "sha256": "636715bf221a5ad86b85447cca0d79f2c6b6226aa1614cf9ddee76a3928c8c48"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/house-jobs.ts",
+      "modified": false,
+      "sha256": "ae7cf41330bb9fafdc6a10c1c4900aab094434d95ea39837315a54741d30cb7c"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/house-room.css",
+      "modified": false,
+      "sha256": "74ad519e5e381052074f13601c304832172e0e5fb6074f8d7c2b8b224a22e413"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/house.css",
+      "modified": false,
+      "sha256": "0b70a7fa9962bd966e9628c91e6562c4a53ff8ad26977e7bf325e8ae07e38a67"
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/adapters/claude-code-provider.ts",
+      "modified": true,
+      "sha256": "d18c4f6c793292819f250dc1616d1010b9b52f49c100326308d36bb2cf21c8bb"
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/adapters/openai-compat-provider.ts",
+      "modified": true,
+      "sha256": "b1da4fdedba6464a372b245fccad0d7e2021842f9b259e29d4326c4b0725390f"
+    },
+    {
+      "repo": "agent",
+      "path": "src/main/composition/index.ts",
+      "modified": true,
+      "sha256": "2a19548f9fea06d292acebc15b0bccf3e5e6cce64df81d950c14ba7459d19899"
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/uc1-openai-compat.contract.test.ts",
+      "modified": true,
+      "sha256": "3153749ff9c6bb21b834050395389bd90927ad4f03b0ba03000f5707779bac4d"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/DeferredChatArea.tsx",
+      "modified": true,
+      "sha256": "6280addd65d9e3a90f4000ee389c3d4774735323deb2ea26e8e6ce59a260ff8d"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts",
+      "modified": true,
+      "sha256": "8f39de83d80d73bbe4225197120371812e28ef6ec74e6178e92821ae26881269"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/HistoryReader.tsx",
+      "modified": false,
+      "sha256": "d998fa4f47d8502b0802b9cd0e1985a5e7a08bc97b96e366a58179c01d51555c"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/furnishing-reply.ts",
+      "modified": false,
+      "sha256": "a35507e5cffff28a8e67d8f3fa4f6d39f5a67f66ac92f0dc7ec6befedc698054"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/__tests__/house-resume.test.ts",
+      "modified": false,
+      "sha256": "8b8e56a4946d98c1b1b80b6c9b99cc7e477650ef308f5433f5712befaa6e1de6"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/RoomLighting.tsx",
+      "modified": false,
+      "sha256": "8223c82d1185e54ad9f901080951fa52ae0e0a4031a616fcea55e3cc875d3896"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/VideoAvatarCanvas.test.tsx",
+      "modified": true,
+      "sha256": "9d687544326d7b2e663f36da11dbfdac4a83de69dadaf5b030d174327c133b98"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/TitleBar.test.tsx",
+      "modified": false,
+      "sha256": "e8329f2de8551ef2fd1eb7a0481fe4b6f919f10e0462fe2804d11bc85cfefaff"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/__tests__/gnm-figure.test.ts",
+      "modified": false,
+      "sha256": "85c8c8cd81218e4739e940d856e8e68becfd475c464165e8876d5f1c308bf968"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/gnm-cloth.ts",
+      "modified": false,
+      "sha256": "c0430c8656ec48406dcd402b75a8724aec0d3fc3f4618aa014da01827246df22"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/gnm-figure.ts",
+      "modified": false,
+      "sha256": "9e3efa4c8d1d4c38ac3ec1c3a53210ee953b584d98a315da3aa344ea5c61e28b"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/gnm-footwear.ts",
+      "modified": false,
+      "sha256": "ae77e01c605f5325868490be2839b76fbf74282395217eee4b7f2c967b04bf99"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/gnm-regalia.ts",
+      "modified": false,
+      "sha256": "82e6b56a1ed1dce0663b94441a6e43c20634653c3031c12fd4b9f84be838eb47"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/gnm-sleeves.ts",
+      "modified": false,
+      "sha256": "3eb5dfdc70f0ba5970222321adc10da458615baef8b62b8dd36b5b5743352730"
     }
   ]
 }

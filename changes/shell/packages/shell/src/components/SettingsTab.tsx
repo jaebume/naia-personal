@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-27 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
 import type { EnvironmentAwareness } from "@nextain/naia-os-core/composition";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -3529,6 +3529,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					{/* #10: 배경 이미지 — 테마 바로 아래, 드롭다운 방식 (avatar 탭에서 이동) */}
 					<div className="settings-field">
 						<label>{t("settings.background")}</label>
+						<button type="button" className="settings-btn" style={{marginBottom:8}} onClick={() => window.dispatchEvent(new Event("naia-house-decorate"))}>나이아의 집 · 배경과 가구 꾸미기</button>
 						<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
 							<select
 								data-testid="settings-bg-select"

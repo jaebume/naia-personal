@@ -66,12 +66,22 @@ export function duplicateTurn(text: string, last: string, queue: string[]) {
 		(s) => s && (norm(s) === norm(text) || (build(s) && build(text))),
 	);
 }
-export function taskQuery(id: string): Promise<Snapshot | null> {
+export function taskQuery(id: string) {
+	return taskControl<Snapshot>("naia.progress." + id, (s) =>
+		s?.id === id && Array.isArray(s.steps) ? s : null);
+}
+export function houseCapacity() {
+	return taskControl<{limit:number;active:number;available:number}>("naia.avatar.capacity", (s) =>
+		s && Number.isInteger(s.limit) && s.limit >= 1 && s.limit <= 4 &&
+		Number.isInteger(s.active) && s.active >= 0 && Number.isInteger(s.available) &&
+		s.available >= 0 && s.available + s.active === s.limit ? s : null);
+}
+function taskControl<T>(toolName: string, validate: (value:T|null)=>T|null): Promise<T | null> {
 	const requestId = "poll-" + crypto.randomUUID();
 	return new Promise((resolve) => {
 		let off: (() => void) | undefined;
 		let ended = false;
-		const end = (s: Snapshot | null) => {
+		const end = (s: T | null) => {
 			if (ended) return;
 			ended = true;
 			clearTimeout(timer);
@@ -86,7 +96,7 @@ export function taskQuery(id: string): Promise<Snapshot | null> {
 				if (c.requestId !== requestId) return;
 				if (c.type === "log_entry" && c.level === "task") {
 					const s = JSON.parse(c.message);
-					end(s?.id === id && Array.isArray(s.steps) ? s : null);
+					end(validate(s));
 				} else if (c.type === "error") end(null);
 			} catch {
 				/* Ignore unrelated malformed events. */
@@ -102,7 +112,7 @@ export function taskQuery(id: string): Promise<Snapshot | null> {
 					message: JSON.stringify({
 						type: "tool_request",
 						requestId,
-						toolName: "naia.progress." + id,
+						toolName,
 					}),
 				});
 			})

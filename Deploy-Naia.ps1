@@ -4,6 +4,7 @@
 param(
     [Parameter(ParameterSetName='Publish')][switch]$Desktop,
     [Parameter(ParameterSetName='Publish')][switch]$Agent,
+    [Parameter(ParameterSetName='Publish')][switch]$EnableCheckins,
     [Parameter(ParameterSetName='Publish')][switch]$Support,
     [Parameter(ParameterSetName='Publish')][ValidatePattern('^mobile-[a-zA-Z0-9_-]+\.exe$')][string]$MobileBuild,
     [Parameter(ParameterSetName='Publish')][ValidateSet('Moonwhite','PlumBlossom','Starfall')][string]$Avatar,
@@ -29,6 +30,9 @@ $agentModules=[ordered]@{
     appTool='adapters\app-tool-executor.js'
     budget='adapters\budgeted-conversation.js'
     codexApp='adapters\codex-app-server-provider.js'
+    claudeRoom='adapters\claude-code-provider.js'
+    openAiRoom='adapters\openai-compat-provider.js'
+    composition='composition\index.js'
     transcript='adapters\conversation-log-store.js'
     grpcCodec='adapters\grpc\grpc-codec.js'
     memory='adapters\naia-memory.js'
@@ -102,6 +106,23 @@ function Set-AvatarPath($from,$to) {
     $tmp="$config.deploy-$id"
     [IO.File]::WriteAllText($tmp,$text,$utf8)
     [IO.File]::Replace($tmp,$config,[System.Management.Automation.Language.NullString]::Value)
+}
+function Set-NaiaCheckinPermission([bool]$allow) {
+    Assert-Plain $config
+    $raw=[IO.File]::ReadAllText($config)
+    $cfg=$raw|ConvertFrom-Json
+    if($cfg.proactiveSpeechProfile -ne 'personal_checkin'){throw 'Only personal_checkin can be enabled during deployment'}
+    $match=[regex]::Matches($raw,'("proactiveSpeechPermitted"\s*:\s*)(true|false)')
+    if($match.Count -ne 1 -or $cfg.proactiveSpeechPermitted -isnot [bool]){throw 'Unexpected check-in config'}
+    if($cfg.proactiveSpeechPermitted -eq $allow){return $false}
+    $value=$match[0].Groups[2]
+    $text=$raw.Remove($value.Index,$value.Length).Insert($value.Index,$allow.ToString().ToLowerInvariant())
+    if(($text|ConvertFrom-Json).proactiveSpeechPermitted -ne $allow){throw 'Invalid check-in config'}
+    $tmp="$config.checkin-$([guid]::NewGuid().ToString('N'))"
+    [IO.File]::WriteAllText($tmp,$text,$utf8)
+    if([IO.File]::ReadAllText($config) -cne $raw){throw 'Settings changed during deployment'}
+    [IO.File]::Replace($tmp,$config,[System.Management.Automation.Language.NullString]::Value)
+    return $true
 }
 function Get-ManagedProcess($key) {
     $items=@(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($files[$key])) -ErrorAction SilentlyContinue)
@@ -288,6 +309,7 @@ function Invoke-NaiaDeployment {
     if($keys -contains 'mobile' -or $keys -contains 'panel' -or ($Restart -and $MobileBuild)){$targets+='mobile'}
     $changesAgent=@($keys|Where-Object {$agentModules.Contains($_) -or $supportModules.Contains($_)}).Count -gt 0
     if($keys -contains 'desktop' -or $changesAgent -or $desired -or ($Restart -and ($Desktop -or $Agent))){$targets+='desktop'}
+    if($EnableCheckins -and $targets -notcontains 'desktop'){$targets+='desktop'}
     if(!$targets.Count){Write-Host '변경 없음. 재시작하지 않습니다.';return}
     $running=@{}
     foreach($key in $targets){$running[$key]=[bool](Get-ManagedProcess $key)}
@@ -297,6 +319,7 @@ function Invoke-NaiaDeployment {
     if($needsBackup){[void][IO.Directory]::CreateDirectory($backup)}
     $written=@()
     $changedAvatar=$false
+    $changedCheckins=$false
     $stopped=@()
     try {
         foreach($file in $plan){
@@ -316,6 +339,7 @@ function Invoke-NaiaDeployment {
             if((Get-Digest $file.dst) -ne $file.hash){throw 'Installed file verification failed'}
         }
         if($desired){Set-AvatarPath $oldAvatar $desired; $changedAvatar=$true}
+        if($EnableCheckins){$changedCheckins=Set-NaiaCheckinPermission $true}
         foreach($key in $targets){Start-NaiaComponent $key}
         foreach($key in $targets){Wait-NaiaReady $key}
         if($desired -and (Get-AvatarPath) -ne $desired){throw 'Desktop reverted the avatar setting'}
@@ -323,8 +347,9 @@ function Invoke-NaiaDeployment {
     } catch {
         $reason=$_.Exception.Message
         Write-Warning "배포 실패. 복구를 시도합니다. $reason"
-        if($written.Count -or $changedAvatar){
+        if($written.Count -or $changedAvatar -or $changedCheckins){
             foreach($key in $stopped){Stop-NaiaComponent $key}
+            if($changedCheckins){[void](Set-NaiaCheckinPermission $false)}
             foreach($file in $written){
                 if((Get-Digest $file.save) -ne $file.old -or (Get-Digest $file.dst) -ne $file.hash){throw "Unsafe to restore. Check $backup"}
                 [IO.File]::Copy($file.save,$file.stage)

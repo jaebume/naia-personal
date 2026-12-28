@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-27 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
 import {
 	act,
 	cleanup,
@@ -315,7 +315,7 @@ describe("ChatArea", () => {
 		expect(useChatStore.getState().localSessionId).not.toBe(previous);
 	});
 
-	it("discards an old live microphone permission result after disconnection",async()=>{
+	it.each(["session", "hide"])("discards a pending microphone result after %s",async(target)=>{
 		const voice=await import("../../lib/voice/index");
 		const audio=await import("../../lib/audio-player");
 		const mic=await import("../../lib/mic-stream");
@@ -325,11 +325,12 @@ describe("ChatArea", () => {
 		let allow!:(stream:Awaited<ReturnType<typeof mic.createMicStream>>)=>void;
 		vi.spyOn(mic,"createMicStream").mockImplementation(()=>new Promise(resolve=>{allow=resolve}));
 		localStorage.setItem("naia-config",JSON.stringify({provider:"nextain",model:"azure-realtime",naiaKey:"test-only"}));
-		render(<ChatArea />);
+		const { rerender } = render(<ChatArea />);
 		fireEvent.click(document.querySelector(".chat-voice-btn")!);
 		await waitFor(()=>expect(allow).toBeDefined());
 		expect(deploymentAllowed()).toBe(false);
-		act(()=>useChatStore.getState().newConversation());
+		if (target === "hide") rerender(<ChatArea panelVisible={false} />);
+		else act(()=>useChatStore.getState().newConversation());
 		const stream={start:vi.fn(),stop:vi.fn()};
 		await act(async()=>{allow(stream)});
 		act(()=>fake.onInputTranscript?.("old transcript"));
@@ -380,6 +381,28 @@ describe("ChatArea", () => {
 		expect(capturedRequests).toHaveLength(0);
 		expect(input.value).toBe("");
 		expect(document.querySelector(".chat-file-preview")).toBeNull();
+	});
+
+	it("holds the next queued message while hidden and resumes once without replacing a draft", async () => {
+		localStorage.setItem("naia-config", JSON.stringify({provider:"ollama",model:"test"}));
+		const {rerender}=render(<ChatArea />);
+		submitSample();
+		await waitFor(()=>expect(capturedRequests).toHaveLength(1));
+		const input = screen.getByPlaceholderText(/메시지|message/i) as HTMLTextAreaElement;
+		fireEvent.change(input,{target:{value:"초안 유지"}});
+		act(()=>useChatStore.getState().enqueueMessage("다음 작업"));
+		rerender(<ChatArea panelVisible={false} />);
+		fireEvent.keyDown(window, {key:"Escape"});
+		expect(useChatStore.getState().isStreaming).toBe(true);
+		act(()=>capturedRequests[0].onChunk({type:"finish",requestId:capturedRequests[0].requestId}));
+		await act(async()=>{await new Promise(resolve=>setTimeout(resolve,15));});
+		expect(capturedRequests).toHaveLength(1);
+		expect(useChatStore.getState().messageQueue).toHaveLength(1);
+		expect(deploymentAllowed()).toBe(false);
+		rerender(<ChatArea />);
+		await waitFor(()=>expect(capturedRequests).toHaveLength(2));
+		expect(useChatStore.getState().messageQueue).toHaveLength(0);
+		expect(input.value).toBe("초안 유지");
 	});
 
 	it("keeps a new typed draft while sending queued text", async () => {

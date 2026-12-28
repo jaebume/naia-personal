@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-27 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
 // @vitest-environment jsdom
 import {
 	act,
@@ -821,7 +821,7 @@ describe("BgmPlayer AI next on mixed local/YouTube playlists (#671)", () => {
 		fireEvent.click(container.querySelector(".bgm-btn--play")!);
 		await waitFor(() => expect(audio.src).toBe("blob:first"));
 		expect(toLocalBlobUrl).toHaveBeenCalledWith("C:\\음악\\시작.mp3");
-		fireEvent.click(screen.getByTitle("mad"));
+		fireEvent.click(screen.getByTitle("long-track"));
 		await waitFor(() => expect(audio.src).toBe("http://asset.localhost/long-track.mp3"));
 		expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:first");
 		fireEvent.click(screen.getByTitle("끝"));

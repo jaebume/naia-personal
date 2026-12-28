@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { blinkAt, jawTarget } from "./portrait-face";
+import { frameFor, makeFigure } from "./gnm-figure";
 import { bustHashes } from "./gnm-model";
 import { PearlMotion } from "./gnm-motion";
+import { blinkAt, jawTarget } from "./portrait-face";
 
 // Reproduce Blender's robe colour selection without tinting the neck or gold embroidery.
 function tintRobe(root: THREE.Group, model: string) {
@@ -46,7 +47,7 @@ export async function makeBust(data: ArrayBuffer, expectedId?: string) {
 		if (!skin?.image?.width) throw Error("missing portrait texture");
 	}
 	tintRobe(root, model);
-	return new GnmBust(root, model !== "Moonbrush3D");
+	return new GnmBust(root, model !== "Moonbrush3D", model);
 }
 
 const palette = ["happy", "sad", "angry", "surprised", "think"];
@@ -69,6 +70,8 @@ export class GnmBust {
 	private currentMood = "neutral";
 	private secondary?: PearlMotion;
 	private body?: THREE.Object3D;
+	private figure?: ReturnType<typeof makeFigure>;
+	private full = false;
 	get yaw() {
 		return this.angle;
 	}
@@ -85,13 +88,17 @@ export class GnmBust {
 			mood: this.currentMood,
 			blink: this.weights.blink ?? 0,
 			hair: this.secondary?.hair ?? 0,
+			fullBody: this.full,
 		};
 	}
 	constructor(
 		private root: THREE.Group,
 		pearl = false,
+		private readonly model?: string,
 	) {
-		this.head = root.getObjectByName("Head")!;
+		const head = root.getObjectByName("Head");
+		if (!head) throw new Error("Missing head");
+		this.head = head;
 		if (pearl) {
 			this.secondary = new PearlMotion(root);
 			this.body = root.getObjectByName("BodyRoot");
@@ -122,34 +129,52 @@ export class GnmBust {
 	) {
 		if (this.ended || this.renderer.getContext().isContextLost())
 			throw Error("WebGL context");
-		const w = c.canvas.width,
-			h = c.canvas.height;
+		const w = c.canvas.width;
+		const h = c.canvas.height;
 		if (!w || !h) return;
-		const d = Math.min(1, 900 / Math.max(w, h)),
-			rw = Math.round(w * d),
-			rh = Math.round(h * d);
+		const d = Math.min(1, 900 / Math.max(w, h));
+		const rw = Math.round(w * d);
+		const rh = Math.round(h * d);
 		const canvas = this.renderer.domElement;
+		const full = !small && !!this.model;
+		const changed = this.full !== full;
+		if (changed) {
+			if (full && this.model && !this.figure) {
+				this.secondary?.resetStrands();
+				this.figure = makeFigure(this.root, this.model);
+				this.secondary?.fitFigure(this.root);
+			}
+			this.figure?.show(full);
+			this.full = full;
+		}
 		if (canvas.width !== rw || canvas.height !== rh)
 			this.renderer.setSize(rw, rh, false);
-		else if (t - this.last < 1000 / (speaking ? 30 : 24) - 1) return;
+		else if (!changed && t - this.last < 1000 / (speaking ? 30 : 24) - 1)
+			return;
 		const dt = Math.max(1, Math.min(140, t - this.last));
 		this.last = t;
 		const pearl = !!this.secondary;
 		this.currentMood = mood;
-		const span = pearl
-			? Math.max(small ? 3.21 : 5.67, ((small ? 3.18 : 5.42) * h) / w)
-			: Math.max(small ? 2.76 : 4.52, ((small ? 2.5 : 3.58) * h) / w);
+		const frame = full && this.model ? frameFor(this.model, w / h) : null;
+		const span = frame
+			? frame.span
+			: pearl
+				? Math.max(small ? 3.21 : 5.67, ((small ? 3.18 : 5.42) * h) / w)
+				: Math.max(small ? 2.76 : 4.52, ((small ? 2.5 : 3.58) * h) / w);
 		const cam = this.camera;
-		cam.left = -(cam.right = (span * 0.5 * w) / h);
-		cam.bottom = -(cam.top = span * 0.5);
-		// Keep the hem and the end of the brush just below the lower edge.
-		cam.position.y = pearl
-			? small
-				? 0.025
-				: span / 2 - 3.12
-			: small
-				? 0.08
-				: -0.42;
+		cam.right = (span * 0.5 * w) / h;
+		cam.left = -cam.right;
+		cam.top = span * 0.5;
+		cam.bottom = -cam.top;
+		cam.position.y = frame
+			? frame.center
+			: pearl
+				? small
+					? 0.025
+					: span / 2 - 3.12
+				: small
+					? 0.08
+					: -0.42;
 		cam.updateProjectionMatrix();
 		const s = t * 0.001;
 		if (t - this.blink > 208) this.blink = t + 2550 + Math.random() * 2950;
@@ -208,7 +233,8 @@ export class GnmBust {
 				? 0
 				: 0.023 * Math.sin(s * 0.88) + 0.095 * a.think - 0.052 * a.happy,
 		);
-		this.root.position.y = reduced ? 0 : 0.019 * Math.sin(s * 1.62);
+		this.root.position.y = reduced || full ? 0 : 0.019 * Math.sin(s * 1.62);
+		if (full) this.figure?.pose(s, this.jaw, reduced);
 		if (this.secondary) {
 			const angle = this.head.rotation;
 			angle.x *= 0.39;
@@ -228,13 +254,18 @@ export class GnmBust {
 	dispose() {
 		if (this.ended) return;
 		this.ended = true;
-		for (const m of this.meshes) {
+		const materials = new Set<THREE.Material>();
+		const textures = new Set<THREE.Texture>();
+		this.root.traverse((m) => {
+			if (!(m instanceof THREE.Mesh)) return;
 			m.geometry.dispose();
 			for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
-				if (mat instanceof THREE.MeshBasicMaterial) mat.map?.dispose();
-				mat.dispose();
+				if (mat.map) textures.add(mat.map);
+				materials.add(mat);
 			}
-		}
+		});
+		for (const texture of textures) texture.dispose();
+		for (const material of materials) material.dispose();
 		this.renderer.dispose();
 		this.renderer.forceContextLoss();
 	}

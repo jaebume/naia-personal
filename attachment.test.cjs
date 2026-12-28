@@ -42,13 +42,16 @@ test('mobile explicit send only, no body in history, clear on success', async()=
  fields.threads.value='abc';
  fields.msg.addEventListener=(type,handler)=>{fields.msg[type]=handler};
  const calls=[];
+ let cancelledCheckins=0;
  const env={ $:id=>fields[id], desk:false, synced:true, thread:'abc', rev:'old', rows:[],epoch:0,
+  cancelCheckin:()=>{cancelledCheckins++},
   stop:noop, bubble:noop, notice:noop, portrait:null, renderHistory:noop, syncChat:noop, crypto:require('node:crypto'),setInterval:noop,
   speechLine:text=>({text}), api:async(path,payload)=>{calls.push(payload);return {session:'abc',text:'ok'}},token:'test'};
  const script=mobile.slice(mobile.indexOf('let selectedFile='),mobile.indexOf("let thread=''"));
  const api=require('node:vm').runInNewContext(script+"\nselectedFile={name:'memo.txt',body:'sample'};({send,get:()=>selectedFile})",env);
  await assert.rejects(api.send(), /첨부를 확인/);
  fields.msg.input();
+ assert.equal(cancelledCheckins,1);
  fields.threads.value='other';
  await assert.rejects(api.send(true), /선택된 대화/);
  env.thread='other';

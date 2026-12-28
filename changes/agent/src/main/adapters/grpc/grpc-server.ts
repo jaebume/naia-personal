@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-27 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
 // adapters/grpc/grpc-server — naia_agent.proto 의 gRPC 서버. stdio.ts 와 동형(같은 AgentIngressPort/EgressPort 구현)
 // → composition/도메인 불변(직교). proto↔domain 매핑은 grpc-codec(순수). transport 누수 없음(proto 타입은 이 adapter 안에만).
 import { existsSync } from "node:fs";
@@ -263,8 +263,8 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
         } catch { finish(false); }
         return;
       }
-      if (req.kind === "toolRequest" && req.toolName.startsWith(progressPrefix)) {
-        const snapshot = progress.get(req.toolName.slice(progressPrefix.length));
+      if (req.kind === "toolRequest" && (req.toolName.startsWith(progressPrefix) || req.toolName === "naia.avatar.capacity")) {
+        const snapshot = req.toolName === "naia.avatar.capacity" ? progress.avatarCapacity() : progress.get(req.toolName.slice(progressPrefix.length));
         call.write(emitToProto(req.requestId, {kind:"logEntry",level:"task",message:JSON.stringify(snapshot)}));
         call.end();
         return;
@@ -292,6 +292,7 @@ export function makeGrpcServer(deps: GrpcServerDeps): GrpcServer {
   function unaryHandler(toDomain: (p: unknown) => AgentRequest) {
     return (call: grpc.ServerUnaryCall<unknown, unknown>, cb: grpc.sendUnaryData<{ ok: boolean }>) => {
       const req = toDomain(call.request);
+      if (req.kind === "cancel") progress.noteCancel(req.requestId);
       diag.debug?.("grpc ingress(unary)", { kind: req.kind });
       onReq?.(req);
       cb(null, { ok: true });

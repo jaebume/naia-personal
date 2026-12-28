@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-27 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
 import { invoke } from "@tauri-apps/api/core";
 import { TaskProgress } from "./TaskProgress";
 import { currentTask, duplicateTurn, refreshTask } from "../lib/task-progress";
@@ -9,6 +9,7 @@ import {
 	memo,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -54,7 +55,7 @@ import {
 	yieldSpeechActivity,
 } from "../lib/chat-service";
 import { getConversationHistory, listConversations } from "../lib/conversation-store";
-import { checkinLine, checkinPlan, phoneTail, type SharedStatus } from "../lib/checkin";
+import { checkinLine, checkinPlan, idlePrompts, phoneTail, type SharedStatus } from "../lib/checkin";
 import {
 	type AppConfig,
 	DEFAULT_NAIA_LOCAL_URL,
@@ -425,7 +426,14 @@ export async function loadOrCreateSession(): Promise<void> {
 
 export function ChatArea({
 	variant = "floating",
-}: { variant?: ChatVariant } = {}) {
+	panelVisible = true,
+	onRetain,
+}: {
+	variant?: ChatVariant;
+	panelVisible?: boolean;
+	onRetain?: (keep: boolean) => void;
+} = {}) {
+	const panelShown = useRef(panelVisible);
 	const [input, setInputState] = useState("");
 	const draftText = useRef("");
 	const drafts = useRef(new Map<string, string>());
@@ -729,6 +737,27 @@ export function ChatArea({
 	const provider = useChatStore((s) => s.provider);
 	const pendingApproval = useChatStore((s) => s.pendingApproval);
 	const messageQueue = useChatStore((s) => s.messageQueue);
+	const retainChat = Boolean(
+		input || file || reading || drafts.current.size ||
+		isStreaming || pendingApproval || messageQueue.length,
+	);
+	useLayoutEffect(() => {
+		onRetain?.(retainChat);
+	}, [retainChat, onRetain]);
+	useLayoutEffect(() => {
+		panelShown.current = panelVisible;
+		if (!panelVisible) {
+			stopVoiceResources();
+			interruptTts();
+			sentenceChunkerRef.current = null;
+			const active = activeSpeechActivityRef.current;
+			if (active) {
+				retiredSpeechActivityIdsRef.current.add(active.activityId);
+				activeSpeechActivityRef.current = null;
+				void controlSpeechActivity("stop", active.activityId).catch(() => {});
+			}
+		}
+	}, [panelVisible]);
 
 	// E2E 통짜 검증(VITE_NAIA_E2E_AUTOCHAT=1): wdio 없이 앱 내부서 채팅을 구동해 실 webview→Rust gRPC 클라→
 	// agent→z.ai→UI 렌더 전 경로를 관통. 응답+토큰을 naia-debug.log 로 기록(헤드리스 통짜 검증, 환경 SIGUSR1=wdio 회피).
@@ -803,17 +832,19 @@ export function ChatArea({
 	}
 
 	function scheduleNextQueuedMessage() {
-		if (queuedSendTimerRef.current || isChatRequestActive()) return;
-
-		const next = useChatStore.getState().dequeueMessage();
-		if (!next) return;
+		if (!panelShown.current || queuedSendTimerRef.current || isChatRequestActive()) return;
+		if (!useChatStore.getState().messageQueue.length) return;
 
 		const session = useChatStore.getState().localSessionId;
 		const workspace = getAdkPath();
 		queuedSendTimerRef.current = setTimeout(() => {
 			queuedSendTimerRef.current = null;
 			if (session !== useChatStore.getState().localSessionId || workspace !== getAdkPath()) return;
-			handleSend(next);
+			// Dequeue only after the timer fires. A hide between turn completion
+			// and this callback must not consume or dispatch an unsent message.
+			if (!panelShown.current || isChatRequestActive()) return;
+			const next = useChatStore.getState().dequeueMessage();
+			if (next) handleSend(next);
 		}, 0);
 	}
 
@@ -875,6 +906,7 @@ export function ChatArea({
 		function onKeyDown(e: KeyboardEvent) {
 			if (
 				e.key === "Escape" &&
+				panelShown.current && !inputRef.current?.closest("[inert]") &&
 				(useChatStore.getState().isStreaming ||
 					ttsTextSyncRef.current.active ||
 					ttsPlayingRef.current ||
@@ -890,6 +922,7 @@ export function ChatArea({
 	// Receive "Ask AI" requests from NaiaMetaArea (Skills, Channels tabs)
 	useEffect(() => {
 		const handler = (e: Event) => {
+			if (!panelShown.current) return;
 			const message = (e as CustomEvent<string>).detail;
 			setInput(message);
 			setActiveTab("chat");
@@ -969,6 +1002,7 @@ export function ChatArea({
 
 	useEffect(() => {
 		return onAiInterferenceEvent((event) => {
+			if (!panelShown.current) return;
 			const message = formatAiInterferencePrompt(event);
 			setActiveTab("chat");
 			handleSend(message);
@@ -981,7 +1015,7 @@ export function ChatArea({
 		if (!isChatRequestActive() && messageQueue.length > 0) {
 			scheduleNextQueuedMessage();
 		}
-	}, [isStreaming, messageQueue.length]);
+	}, [isStreaming, messageQueue.length, panelVisible]);
 
 	/**
 	 * Stop any in-flight TTS so a new turn does not keep reading the previous
@@ -1344,12 +1378,12 @@ export function ChatArea({
 					activeSlidePresenterSpeechRef.current?.requestId !== detail.requestId
 				)
 					return;
-				if (currentRequestId.current) {
+				if (!panelShown.current || currentRequestId.current) {
 					settleSlidePresenterSpeech("failed", "chat_busy");
 					return;
 				}
 				const config = await loadConfigWithSecrets();
-				if (!config || config.ttsEnabled !== true) {
+				if (!panelShown.current || !config || config.ttsEnabled !== true) {
 					settleSlidePresenterSpeech("failed", "tts_disabled");
 					return;
 				}
@@ -1415,18 +1449,23 @@ export function ChatArea({
 				cascadeTtsJobsRef.current > 0) event.preventDefault();
 		};
 		window.addEventListener("naia-before-deploy", beforeDeploy);
-		return () => window.removeEventListener("naia-before-deploy", beforeDeploy);
+		window.addEventListener("naia-house-may-speak", beforeDeploy);
+		return () => {
+			window.removeEventListener("naia-before-deploy", beforeDeploy);
+			window.removeEventListener("naia-house-may-speak", beforeDeploy);
+		};
 	}, []);
 	useEffect(() => {
-		if (!("__TAURI_INTERNALS__" in window)) return;
+		if (!panelVisible || !("__TAURI_INTERNALS__" in window)) return;
 		let cancelled=false, readingState=false, current="", size=-1;
 		let idleFrom=Date.now(), switched=idleFrom, last=0, failures=0, active=false;
 		let other="",otherChecked=0,previous="",sequence=0;
-		const busy=()=> Boolean(sharedDraft.current || inputRef.current?.value.trim() || isChatRequestActive()
+		const busy=()=> Boolean(!window.dispatchEvent(new Event("naia-house-busy",{cancelable:true}))
+			|| sharedDraft.current || inputRef.current?.value.trim() || isChatRequestActive()
 			|| pipelineActiveRef.current || micStreamRef.current || voiceSessionRef.current || activeSpeechActivityRef.current
 			|| ttsPlayingRef.current || voiceModelPreparingRef.current || audioQueueRef.current?.isActive
 			|| sentencePipelineRef.current?.hasActiveRequests() || audioPlayerRef.current?.isPlaying || cascadeTtsJobsRef.current>0);
-		const stillHere=(id:string)=>!cancelled&&useChatStore.getState().localSessionId===id&&!busy();
+		const stillHere=(id:string)=>panelShown.current&&!cancelled&&useChatStore.getState().localSessionId===id&&!busy();
 		const tick=async()=>{
 			if(cancelled||readingState)return;
 			const store=useChatStore.getState();
@@ -1446,15 +1485,18 @@ export function ChatArea({
 				const working=task?.state==="running"?task.start:0;
 				const occupied=busy()||Boolean(working);
 				if(occupied||!active)idleFrom=now;
-				let plan=checkinPlan(cfg,now,idleFrom,last);
+				const workspace=getAdkPath();
+				const prompts=idlePrompts(workspace||"");
+				let plan=checkinPlan(cfg,now,idleFrom,prompts.lastPrompt(last));
 				active=plan.enabled;
 				const report={id,busy:occupied,enabled:active,next:plan.next,working};
 				const status=await invoke<SharedStatus>("checkin_bridge",{...report,post:null});
-				if(cancelled)return;
+				if(cancelled||getAdkPath()!==workspace)return;
+				prompts.observe(status);
 				phoneJobUntil.current=status.phoneWorking&&status.mobile===id?now+17000:0;
 				setPhoneJob(status.phoneWorking?"휴대폰에서 요청한 작업 진행 중 · "+Math.max(0,Math.floor((now-status.phoneWorking)/1000))+"초 경과":"");
 				last=Math.max(last,status.last);
-				if(occupied||status.mobileBusy||!stillHere(id)){idleFrom=now;return}
+				if(occupied||status.mobileBusy||status.phoneWorking||!stillHere(id)){idleFrom=now;return}
 				if(status.mobile&&status.mobile!==id&&(status.mobile!==other||now-otherChecked>12000)){
 					other=status.mobile;otherChecked=now;
 					const remote=await getConversationHistory(other);
@@ -1476,15 +1518,16 @@ export function ChatArea({
 					last=Math.max(last,prior.at(-1)?.timestamp??0);
 					idleFrom=Math.max(idleFrom,Math.min(now,disk.at(-1)?.timestamp??0));
 				}
-				plan=checkinPlan(cfg,now,idleFrom,last);
-				if(!plan.due||!stillHere(id))return;
+				plan=checkinPlan(cfg,now,idleFrom,prompts.lastPrompt(last));
+				if(!plan.due||!stillHere(id)||getAdkPath()!==workspace)return;
 				const text=checkinLine(plan.hour,previous,sequence);
 				const audio=cfg?.ttsEnabled===true;
-				if(!checkinPlan(loadConfig(),Date.now(),idleFrom,last).due)return;
-				const saved=await invoke<SharedStatus>("checkin_bridge",{...report,next:checkinPlan(cfg,now,now,now).next,
-					post:{size,text,audio,route:"mobile-first"}});
+				if(!checkinPlan(loadConfig(),Date.now(),idleFrom,prompts.lastPrompt(last)).due)return;
+				const saved=await prompts.post(()=>invoke<SharedStatus>("checkin_bridge",{...report,next:checkinPlan(cfg,now,now,now).next,
+					post:{size,text,audio,route:"mobile-first"}}));
+				if(!saved)return;
 				last=saved.at;size=saved.size;sequence++;previous=text;
-				if(cancelled||useChatStore.getState().localSessionId!==id)return;
+				if(cancelled||getAdkPath()!==workspace||useChatStore.getState().localSessionId!==id)return;
 				useChatStore.getState().addMessage({role:"assistant",content:text,proactive:true});
 				if(!audio||saved.target||!stillHere(id))return;
 				const voice=await loadConfigWithSecrets();
@@ -1515,7 +1558,7 @@ export function ChatArea({
 		return ()=>{cancelled=true;clearTimeout(start);clearInterval(timer);
 			window.removeEventListener("naia-proactive-permission-change",reset);
 			window.removeEventListener("naia-proactive-profile-changing",reset)};
-	},[]);
+	},[panelVisible]);
 
 	// Configure the explicitly persisted opt-in profile and consume its
 	// request-independent activity stream. Ordinary chat listeners deliberately
@@ -1609,7 +1652,7 @@ export function ChatArea({
 			} catch {
 				return;
 			}
-			if (typeof chunk.activityId !== "string") return;
+			if (typeof chunk.activityId !== "string" || !panelShown.current) return;
 			if (
 				!["app_tool_call", "text", "finish", "error"].includes(
 					String(chunk.type),
@@ -1994,7 +2037,7 @@ export function ChatArea({
 			// TTS is handled by Shell via SentenceChunker (both chat and pipeline mode).
 			// Agent auto-TTS disabled — Shell controls TTS directly via requestTts IPC.
 			const chatTtsEnabled =
-				!pipelineActiveRef.current && config.ttsEnabled === true;
+				panelShown.current && !pipelineActiveRef.current && config.ttsEnabled === true;
 			const activeProvider = configuredProvider || provider;
 
 			// Initialize/update SentenceChunker + AudioQueue for chat TTS
@@ -2594,7 +2637,7 @@ export function ChatArea({
 			case "audio":
 				// Agent auto-TTS disabled — Shell handles TTS via SentenceChunker.
 				// This case handles legacy audio events if any.
-				if (!sentenceChunkerRef.current) {
+				if (panelShown.current && !sentenceChunkerRef.current) {
 					playBase64Audio(chunk.data);
 				}
 				break;
@@ -3032,6 +3075,7 @@ export function ChatArea({
 	}
 
 	async function handleVoiceToggle() {
+		if (!panelShown.current) return;
 		// Barge-in: if TTS is playing, stop TTS + cancel stream, stay in voice mode
 		if (voiceMode === "active" && ttsPlayingRef.current) {
 			Logger.info("ChatArea", "Barge-in via button: stopping TTS");

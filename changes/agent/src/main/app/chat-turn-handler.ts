@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-27 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
 // app — UC1 ChatTurnHandler + UC5 도구 실행 루프 (계약 §B.3 + UC5-agent-tool-loop §B.3). 포트만 사용. domain 만.
 // 불변식: usage=terminal 직전 1회(라운드 스냅샷 합)·이후 무방출 / finish XOR error(terminal 래치) / 레지스트리 finally 해제 / emit no-throw.
 import type {
@@ -264,7 +264,7 @@ export class ChatTurnHandler {
     droppedCount: number;
     processingDenied?: true;
   }> {
-    if (req.channel?.kind === "discord") {
+    if (req.channel?.kind === "discord" || req.sessionId?.startsWith("avatar-")) {
       return { messages: req.messages, recap: "", droppedCount: 0 };
     }
     const compaction = this.d.compaction;
@@ -312,6 +312,7 @@ export class ChatTurnHandler {
       return;
     }
     const t: Turn = { abort: new AbortController(), state: "streaming" };
+    const avatar = req.sessionId?.startsWith("avatar-") === true;
     this.turns.set(req.requestId, t);
     const signal = t.abort.signal;
     let sawTerminal = false;
@@ -423,7 +424,17 @@ export class ChatTurnHandler {
       ) => authorizeOperations([{ workload, provider }]);
       // UC-compaction(FR-COMPACT): assemble 전 예산 압박이면 head 를 memory 가 요약(recap)해 교체(정보보존).
       // 미주입/임계이하/실패 = 원본(budgeted-conversation 이 최종 드롭 가드). recap 은 아래 systemPrompt 에 주입.
-      const social = socialTurn(req, providerConfig.provider);
+      const social = !avatar && socialTurn(req, providerConfig.provider);
+      let reportedModel = "";
+      const modelEvent = (model: string, source: "configured" | "reported") => {
+        if (!avatar || typeof model !== "string" || !/^[a-zA-Z0-9._+:/-]{1,128}$/.test(model)) return;
+        if (source === "reported") {
+          if (model === reportedModel) return;
+          reportedModel = model;
+        }
+        emit({ kind:"logEntry", level:"avatar", message: JSON.stringify({ provider: activeConfig.provider, model, source }) });
+      };
+      modelEvent(activeConfig.model, "configured");
       if (social) req = socialContext(req);
       const compacted = await this.maybeCompact(req, signal, this.d.compaction
         ? () => authorizeOperation("memory_llm", { provider: "naia-memory", model: "compaction" })
@@ -438,7 +449,7 @@ export class ChatTurnHandler {
       // req.systemPrompt(명시 override: --system 플래그 / naia-os voice-pipeline·discord 의 per-turn 지시) 우선,
       // 없으면 코어 조립값. S4 종착: naia-os 텍스트 채팅은 더는 systemPrompt 를 안 싣고 environmentSegments 만 보냄
       // (persona-baking 두벌 제거). 둘 다 없으면 undefined(generic). personaSource 미주입 = 기존 동작(무회귀).
-      const personaProfile = this.d.personaSource ? (this.d.personaSource.load() ?? {}) : undefined;
+      const personaProfile = !avatar && this.d.personaSource ? (this.d.personaSource.load() ?? {}) : undefined;
       const personaBase = personaProfile?.systemPromptPrefix ?? personaProfile?.personaText ?? "";
       const corePersona = social
         ? composePersonaPrompt({
@@ -448,20 +459,20 @@ export class ChatTurnHandler {
         : personaProfile ? composePersonaPrompt(personaProfile) : "";
       // FR-WORKSPACE: persona 바로 뒤에 워크스페이스 컨텍스트(cwd+프로젝트 이름, 경량 shallow)를 append —
       // 에이전트가 자기 워크스페이스를 인식. snapshot()=undefined(소스 부재)면 빈 입력으로 정규화 → "".
-      const coreWs = !social && this.d.workspaceContext ? composeWorkspaceContext(this.d.workspaceContext.snapshot() ?? { cwd: "", projects: [], projectTotal: 0 }) : "";
+      const coreWs = !avatar && !social && this.d.workspaceContext ? composeWorkspaceContext(this.d.workspaceContext.snapshot() ?? { cwd: "", projects: [], projectTotal: 0 }) : "";
       // S4(계약 C2): 클라(naia-os) 환경고유 세그먼트(아바타 감정·앱)를 workspace 뒤에 결정론 머지. emotion-tag
       // 예시의 locale 은 코어가 소유한 persona 프로필(config.json locale)에서 취함(클라가 안 보냄 — 권한 모델).
       // CLI 는 빈 배열 → ""(무영향). 화이트리스트 외 kind 는 renderEnvironmentSegments 가 드롭.
-      const coreEnv = renderEnvironmentSegments(req.environmentSegments ?? [], personaProfile?.locale);
+      const coreEnv = avatar ? "" : renderEnvironmentSegments(req.environmentSegments ?? [], personaProfile?.locale);
       const lastMsg = req.messages.length ? req.messages[req.messages.length - 1] : undefined;
       const currentUserMsg = lastMsg?.role === "user" ? lastMsg : undefined;
       const lastUserText = currentUserMsg?.content ?? "";
-      const privatePersistenceAllowed = req.channel?.kind !== "discord";
-      const saveWillRun = !social && isTurnMemorySaveEligible(req, this.d);
+      const privatePersistenceAllowed = !avatar && req.channel?.kind !== "discord";
+      const saveWillRun = !avatar && !social && isTurnMemorySaveEligible(req, this.d);
       const surfacingSession = req.sessionId ?? "default";
       const surfacingEligible = !social && !!this.d.surfacer && privatePersistenceAllowed && !req.processing;
       let surfacerMode: "off" | "on-llm" | "on-threshold" | undefined;
-      if (!social && this.d.surfacer) {
+      if (!avatar && !social && this.d.surfacer) {
         if (typeof this.d.surfacer.mode === "function") {
           try {
             const m = this.d.surfacer.mode();
@@ -477,7 +488,7 @@ export class ChatTurnHandler {
         threshold: DEFAULT_SURFACING_THRESHOLD,
         maxItems: SURFACING_THRESHOLD_MAX_ITEMS,
       };
-      if (!social && this.d.surfacer && typeof this.d.surfacer.policy === "function") {
+      if (!avatar && !social && this.d.surfacer && typeof this.d.surfacer.policy === "function") {
         try {
           surfacerPolicy = this.d.surfacer.policy();
         } catch {
@@ -489,7 +500,7 @@ export class ChatTurnHandler {
       }
 
       const exec = this.d.toolExecutor;
-      const allSpecs = social ? [] : exec?.specs() ?? [];
+      const allSpecs = social || avatar ? [] : exec?.specs() ?? [];
       const externalTools = req.enableTools === false
         ? []
         : allSpecs.filter((s) => {
@@ -509,7 +520,7 @@ export class ChatTurnHandler {
       ) {
         externalTools.push(MEMORY_SAVE_TOOL_SPEC);
       }
-      const tools = req.enableTools === false ? [] : [CONTINUE_SPEAKING_TOOL, ...externalTools];
+      const tools = req.enableTools === false || avatar ? [] : [CONTINUE_SPEAKING_TOOL, ...externalTools];
 
       // 코어 조립값 = persona ⊕ workspace ⊕ environment(전부 빈 값이면 "" → undefined). req.systemPrompt override 시 전부 무시.
       // ⚠️ override 신뢰모델(C2/C1, codex 적대리뷰): req.systemPrompt 는 코어 조립을 *무조건* 덮는다. **신뢰 로컬
@@ -528,7 +539,8 @@ export class ChatTurnHandler {
       const memoryToolPolicy = req.enableTools !== false && hasMemoryTool ? MEMORY_TOOL_POLICY : "";
       const hasMemoSaveTool = externalTools.some((s) => s.name === "memo_save");
       const memoPolicy = req.enableTools !== false && hasMemoSaveTool ? buildMemoPolicy(saveWillRun) : "";
-      const baseSystemPrompt = [selectedSystemPrompt, actionPolicy, knowledgePolicy, memoryToolPolicy, memoPolicy].filter(Boolean).join("\n\n") || undefined;
+      const scope = avatar ? "이 작업의 대화와 사용자가 지정한 코드 범위만 사용하세요. 다른 대화, 기억, 메신저, 일반방, 브라우저, 다른 아바타의 자료를 열거나 변경하지 마세요. 공용 파일은 동시 변경을 확인하고 다른 작업자의 수정을 보존하세요." : "";
+      const baseSystemPrompt = [selectedSystemPrompt, scope, actionPolicy, knowledgePolicy, memoryToolPolicy, memoPolicy].filter(Boolean).join("\n\n") || undefined;
       this.d.diag.debug?.("persona base 결정", { requestId: req.requestId, override: req.systemPrompt !== undefined, corePersona: corePersona.length > 0, workspace: coreWs.length > 0, environment: coreEnv.length > 0, source: req.systemPrompt !== undefined ? "override" : (coreComposed ? "core" : "none") });
       // Include document cost in the provider budget without mutating the messages used by memory/logging.
       const providerMessages = preMessages.map(message => {
@@ -715,6 +727,7 @@ export class ChatTurnHandler {
         messages = assembled.messages;
         let round = await this.runRound(
           providerConfig, messages, assembled.systemPrompt, roundTools, req.enableTools !== false, signal, emit, req.requestId, runTool,
+          avatar ? model => modelEvent(model, "reported") : undefined,
           async (plans) => {
             if (nativeProcessingDenied) return false;
             return authorizeOperations(plans.map((processing) => ({
@@ -723,7 +736,8 @@ export class ChatTurnHandler {
             })), (message, code) => { nativeProcessingDenied ??= { message, ...(code ? { code } : {}) }; });
           },
           (event) => {
-            if (req.channel?.kind === "discord" && event.kind === "thinking") return;
+            if ((avatar || req.channel?.kind === "discord") && event.kind === "thinking") return;
+            if (avatar && (event.kind === "toolUse" || event.kind === "toolResult")) return;
             if (!nativeProcessingDenied || event.kind === "toolResult") emit(event);
           },
         );
@@ -734,7 +748,10 @@ export class ChatTurnHandler {
           break;
         }
         if (round.aborted) { terminalError("cancelled"); break; }
-        if (round.rejected !== undefined) { terminalError(`provider error: ${round.rejected}`); break; }
+        if (round.rejected !== undefined) {
+          terminalError(avatar ? avatarFailure(round.rejected) : `provider error: ${round.rejected}`);
+          break;
+        }
         if (!round.finished) { terminalError("incomplete stream"); break; }         // finish 없는 EOF = provider error(UC1 계승)
         if (signal.aborted) { terminalError("cancelled"); break; }                  // (b) provider loop 종료 직후 가드(finish 직후 취소 시 finish/cap-error 선방출 차단)
         let pushedThisRound = false;
@@ -752,7 +769,7 @@ export class ChatTurnHandler {
               break;
             }
             // A private reasoning stream is never an external channel reply.
-            if (req.channel?.kind === "discord") {
+            if (avatar || req.channel?.kind === "discord") {
               terminalError("provider returned no final answer");
               break;
             }
@@ -825,6 +842,9 @@ export class ChatTurnHandler {
           break;
         }
 
+        // Avatar workers have no shell tools, including continuous speaking.
+        // A stray tool request must not reopen a turn or trigger a second call.
+        if (avatar) { terminalError("이 아바타에서 사용할 수 없는 도구 요청입니다."); break; }
         const alreadyConsumed = controlConsumed;
         const controlCalls = round.calls.filter((call) => call.name === CONTINUE_SPEAKING_TOOL_NAME);
         if (alreadyConsumed && controlCalls.length > 0) { terminalError("continue_speaking control repeated after consumption"); break; }
@@ -954,7 +974,7 @@ export class ChatTurnHandler {
       }
     } catch (err) {
       // 루프 밖 예기치 못한 throw(포트 계약 위반 등). abort 면 cancelled.
-      terminalError(signal.aborted ? "cancelled" : errMessage(err));
+      terminalError(signal.aborted ? "cancelled" : avatar ? avatarFailure(err) : errMessage(err));
     } finally {
       if (!sawTerminal) terminalError(signal.aborted ? "cancelled" : "incomplete stream"); // 무-terminal 안전망
       this.turns.delete(req.requestId);                                             // 예외 무관 terminal 해제 보장
@@ -976,6 +996,7 @@ export class ChatTurnHandler {
     tools: ProviderChatOpts["tools"], toolsEnabled: boolean, signal: AbortSignal, emit: (e: Parameters<AgentEgressPort["emit"]>[1]) => void,
     requestId: string,
     runTool: ReturnType<typeof turnToolRunner>,
+    avatarModel: ((model: string) => void) | undefined,
     authorizeToolProcessing: (plans: readonly ToolProcessing[]) => Promise<boolean>,
     nativeEmit: (event: Parameters<AgentEgressPort["emit"]>[1]) => void = emit,
   ): Promise<RoundResult> {
@@ -1024,7 +1045,8 @@ export class ChatTurnHandler {
       signal,
       ...(tools && tools.length ? { tools } : {}),
       ...(!toolsEnabled ? { toolsEnabled: false } : {}),
-      ...(toolsEnabled && executeTool ? { executeTool } : {}),
+      ...(avatarModel ? { avatarWorker: true, onModel: avatarModel } : {}),
+      ...(toolsEnabled && !avatarModel && executeTool ? { executeTool } : {}),
     });
     const it = stream[Symbol.asyncIterator]();
     const closeIt = () => { try { void Promise.resolve(it.return?.()).catch(() => {}); } catch { /* return() 동기 throw 격리(R9) */ } };
@@ -1124,6 +1146,21 @@ export class ChatTurnHandler {
 }
 
 function errMessage(e: unknown): string { return e instanceof Error ? e.message : String(e); }
+
+// Both the desktop audit database and avatar history retain errors. Providers
+// may include echoed input, private file paths, headers or CLI output in them.
+function avatarFailure(error: unknown): string {
+  const message = (error instanceof Error ? error.message : typeof error === "string" ? error : "").slice(0, 2048);
+  if (/\b(?:401|403|unauthenticated|unauthorized|forbidden)\b|invalid.api.key|not logged in/i.test(message))
+    return "모델 계정의 로그인과 접근 권한을 확인해 주세요.";
+  if (/\b(?:429|quota)\b|rate[_ -]?limit|usage limit/i.test(message))
+    return "모델의 요청 한도 또는 사용량을 확인해 주세요.";
+  if (/timed?\s*out|stream idle|deadline exceeded/i.test(message))
+    return "모델 응답 시간이 지났습니다. 재실행 전에 작업 결과를 확인하세요.";
+  if (/context[_ ]length|maximum context|response truncated|too many tokens/i.test(message))
+    return "모델의 처리 길이를 초과했습니다. 요청을 나눠 주세요.";
+  return "모델 요청을 완료하지 못했습니다. 재실행 전에 작업 결과를 확인하세요.";
+}
 
 /** #692: user/assistant text turns for surfacing — the request history (ends with the current user message) plus this reply. */
 function surfacingTurns(history: readonly ChatMessage[], reply: string): SurfacingTurn[] {

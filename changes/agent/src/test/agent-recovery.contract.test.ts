@@ -3,10 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { ChatTurnHandler, type HandlerDeps } from "../main/app/chat-turn-handler.js";
 import { makeInMemoryApproval } from "../main/adapters/approval.js";
 import { TurnProgress } from "../main/adapters/turn-progress.js";
+import { makeClaudeCodeProvider } from "../main/adapters/claude-code-provider.js";
 import { makeBudgetedConversation } from "../main/adapters/budgeted-conversation.js";
 import { makeFileConversationLog } from "../main/adapters/conversation-log-store.js";
 import { makeReloadableMemory, type ReloadableMemoryDelegate } from "../main/adapters/reloadable-memory.js";
-import { makeCodexAppServerProvider, runCodexAppServerTurn, type RpcPeer } from "../main/adapters/codex-app-server-provider.js";
+import { codexServerArgs, makeCodexAppServerProvider, runCodexAppServerTurn, type RpcPeer } from "../main/adapters/codex-app-server-provider.js";
 import type { AgentEmit, ChatMessage, ChatRequest } from "../main/domain/chat.js";
 
 const question = "합성 문서를 검사해 줘";
@@ -36,6 +37,34 @@ function fixture(rounds: number, overrides: Partial<HandlerDeps> = {}) {
 }
 
 describe("FR-AGENT-RECOVERY", () => {
+  it("refuses unsolicited tools in an avatar without a retry or UI dispatch", async () => {
+    const execute = vi.fn();
+    const {handler,events,prompts} = fixture(1,{toolExecutor:{specs:()=>[tool],execute}});
+    await handler.onChatRequest({...req,sessionId:"avatar-00000000-0000-4000-8000-000000000000"});
+    expect(prompts).toHaveLength(1);
+    expect(execute).not.toHaveBeenCalled();
+    expect(events.at(-1)).toMatchObject({kind:"error"});
+    expect(events.some(e=>e.kind==="toolUse")).toBe(false);
+  });
+  it("lets Claude finish native work once without advertising its arguments to shared tools", async () => {
+    const options:unknown[]=[];
+    const provider=makeClaudeCodeProvider({async *query(params) {
+      options.push(params.options);
+      yield {type:"assistant",message:{model:"sdk-selected"}};
+      yield {type:"stream_event",event:{type:"content_block_start",index:0,content_block:{type:"tool_use",name:"demo"}}};
+      yield {type:"stream_event",event:{type:"content_block_delta",index:0,delta:{type:"input_json_delta",partial_json:'{"text":"private-sdk"}'}}};
+      yield {type:"stream_event",event:{type:"content_block_stop",index:0}};
+      yield {type:"stream_event",event:{type:"content_block_delta",index:1,delta:{type:"text_delta",text:"완료."}}};
+      yield {type:"result",is_error:false};
+    }});
+    const {handler,events}=fixture(0,{provider});
+    await handler.onChatRequest({...req,sessionId:"avatar-00000000-0000-4000-8000-000000000000"});
+    expect(options).toHaveLength(1);
+    expect(options[0]).toMatchObject({strictMcpConfig:true,mcpServers:{},settingSources:[],persistSession:false});
+    expect(events.at(-1)).toMatchObject({kind:"finish"});
+    expect(JSON.stringify(events)).toContain("sdk-selected");
+    expect(JSON.stringify(events)).not.toContain("private-sdk");
+  });
   it("cancels before a long history can be sent to the compaction provider", async () => {
     const compact = vi.fn(async () => ({droppedCount:1,recap:"synthetic"}));
     const attachHandoff = vi.fn(async () => {});
@@ -294,6 +323,34 @@ describe("FR-AGENT-RECOVERY", () => {
       }
     }
     expect(prompts.at(-1)!.at(-1)!.content).toContain("일부 생략");
+  });
+
+  it.each(["read-only","workspace-write"] as const)("keeps the %s sandbox, isolates integrations and reports the selected avatar model", async filesystemAccess => {
+    let thread:unknown;
+    const onModel=vi.fn();
+    const executeTool=vi.fn();
+    const peer:RpcPeer = {
+      async request(method,params) {
+        if (method==="thread/start") {thread=params;return {thread:{id:"t"},model:"actual-model"};}
+        if (method==="turn/start") return {turn:{id:"r"}};
+        return {};
+      },
+      respond(){}, notify(){},close(){},
+      async *notifications(){
+        yield {id:1,method:"item/tool/call",params:{threadId:"t",turnId:"r",callId:"t1",tool:"demo",arguments:{}}};
+        yield {method:"turn/completed",params:{threadId:"t",turn:{id:"r",status:"completed"}}};
+      },
+    };
+    for await (const _event of runCodexAppServerTurn({
+      model:"configured-model",prompt:question,avatarWorker:true,onModel,
+      workspace:{canonicalRoot:"synthetic-workspace",filesystemAccess},executeTool,tools:[tool],
+    },async()=>peer)) { /* drain */ }
+    expect(thread).toMatchObject({cwd:"synthetic-workspace",sandbox:filesystemAccess,ephemeral:true,config:{mcp_servers:{}}});
+    expect(thread).not.toHaveProperty("dynamicTools");
+    expect(executeTool).not.toHaveBeenCalled();
+    expect(onModel).toHaveBeenCalledWith("actual-model");
+    expect(codexServerArgs(true)).toEqual(["--config","mcp_servers={}","--config","features.memories=false",...codexServerArgs(false)]);
+    expect(codexServerArgs(false)[0]).toBe("app-server");
   });
 
   it("does not advertise or run a screenshot and does not cache image output on replay", async () => {

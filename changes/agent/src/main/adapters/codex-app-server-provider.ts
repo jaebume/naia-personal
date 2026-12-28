@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-27 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
 // adapters/codex-app-server-provider — Codex app-server 기반 ProviderPort.
 //
 // `codex` provider는 OpenAI API-key provider가 아니다. 사용자의 로컬 Codex 로그인과
@@ -38,6 +38,8 @@ export type CodexTurnEvent =
   | { readonly kind: "completed" };
 
 export interface CodexTurnInput {
+  readonly avatarWorker?: boolean;
+  readonly onModel?: (model: string) => void;
   readonly onNativeAction?: () => void;
   readonly model: string;
   readonly prompt: string;
@@ -160,6 +162,7 @@ export function makeCodexAppServerProvider(deps?: {
         ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
         ...(opts.onNativeAction ? { onNativeAction: opts.onNativeAction } : {}),
+        ...(opts.avatarWorker ? { avatarWorker: true, onModel: opts.onModel } : {}),
         ...(toolsEnabled && opts.tools ? { tools: opts.tools } : {}),
         ...(toolsEnabled && opts.executeTool ? { executeTool: opts.executeTool } : {}),
         ...(workspace ? { workspace } : {}),
@@ -214,17 +217,26 @@ const APP_SERVER_REASONING_EFFORT = ALLOWED_EFFORTS.has(
   ? (process.env.NAIA_CODEX_REASONING_EFFORT as string)
   : "medium";
 
-async function defaultSpawnCodex(): Promise<ChildProcessWithoutNullStreams> {
+/** The desktop launcher adds the shared Naia MCP only for an initial
+ * "app-server" argument. Workers run the same CLI with global overrides. */
+export function codexServerArgs(worker: boolean): string[] {
+  return [
+    ...(worker ? ["--config", "mcp_servers={}", "--config", "features.memories=false"] : []),
+    "app-server", "--config", `model_reasoning_effort="${APP_SERVER_REASONING_EFFORT}"`,
+  ];
+}
+
+async function defaultSpawnCodex(worker = false): Promise<ChildProcessWithoutNullStreams> {
   const { spawn } = await import("node:child_process");
-  const effortConfig = `model_reasoning_effort="${APP_SERVER_REASONING_EFFORT}"`;
+  const args = codexServerArgs(worker);
   if (process.platform === "win32") {
-    return spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", `${codexExecutable()} app-server --config ${effortConfig}`], {
+    return spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", [codexExecutable(), ...args].join(" ")], {
       stdio: ["pipe", "pipe", "pipe"],
       env: process.env,
       windowsHide: true,
     });
   }
-  return spawn(codexExecutable(), ["app-server", "--config", effortConfig], {
+  return spawn(codexExecutable(), args, {
     stdio: ["pipe", "pipe", "pipe"],
     env: process.env,
     windowsHide: true,
@@ -382,7 +394,7 @@ async function* untilCancelled(source: AsyncIterable<RpcMessage>, signal?: Abort
  */
 export async function* runCodexAppServerTurn(
   input: CodexTurnInput,
-  peerFactory: () => Promise<RpcPeer> = makeCodexRpcPeer,
+  peerFactory: () => Promise<RpcPeer> = () => makeCodexRpcPeer(() => defaultSpawnCodex(input.avatarWorker === true)),
 ): AsyncIterable<CodexTurnEvent> {
   const signal = input.signal;
   if (signal?.aborted) return;
@@ -432,7 +444,7 @@ export async function* runCodexAppServerTurn(
     const threadWorkspace = codexThreadWorkspace(input.workspace, tmpdir());
     // app-server 동적 도구는 한 RPC 안에서 즉시 결과를 돌려줘야 한다. 승인 필요 도구는 제외한다.
     // processing metadata가 있는 도구는 ChatTurnHandler의 executeTool callback이 승인/공개한 뒤 실행한다.
-    const dynamicTools = (input.tools ?? [])
+    const dynamicTools = (input.avatarWorker ? [] : input.tools ?? [])
       // continue_speaking은 ChatTurnHandler가 인용 검증/상태 전이를 소유하는 내부 제어 도구다.
       // app-server 안에서 선실행하면 그 검증을 우회하므로 외부 executor 도구만 native 실행한다.
       .filter((tool) => tool.name !== "continue_speaking" && (tool.tier === undefined || tool.tier === "none"))
@@ -451,11 +463,13 @@ export async function* runCodexAppServerTurn(
       approvalPolicy: "never",
       sandbox: threadWorkspace.sandbox,
       ephemeral: true,
+      ...(input.avatarWorker ? { config: { mcp_servers: {} } } : {}),
       ...(dynamicTools.length ? { dynamicTools } : {}),
       ...(input.systemPrompt ? { baseInstructions: input.systemPrompt } : {}),
-    }) as { thread?: { id?: string } };
+    }) as { thread?: { id?: string }; model?: string };
     threadId = started.thread?.id ?? "";
     if (!threadId) throw new Error("Codex app-server returned no thread id");
+    if (typeof started.model === "string") input.onModel?.(started.model);
     const turn = await startupRPC("turn/start", {
       threadId,
       input: [

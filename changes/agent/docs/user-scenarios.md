@@ -1,5 +1,11 @@
-<!-- Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0 -->
+<!-- Naia Personal · Modified 2026-12-28 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0 -->
 # User Scenarios (P01) + Test Coverage Map
+
+## UC-AGENT-RECOVERY-ORDER · 늦게 끝난 작업 다시 보기
+
+오래 걸린 첫 작업이 끝날 때까지 다른 아바타가 짧은 일을 32건 이상 마쳤다. 화면 연결이 잠시 끊겨 첫 작업의 마지막 알림을 받지 못했어도, 사용자가 돌아오면 방금 끝난 첫 작업을 다시 조회할 수 있어야 한다. 지시를 다시 전송하지 않는다.
+
+검사 매핑 · `grpc-stream-ownership.contract.test.ts`의 채팅과 상태 조회로 종료 시각이 같은 경우, 오래된 종료 기록만 제외되는지, 진행 중인 다른 작업과 오류·중단 상태를 확인한다.
 
 UC-LOCAL-FACT · 한 작업공간에서 기억 A를 삭제하고 새 대화를 저장한 뒤 에이전트를 닫고 열어도 B만 남는다. 다른 작업공간이나 확인이 없는 요청은 거절한다. 개인용 progress-rpc.cjs에서 가상 저장소와 함께 검증한다.
 

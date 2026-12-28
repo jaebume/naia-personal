@@ -1,20 +1,20 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
 import { type NvaManifest, defaultClipOf, findPrebakedSpeech } from "../nva";
+import type { EmotionName } from "../vrm/expression";
 import type {
 	AvatarPlaybackOptions,
 	AvatarSpeechRenderer,
 } from "./avatar-renderer";
-import { NvaChromakeyGL } from "./nva-chromakey-gl";
-import { PortraitFace, portraitRig } from "./portrait-face";
-import { bustNames } from "./gnm-model";
 import type { GnmBust } from "./gnm-bust";
-import type { EmotionName } from "../vrm/expression";
+import { bustNames } from "./gnm-model";
+import { NvaChromakeyGL } from "./nva-chromakey-gl";
 import {
 	type MotionSpec,
 	drawWithMotion,
 	parseMotionSpec,
 	resolveChestY,
 } from "./nva-procedural-motion";
+import { PortraitFace, portraitRig } from "./portrait-face";
 
 interface Config {
 	manifest: NvaManifest;
@@ -23,6 +23,8 @@ interface Config {
 	onSpeaking?: (speaking: boolean) => void;
 	emotion?: () => EmotionName;
 	voiceLevel?: () => number | null;
+	room?: boolean;
+	onRoomFrame?: (ready: boolean) => void;
 }
 
 /** contain-fit draw rect (source aspect preserved, letterboxed within target). */
@@ -71,6 +73,11 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 	private tail = Promise.resolve();
 	private raf = 0;
 	private running = false;
+	private editingRoom = false;
+	private painted = false;
+	private loadingBust = false;
+	private idleFailed = false;
+	private roomLoop: HTMLVideoElement | null = null;
 	private face?: PortraitFace;
 	private bust?: GnmBust;
 
@@ -88,13 +95,70 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 		this.mountedVideo = video;
 		this.canvas = canvas;
 		this.ctx = canvas.getContext("2d", { alpha: true });
+		if (this.config.room && !this.ctx) {
+			this.config.onRoomFrame?.(false);
+			return;
+		}
 		const model = bustNames.get(this.config.manifest.meta?.name ?? "");
 		if (this.face && model) void this.loadBust(canvas, model);
 		void this.playIdle();
-		this.startDrawLoop();
+		if (this.config.room) {
+			document.addEventListener("visibilitychange", this.syncRoom);
+			this.syncRoom();
+		} else this.startDrawLoop();
 	}
 
+	// Keep the last composite in place as a guide behind the furniture.
+	// Opening the editor directly still needs one frame before it can sleep.
+	setRoomEditing(editing: boolean) {
+		this.editingRoom = editing;
+		this.syncRoom();
+	}
+
+	private get roomAsleep() {
+		return (
+			this.config.room &&
+			(document.hidden || (this.editingRoom && this.painted))
+		);
+	}
+
+	private readonly syncRoom = () => {
+		if (!this.config.room || !this.canvas || this.disposed) return;
+		if (this.roomAsleep) {
+			this.running = false;
+			if (this.raf) cancelAnimationFrame(this.raf);
+			this.raf = 0;
+			this.roomLoop?.pause();
+		} else if (!this.running) {
+			void this.roomLoop?.play().catch(() => {});
+			this.startDrawLoop();
+		}
+	};
+
+	// Don't poll a blank canvas at the refresh rate of the display. Either
+	// asset can supply the first image, even if the other one failed.
+	private readonly wakeForFrame = () => {
+		if (this.config.room && !this.disposed && !this.painted && !this.roomAsleep)
+			this.startDrawLoop();
+	};
+	private markPainted() {
+		if (this.painted) return;
+		this.painted = true;
+		this.config.onRoomFrame?.(true);
+	}
+	private checkRoomAssets() {
+		if (
+			this.config.room &&
+			!this.disposed &&
+			!this.painted &&
+			this.idleFailed &&
+			!this.bust &&
+			!this.loadingBust
+		)
+			this.config.onRoomFrame?.(false);
+	}
 	private async loadBust(canvas: HTMLCanvasElement, model: string) {
+		this.loadingBust = true;
 		try {
 			const [{ makeBust }, url] = await Promise.all([
 				import("./gnm-bust"),
@@ -112,8 +176,12 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 			}
 			this.bust = bust;
 			canvas.dataset.gnm = "ready";
+			this.wakeForFrame();
 		} catch {
 			if (!this.disposed) canvas.dataset.gnm = "fallback";
+		} finally {
+			this.loadingBust = false;
+			this.checkRoomAssets();
 		}
 	}
 
@@ -190,7 +258,7 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 				this.config.manifest.animations.talking?.clip ??
 				this.config.manifest.animations.speak?.clip ??
 				defaultClipOf(this.config.manifest).video;
-			void this.playClip(clip, true, true);
+			void this.playClip(clip, true, true).catch(() => {});
 		} else {
 			void this.playIdle();
 		}
@@ -204,14 +272,22 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 	): Promise<void> {
 		if (!this.video || !this.mountedVideo)
 			throw new Error("NVA video is not mounted");
+		const generation = this.generation;
+		const url = await this.config.resolveAssetUrl(path);
+		if (this.disposed || !this.mountedVideo)
+			throw new Error("NVA renderer stopped");
+		if (
+			this.config.room &&
+			loop &&
+			!this.face &&
+			generation !== this.generation
+		)
+			return;
 		this.currentKeyColor =
 			this.config.manifest.chroma_key ??
 			(canCarryAlpha(path)
 				? undefined
 				: this.config.manifest.background?.color);
-		const url = await this.config.resolveAssetUrl(path);
-		if (this.disposed || !this.mountedVideo)
-			throw new Error("NVA renderer stopped");
 		const video = this.videoForClip(url);
 		if (this.video !== video) {
 			this.video.pause();
@@ -220,11 +296,18 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 		video.loop = loop;
 		video.muted = muted;
 		video.currentTime = 0;
+		const still = !!this.face && path === "clips/portrait.webm";
+		// Only muted looping visuals belong to the stage. Never resume a
+		// one-shot speech clip or a single-frame portrait on visibility changes.
+		this.roomLoop = this.config.room && loop && muted && !still ? video : null;
 		if (loop) {
+			if (this.roomLoop && this.roomAsleep) return;
 			await video.play();
+			// Some webviews can begin playback without firing loadeddata.
+			if (video.readyState >= 2) this.wakeForFrame();
 			// The five calibrated portraits use a single still. Animate the rig,
 			// and leave full-motion video clips playing normally.
-			if (this.face && path === "clips/portrait.webm") video.pause();
+			if (still) video.pause();
 			return;
 		}
 		await new Promise<void>((resolve, reject) => {
@@ -262,6 +345,8 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 			video.style.cssText = mounted.style.cssText;
 			mounted.parentNode?.insertBefore(video, mounted.nextSibling);
 		}
+		if (this.config.room)
+			video.addEventListener("loadeddata", this.wakeForFrame);
 		video.src = url;
 		video.dataset.naiaClipUrl = url;
 		this.clipVideos.set(url, video);
@@ -274,7 +359,10 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 			defaultClipOf(this.config.manifest).video,
 			true,
 			true,
-		).catch(() => {});
+		).catch(() => {
+			this.idleFailed = true;
+			this.checkRoomAssets();
+		});
 	}
 
 	private ensureOffscreen(
@@ -305,9 +393,22 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 		const motionPreference = window.matchMedia?.(
 			"(prefers-reduced-motion: reduce)",
 		);
-		let lastStill = -Infinity;
+		let lastStill = Number.NEGATIVE_INFINITY;
+		let lastRoomFrame = Number.NEGATIVE_INFINITY;
 		const draw = () => {
 			if (!this.running) return;
+			if (this.config.room) {
+				if (this.roomAsleep) {
+					this.syncRoom();
+					return;
+				}
+				const now = performance.now();
+				if (now - lastRoomFrame < 48) {
+					this.raf = requestAnimationFrame(draw);
+					return;
+				}
+				lastRoomFrame = now;
+			}
 			const video = this.video;
 			const canvas = this.canvas;
 			const ctx = this.ctx;
@@ -323,12 +424,14 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 						false,
 						motionPreference?.matches ?? false,
 					);
+					this.markPainted();
 					this.raf = requestAnimationFrame(draw);
 					return;
 				} catch {
 					this.bust.dispose();
 					this.bust = undefined;
 					canvas.dataset.gnm = "fallback";
+					this.checkRoomAssets();
 				}
 			}
 			if (
@@ -393,7 +496,6 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 						this.config.emotion?.() ?? "neutral",
 						this.face.speaking ? (this.config.voiceLevel?.() ?? null) : null,
 					);
-
 					if (offscreen) {
 						drawWithMotion(
 							ctx,
@@ -403,7 +505,13 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 							performance.now(),
 						);
 					}
+					this.markPainted();
 				}
+			}
+			if (this.config.room && !this.painted) {
+				this.raf = 0;
+				this.running = false;
+				return;
 			}
 			this.raf = requestAnimationFrame(draw);
 		};
@@ -419,6 +527,9 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 
 	stop(): void {
 		this.disposed = true;
+		if (this.config.room)
+			document.removeEventListener("visibilitychange", this.syncRoom);
+		this.roomLoop = null;
 		this.running = false;
 		this.bust?.dispose();
 		this.bust = undefined;
@@ -431,6 +542,8 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 		this.offscreenCtx = null;
 		this.interrupt();
 		for (const v of this.clipVideos.values()) {
+			if (this.config.room)
+				v.removeEventListener("loadeddata", this.wakeForFrame);
 			v.pause();
 			if (v !== this.mountedVideo) v.remove();
 		}

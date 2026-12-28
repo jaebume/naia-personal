@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-27 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
 // ── new-naia 이식 코어 결선 (UC1 텍스트 대화) ──
 // VITE_NAIA_NEW_CORE=1 일 때 sendChatMessage/cancelChat 가 새 core(hexagonal os core)를 경유.
 // 미설정 시 기존 경로 그대로(voice/tts/gateway 등 보존) — 비파괴·지속가능.
@@ -240,8 +240,10 @@ const RESPONSE_TIMEOUT_MS = 120_000; // Safety: clean up listener if no finish/e
 
 export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 	if (opts.signal?.aborted) return;
+	// Room conversations are independently monitored. Never replace the main chat's single task.
+	const room = opts.sessionId?.startsWith("avatar-") === true;
 	// new-naia 코어 경유(UC1 텍스트). voice/tts/route 는 미지원(UC2 후속) — 기존 경로가 담당.
-	if (isNewCore()) {
+	if (!room && isNewCore()) {
 		return coreChat().sendChatMessage({
 			message: opts.message,
 			...(opts.attachments !== undefined
@@ -355,6 +357,7 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 	const deliver=(chunk:AgentResponseChunk)=>{
 		if(chunk.type==="error"||chunk.type==="finish"){
 			clearTimeout(timeoutId);
+			opts.signal?.removeEventListener("abort", unlisten);
 			unlisten();
 		}
 		onChunk(chunk);
@@ -378,8 +381,9 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 		unlisten();
 		return;
 	}
-	monitor=monitorTask(requestId,deliver);
-	if(!monitor)timeoutId = setTimeout(() => {
+	if(room) opts.signal?.addEventListener("abort", unlisten, {once:true});
+	else monitor=monitorTask(requestId,deliver);
+	if(!room&&!monitor)timeoutId = setTimeout(() => {
 		unlisten();
 		onChunk({ type: "error", requestId, message: "Agent response timeout" });
 	}, RESPONSE_TIMEOUT_MS);
@@ -393,6 +397,7 @@ export async function sendChatMessage(opts: SendChatOptions): Promise<void> {
 		});
 	} catch (err) {
 		monitor?.({type:"error",requestId,message:"전송 실패"});
+		opts.signal?.removeEventListener("abort", unlisten);
 		clearTimeout(timeoutId);
 		unlisten();
 		Logger.warn(

@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { getAdkPath, toLocalBlobUrl } from "../lib/adk-store";
@@ -7,24 +7,28 @@ import {
 	registerCameraActions,
 } from "../lib/avatar/camera-actions";
 import { PrebakedAvatarRenderer } from "../lib/avatar/prebaked-renderer";
-import { readPortraitLevel } from "../lib/voice/audio-queue";
 import { getLocale, t } from "../lib/i18n";
-import {
-	UI_PREFERENCE_KEYS,
-	patchUiPreferences,
-	useUiPreference,
-} from "../lib/ui-preferences";
 import {
 	type NvaManifest,
 	isPrebakedNvaManifest,
 	parseNvaManifest,
 	resolveNvaAssetPath,
 } from "../lib/nva";
+import {
+	UI_PREFERENCE_KEYS,
+	patchUiPreferences,
+	useUiPreference,
+} from "../lib/ui-preferences";
+import { readPortraitLevel } from "../lib/voice/audio-queue";
 import { useAvatarStore } from "../stores/avatar";
 import { useCascadeAvatarStore } from "../stores/cascade-avatar";
 
 interface VideoAvatarCanvasProps {
 	nvaModel?: string;
+	roomMood?: "neutral" | "think" | "happy" | "sad";
+	roomTalking?: boolean;
+	roomEditing?: boolean;
+	onRoomIssue?: (model: string, failed: boolean) => void;
 }
 type Mode = "loading" | "prebaked" | "error";
 interface NvaPan {
@@ -42,9 +46,19 @@ const VIDEO_STYLE = {
 };
 
 /** GPU 없는 pre-baked NVA player. retired server-side avatar/cascade를 시작하지 않는다. */
-export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
+export function VideoAvatarCanvas({
+	nvaModel,
+	roomMood,
+	roomTalking,
+	roomEditing,
+	onRoomIssue,
+}: VideoAvatarCanvasProps) {
+	const room = roomMood !== undefined;
+	const mood = useRef(roomMood);
+	mood.current = roomMood;
 	const setLoaded = useAvatarStore((state) => state.setLoaded);
 	const [mode, setMode] = useState<Mode>("loading");
+	const [slow, setSlow] = useState(false);
 	const [error, setError] = useState("");
 	const [manifest, setManifest] = useState<NvaManifest | null>(null);
 	const [bundleDir, setBundleDir] = useState("");
@@ -61,6 +75,38 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 	panRef.current = pan;
 
 	useEffect(() => {
+		if (room && nvaModel) onRoomIssue?.(nvaModel, mode === "error");
+	}, [room, nvaModel, mode, onRoomIssue]);
+
+	useEffect(() => {
+		if (!room || mode !== "loading" || !nvaModel) return;
+		// Short loads need no notice. A hidden window may not get a frame
+		// until it is visible again, so do not time it out in the background.
+		let delay: number;
+		let deadline: number;
+		function clear() {
+			window.clearTimeout(delay);
+			window.clearTimeout(deadline);
+		}
+		function waitForPaint() {
+			clear();
+			setSlow(false);
+			if (document.hidden) return;
+			delay = window.setTimeout(() => setSlow(true), 400);
+			deadline = window.setTimeout(() => {
+				setMode((prev) => (prev === "loading" ? "error" : prev));
+			}, 12000);
+		}
+		waitForPaint();
+		document.addEventListener("visibilitychange", waitForPaint);
+		return () => {
+			clear();
+			document.removeEventListener("visibilitychange", waitForPaint);
+		};
+	}, [room, mode, nvaModel]);
+
+	useEffect(() => {
+		if (room) return;
 		registerCameraActions({
 			rotate: (dx) => currentRenderer.current?.turn(dx),
 			pan: (dx, dy) =>
@@ -76,20 +122,23 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 				}),
 		});
 		return () => clearCameraActions();
-	}, []);
+	}, [room]);
 
 	useEffect(() => {
 		let disposed = false;
 		setMode("loading");
 		setError("");
 		setManifest(null);
-		setLoaded(false);
-		useCascadeAvatarStore.getState().setNvaLoadError(null);
+		if (!room) {
+			setLoaded(false);
+			useCascadeAvatarStore.getState().setNvaLoadError(null);
+		}
 		const adkPath = getAdkPath();
 		if (!adkPath || !nvaModel) {
 			setError("missing-nva-model");
 			setMode("error");
-			useCascadeAvatarStore.getState().setNvaLoadError("missing-nva-model");
+			if (!room)
+				useCascadeAvatarStore.getState().setNvaLoadError("missing-nva-model");
 			return;
 		}
 		const bundleName =
@@ -116,20 +165,22 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 			})
 			.catch((cause) => {
 				if (!disposed) {
-					setError(String(cause));
+					setError(room ? "avatar-unavailable" : String(cause));
 					setMode("error");
-					useCascadeAvatarStore.getState().setNvaLoadError(String(cause));
+					if (!room)
+						useCascadeAvatarStore.getState().setNvaLoadError(String(cause));
 				}
 			});
 		return () => {
 			disposed = true;
 		};
-	}, [nvaModel, setLoaded]);
+	}, [nvaModel, setLoaded, room]);
 
 	useEffect(() => {
 		if (!video || !canvas || !manifest || !bundleDir) return;
-		canvas.width = manifest.canvas.width;
-		canvas.height = manifest.canvas.height;
+		const ratio = room ? Math.min(1, 680 / manifest.canvas.height) : 1;
+		canvas.width = Math.round(manifest.canvas.width * ratio);
+		canvas.height = Math.round(manifest.canvas.height * ratio);
 		const urls = new Map<string, string>();
 		let released = false;
 		const renderer = new PrebakedAvatarRenderer({
@@ -141,24 +192,36 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 				const url = await toLocalBlobUrl(
 					resolveNvaAssetPath(bundleDir, relativePath),
 				);
-				if (released || urls.has(relativePath)) {
+				const existing = urls.get(relativePath);
+				if (released || existing !== undefined) {
 					if (url.startsWith("blob:")) URL.revokeObjectURL(url);
-					if (released) throw new Error("Avatar unloaded");
-					return urls.get(relativePath)!;
+					if (released || existing === undefined)
+						throw new Error("Avatar unloaded");
+					return existing;
 				}
 				urls.set(relativePath, url);
 				return url;
 			},
-			onSpeaking: (speaking) => useAvatarStore.getState().setSpeaking(speaking),
-			emotion: () => useAvatarStore.getState().currentEmotion,
-			voiceLevel: readPortraitLevel,
+			onSpeaking: (speaking) => {
+				if (!room) useAvatarStore.getState().setSpeaking(speaking);
+			},
+			emotion: () => mood.current ?? useAvatarStore.getState().currentEmotion,
+			voiceLevel: room ? () => null : readPortraitLevel,
+			onRoomFrame: room
+				? (ready) => {
+						if (!released) setMode(ready ? "prebaked" : "error");
+					}
+				: undefined,
+			room,
 		});
 		currentRenderer.current = renderer;
 		renderer.start(video, canvas);
-		useCascadeAvatarStore.getState().setRenderer(renderer);
-		useCascadeAvatarStore.getState().setNvaLoadError(null);
-		setMode("prebaked");
-		setLoaded(true);
+		if (!room) {
+			useCascadeAvatarStore.getState().setRenderer(renderer);
+			useCascadeAvatarStore.getState().setNvaLoadError(null);
+			setMode("prebaked");
+			setLoaded(true);
+		}
 		return () => {
 			released = true;
 			currentRenderer.current = null;
@@ -168,7 +231,17 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 			for (const url of urls.values())
 				if (url.startsWith("blob:")) URL.revokeObjectURL(url);
 		};
-	}, [video, canvas, manifest, bundleDir, setLoaded]);
+	}, [video, canvas, manifest, bundleDir, setLoaded, room]);
+
+	useEffect(() => {
+		if (room && mode === "prebaked")
+			currentRenderer.current?.setRoomEditing(!!roomEditing);
+	}, [room, mode, roomEditing]);
+
+	useEffect(() => {
+		if (room && mode === "prebaked")
+			currentRenderer.current?.setSpeakingVisual(!!roomTalking);
+	}, [room, mode, roomTalking]);
 
 	return (
 		<div
@@ -203,9 +276,23 @@ export function VideoAvatarCanvas({ nvaModel }: VideoAvatarCanvasProps) {
 			<canvas
 				ref={setCanvas}
 				data-video-avatar-prebaked
-				style={{ ...VIDEO_STYLE, transform: videoTransform(pan) }}
+				style={
+					room
+						? {
+								width: "100%",
+								height: "100%",
+								objectFit: "contain",
+								objectPosition: "center bottom",
+							}
+						: { ...VIDEO_STYLE, transform: videoTransform(pan) }
+				}
 			/>
-			{mode !== "prebaked" && (
+			{room && (mode === "error" || (mode === "loading" && slow)) && (
+				<output data-video-avatar-status={mode} aria-live="polite">
+					{mode === "loading" ? "준비 중" : "표시 실패"}
+				</output>
+			)}
+			{!room && mode !== "prebaked" && (
 				<output data-video-avatar-status={mode} aria-live="polite">
 					{mode === "loading"
 						? t("avatar.videoLoading")

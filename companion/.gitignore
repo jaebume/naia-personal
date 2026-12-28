@@ -45,6 +45,8 @@
 !/mobile/progress-check.cjs
 !/mobile/progress.go
 !/mobile/progress_test.go
+!/mobile/reading-check.cjs
+!/mobile/resume-check.cjs
 !/mobile/repair_test.go
 !/mobile/style.css
 !/mobile/voice.go

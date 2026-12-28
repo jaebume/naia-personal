@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
+// Naia Personal · Modified 2026-12-27 from Nextain naia-agent at 53f0d887132cb31df2ea079a236945e10912a7f1 · Apache-2.0
 // ports — UC1 agent(brain) (계약 §B.2) + UC5 도구(§B.2). domain 만 의존.
 import type {
   ProviderConfig, ChatMessage, ProviderChunk, AgentEmit, AgentRequest, ToolSpec, ToolCall,
@@ -18,6 +18,9 @@ export interface ProviderChatOpts {
   readonly onNativeAction?: () => void;
   /** A false turn-level choice must also narrow the provider's own write grant. */
   readonly toolsEnabled?: boolean;
+  /** Independent desktop avatar. Never inherit private memory or device integrations. */
+  readonly avatarWorker?: boolean;
+  readonly onModel?: (model: string) => void;
   readonly tools?: readonly ToolSpec[]; // UC5 — LLM 에 전달할 도구 사양(미지원 provider 는 무시)
   /** Provider-native 도구 호출(app-server 등)이 응답을 계속하려면 즉시 실행 결과가 필요할 때 사용한다.
    *  provider는 자신이 실제로 광고한 자동승인 도구만 호출해야 하며, handled chunk로 실행 사실을 알린다. */

@@ -1,11 +1,12 @@
-// Naia Personal · Modified 2026-12-26 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
+// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at ebbcc67bebbec949851de6be52f9e31377b19d04 · Apache-2.0
 import type {
 	Dispatch,
 	MutableRefObject,
 	PointerEvent,
 	SetStateAction,
 } from "react";
-import { Suspense, lazy, useMemo, useRef } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+const HouseRoom = lazy(() => import("./house/HouseRoom"));
 import { getBridgeForApp } from "../lib/active-bridge";
 import type { Announcement } from "../lib/announcements";
 import { appRegistry, shouldMountKeepAliveApp } from "../lib/app-registry";
@@ -147,6 +148,19 @@ export function AppMainContent(props: AppMainContentProps) {
 		updateInfo,
 	} = props;
 	const activeAppDescriptor = activeApp ? appRegistry.get(activeApp) : null;
+	const [house, setHouse] = useState<"visit" | "edit" | "closed" | null>(null);
+	const [working, setWorking] = useState(0);
+	const [houseHistoryIssue, setHouseHistoryIssue] = useState(false);
+	const [houseDecorIssue, setHouseDecorIssue] = useState(false);
+	// Keep the sole composer and its deployment guard alive while it owns
+	// unsent work. An empty, hidden chat still releases its resources.
+	const [keepChat, setKeepChat] = useState(false);
+	const inHouse = !showOnboarding && (house === "visit" || house === "edit");
+	useEffect(() => {
+		const decorate = () => setHouse("edit");
+		window.addEventListener("naia-house-decorate", decorate);
+		return () => window.removeEventListener("naia-house-decorate", decorate);
+	}, []);
 	const CenterComponent = activeAppDescriptor?.center ?? null;
 	const chatVariant: "rail" | "floating" =
 		chatModeOverride === "workspace" ? "rail" : "floating";
@@ -177,7 +191,18 @@ export function AppMainContent(props: AppMainContentProps) {
 				appVisible={naiaVisible}
 				onToggleApp={toggleNaia}
 				title={appTitle}
+				onHouse={showOnboarding || showSplash ? undefined : () => setHouse(inHouse ? "closed" : "visit")}
+				houseOpen={inHouse}
+				houseBusy={working}
+				houseHistoryIssue={!inHouse && houseHistoryIssue}
+				houseDecorIssue={!inHouse && houseDecorIssue}
 			/>
+			{house && !showOnboarding && (
+				<ErrorBoundary scope="HouseRoom"><Suspense fallback={null}>
+					<HouseRoom mode={house} setMode={setHouse} onWorking={setWorking} nvaModel={nvaModel}
+						onHistoryIssue={setHouseHistoryIssue} onDecorIssue={setHouseDecorIssue} />
+				</Suspense></ErrorBoundary>
+			)}
 			{configSaveError && (
 				<div role="alert" className="app-bar__remove-error">
 					{configSaveError}
@@ -228,9 +253,9 @@ export function AppMainContent(props: AppMainContentProps) {
 					title="작업영역 경계 드래그"
 				/>
 			)}
-			{naiaVisible && (
+			{(naiaVisible || keepChat) && (
 				<>
-					{!import.meta.env.VITE_NAIA_E2E_NO_AVATAR && (
+					{naiaVisible && !inHouse && !import.meta.env.VITE_NAIA_E2E_NO_AVATAR && (
 						<div className="avatar-canvas-layer">
 							<Suspense fallback={null}>
 								{avatarProvider === "naia-video-avatar" ? (
@@ -243,8 +268,10 @@ export function AppMainContent(props: AppMainContentProps) {
 							</Suspense>
 						</div>
 					)}
-					<div className="naia-overlay">
-						<AiControlBar />
+					<div className="naia-overlay"
+						style={naiaVisible ? undefined : { display: "none" }}
+						ref={el=>{if(el)el.inert=inHouse || !naiaVisible}}>
+						{naiaVisible && <AiControlBar />}
 						<Suspense fallback={null}>
 						<FloatingChat
 							enabled={uiMode === "app"}
@@ -317,7 +344,11 @@ export function AppMainContent(props: AppMainContentProps) {
 										: undefined
 								}
 							>
-								<DeferredChatArea variant={chatVariant} />
+								<DeferredChatArea
+									variant={chatVariant}
+									panelVisible={naiaVisible}
+									onRetain={setKeepChat}
+								/>
 							</div>
 						</FloatingChat>
 						</Suspense>
@@ -337,6 +368,7 @@ export function AppMainContent(props: AppMainContentProps) {
 			)}
 			<div
 				className="app-layout"
+				ref={el=>{if(el)el.inert=inHouse}}
 				style={{
 					left: showOnboarding
 						? 0

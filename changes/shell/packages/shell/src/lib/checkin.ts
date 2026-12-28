@@ -4,6 +4,88 @@ import type { ChatMessage } from "./types";
 export interface SharedStatus {
  at:number; size:number; mobile:string; mobileBusy:boolean; last:number; target:string; phoneWorking?:number;
 }
+
+export const houseQuietMs = 3 * 60000;
+const houseGapMs = 30 * 60000;
+
+// One arbiter per workspace. Only the existing bridge reads phone presence.
+// The house owns any job data and unregisters its callback when unavailable.
+export class IdlePrompts {
+	private lastCheckin = 0;
+	private phoneBusyAt = 0;
+	private observedAt = 0;
+	private posting = false;
+	private offer?: () => boolean;
+	private lastIdea = 0;
+
+	constructor(private readonly storageKey: string) {
+		try {
+			const at = Number(localStorage.getItem(storageKey));
+			if (at > 0 && at <= Date.now()) this.lastIdea = at;
+		} catch {}
+	}
+
+	observe(status: SharedStatus) {
+		this.observedAt = status.at;
+		this.lastCheckin = Math.max(this.lastCheckin, status.last);
+		if (status.mobileBusy || status.phoneWorking) this.phoneBusyAt = status.at;
+	}
+
+	lastPrompt(previous: number) {
+		return Math.max(previous, this.lastCheckin, this.lastIdea);
+	}
+
+	maySuggest(now: number) {
+		return !this.posting && now - this.phoneBusyAt >= houseQuietMs &&
+			now - this.lastCheckin >= houseGapMs && now - this.lastIdea >= houseGapMs;
+	}
+
+	recordIdea(now: number) {
+		this.lastIdea = now;
+		try {
+			localStorage.setItem(this.storageKey, String(now));
+		} catch {}
+	}
+
+	mayVoiceIdea(now: number) {
+		// Require a fresh bridge response before playback, even after synthesis.
+		return !this.posting && this.observedAt > 0 && now >= this.observedAt &&
+			now - this.observedAt < 15000 && now - this.phoneBusyAt >= houseQuietMs &&
+			now - this.lastCheckin >= houseGapMs;
+	}
+
+	register(offer: () => boolean) {
+		this.offer = offer;
+		return () => {
+			if (this.offer === offer) this.offer = undefined;
+		};
+	}
+
+	async post(send: () => Promise<SharedStatus>) {
+		// Resolve simultaneous deadlines synchronously, before the native call.
+		if (this.posting || this.offer?.()) return;
+		this.posting = true;
+		try {
+			const saved = await send();
+			this.observe(saved);
+			this.lastCheckin = Math.max(this.lastCheckin, saved.at);
+			return saved;
+		} finally {
+			this.posting = false;
+		}
+	}
+}
+
+const byWorkspace = new Map<string, IdlePrompts>();
+export function idlePrompts(space: string) {
+	let prompts = byWorkspace.get(space);
+	if (!prompts) {
+		prompts = new IdlePrompts("naia.house.ideas/" + space + "/last");
+		byWorkspace.set(space, prompts);
+	}
+	return prompts;
+}
+
 export function checkinPlan(c: Partial<AppConfig> | null, now:number, idleFrom:number, last:number) {
  const off={enabled:false,due:false,next:0,hour:0};
  if(c?.proactiveSpeechProfile!=="personal_checkin" || c.proactiveSpeechPermitted!==true)return off;

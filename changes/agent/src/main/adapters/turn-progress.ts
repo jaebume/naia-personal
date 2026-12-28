@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { availableParallelism } from "node:os";
 import type { AgentEmit, ChatRequest } from "../domain/chat.js";
 
 type Status = "running" | "waiting" | "done" | "failed" | "stopped" | "unknown";
@@ -6,13 +7,32 @@ type Step = { id: string; label: string; state: Status; at: number };
 type Job = {
   id: string; start: number; at: number; state: Status; steps: Step[];
   key: string; build: boolean; answer: string; truncated: boolean;
+  avatar?: string;
 };
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 const taskID = /^req-\d+-[a-f0-9-]{36}$/i;
+const avatarID = /^avatar-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 export const progressPrefix = "naia.progress.";
 const isBuild = /(?:빌드|컴파일|(?:^|\s)(?:build|compile)\b)/i;
 export class TurnProgress {
   private jobs = new Map<string, Job>();
+  private readonly limit: number;
+  private readonly earlyCancels = new Map<string, number>();
+  constructor(parallelism = availableParallelism()) {
+    this.limit = Math.max(1, Math.min(4, Math.floor(parallelism) || 1));
+  }
+  avatarCapacity() {
+    let active = 0;
+    for (const j of this.jobs.values()) if (j.avatar && j.state === "running") active++;
+    return { limit: this.limit, active, available: this.limit - active };
+  }
+  // Shell dispatch spawns chat and cancel on separate RPCs. An immediate
+  // cancel may arrive before the chat. Retain only bounded, opaque request IDs.
+  noteCancel(id: string) {
+    if (!taskID.test(id) || this.jobs.has(id)) return;
+    if (this.earlyCancels.size >= 256) this.earlyCancels.delete(this.earlyCancels.keys().next().value!);
+    this.earlyCancels.set(id, Date.now() + 120_000);
+  }
   private expiry?: ReturnType<typeof setTimeout>;
   private scheduleExpiry() {
     if (this.expiry) clearTimeout(this.expiry);
@@ -33,9 +53,21 @@ export class TurnProgress {
     }
   }
   begin(req: ChatRequest) {
+    const avatar = req.sessionId?.startsWith("avatar-") ? req.sessionId : undefined;
+    if (avatar && (!avatarID.test(avatar) || !taskID.test(req.requestId) || req.activityResume ||
+        req.channel?.kind === "discord" || req.providerSession?.mode === "resume")) {
+      return "아바타 작업의 세션 또는 요청 번호가 올바르지 않습니다.";
+    }
     if (!taskID.test(req.requestId)) return;
     this.prune();
     if (this.jobs.has(req.requestId)) return "이미 접수한 요청입니다. 기존 작업을 조회해 주세요.";
+    if (avatar) {
+      if ((this.earlyCancels.get(req.requestId) ?? 0) > Date.now()) return "cancelled";
+      for (const j of this.jobs.values()) {
+        if (j.state === "running" && j.avatar === avatar) return "이 아바타가 이미 작업 중입니다.";
+      }
+      if (!this.avatarCapacity().available) return `아바타 동시 작업은 최대 ${this.limit}개입니다.`;
+    }
     const m = [...req.messages].reverse().find(m=>m.role==="user");
     const text = m?.content.trim().replace(/\s+/g," ") ?? "";
     const key = digest(JSON.stringify([req.sessionId,text,m?.inlineImages,m?.attachedDocument]));
@@ -46,7 +78,7 @@ export class TurnProgress {
       if (build && (j.build || j.steps.some(s=>s.label==="빌드" && s.state==="running"))) return "다른 빌드가 진행 중입니다.";
     }
     const now = Date.now();
-    this.jobs.set(req.requestId,{id:req.requestId,start:now,at:now,state:"running",steps:[],key,build,answer:"",truncated:false});
+    this.jobs.set(req.requestId,{id:req.requestId,start:now,at:now,state:"running",steps:[],key,build,avatar,answer:"",truncated:false});
     return;
   }
   record(id: string,e: AgentEmit) {
@@ -76,6 +108,10 @@ export class TurnProgress {
     } else if (e.kind==="finish" || e.kind==="error") {
       j.state=e.kind==="finish"?"done":e.message==="cancelled"?"stopped":"failed";
       for (const s of j.steps) if (s.state==="running"||s.state==="waiting") s.state=j.state==="stopped"?"stopped":"unknown";
+      // prune walks the map backwards. Keep the newest 32 by completion,
+      // including late finishes and jobs that share the same millisecond.
+      this.jobs.delete(id);
+      this.jobs.set(id, j);
       this.prune();
       this.scheduleExpiry();
     }
