@@ -26,6 +26,8 @@ type housePiece struct {
 }
 
 type houseRoom struct {
+	Space       string       `json:"space"`
+	Other       *houseRoom   `json:"other,omitempty"`
 	Light       string       `json:"light"`
 	FollowClock *bool        `json:"followClock,omitempty"`
 	Items       []housePiece `json:"items"`
@@ -42,37 +44,54 @@ type houseView struct {
 // Never return the snapshot JSON, app settings, jobs or storage keys.
 func publicRoom(data json.RawMessage) *houseRoom {
 	var room houseRoom
-	if json.Unmarshal(data, &room) != nil || room.Items == nil || len(room.Items) > 28 {
+	if json.Unmarshal(data, &room) != nil || !validateLayout(&room) {
 		return nil
+	}
+	if room.Other != nil && (room.Other.Other != nil || !validateLayout(room.Other) || room.Other.Space == room.Space) {
+		room.Other = nil
+	}
+	return &room
+}
+
+func validateLayout(room *houseRoom) bool {
+	if room.Items == nil || len(room.Items) > 28 {
+		return false
+	}
+	if room.Space == "" {
+		room.Space = "hanok"
+	}
+	if room.Space != "office" && room.Space != "hanok" {
+		return false
 	}
 	switch room.Light {
 	case "day", "dusk", "night":
 	default:
-		return nil
+		return false
 	}
 	for i := range room.Items {
 		p := &room.Items[i]
 		if p.X <= 0 || p.X >= 100 || p.Scale < 60 || p.Scale > 150 {
-			return nil
+			return false
 		}
 		switch p.Kind {
 		case "lamp":
 			if p.Y < 18 || p.Y > 61 {
-				return nil
+				return false
 			}
 		case "desk", "tea", "cushion", "chest", "rug", "pine", "jar", "books", "screen",
-			"cat", "star", "peony", "treats", "rabbit", "tulips", "finch", "lotus":
+			"cat", "star", "peony", "treats", "rabbit", "tulips", "finch", "lotus",
+			"workstation", "files", "swivel", "armchair", "planter", "arcLamp", "espresso", "board", "aquarium", "player", "carpet":
 			if p.Y < 67 || p.Y > 99 {
-				return nil
+				return false
 			}
 		default:
-			return nil
+			return false
 		}
 		// Slot identities are internal to the editor. Restore in display order.
 		p.Slot = i
-		p.Unlit = p.Unlit && (p.Kind == "lamp" || p.Kind == "lotus")
+		p.Unlit = p.Unlit && (p.Kind == "lamp" || p.Kind == "lotus" || p.Kind == "workstation" || p.Kind == "arcLamp")
 	}
-	return &room
+	return true
 }
 
 func houseStill(dir *os.Root, id string) []byte {

@@ -1,4 +1,6 @@
 import { memo } from "react";
+import { studioFrames } from "./studio/StudioProps";
+import { Extras, extraObjects, type Extra } from "./studio/Extras";
 
 // Label, width (%), illustrated height in the 320-unit view box, default base (%).
 export const objects = {
@@ -20,6 +22,11 @@ export const objects = {
 	screen: ["산수 병풍", 28, 268, 73],
 	cat: ["낮잠 고양이", 12, 146, 88],
 	star: ["혼천의", 16, 290, 78],
+	workstation: ["작업 책상", 30, 252, 81],
+	swivel: ["회전의자", 13.5, 480, 86],
+	files: ["시계 수납장", 14, 400, 74],
+	armchair: ["가죽 안락의자", 17, 300, 84],
+	...extraObjects,
 } as const;
 export type Kind = keyof typeof objects;
 export const kinds = Object.keys(objects) as Kind[];
@@ -70,7 +77,36 @@ function Stand({ id }: { id: string }) {
 export const Furnishing = memo(function Furnishing({
 	kind,
 	id,
-}: { kind: Kind; id: string }) {
+	alternate = false,
+}: { kind: Kind; id: string; alternate?: boolean }) {
+	if (Object.prototype.hasOwnProperty.call(extraObjects, kind)) {
+		return (
+			<Extras kind={kind as Extra} id={id + "studio"} active={alternate} />
+		);
+	}
+	const frames = studioFrames(kind);
+	if (frames) {
+		const height = objects[kind][2];
+		return (
+			<svg viewBox={`0 0 320 ${height}`} width="100%" aria-hidden="true">
+				<g className="nh-art">
+					<ellipse
+						cx="160"
+						cy={height * 0.91}
+						rx="129"
+						ry={height * 0.055}
+						fill="#29121b"
+						opacity=".24"
+					/>
+					<image
+						href={(alternate && frames[1]) || frames[0]}
+						width="320"
+						height={height}
+					/>
+				</g>
+			</svg>
+		);
+	}
 	const paint = (name: string) => `url(#${id}${name})`;
 	const figure = () => {
 		switch (kind) {
@@ -103,10 +139,7 @@ export const Furnishing = memo(function Furnishing({
 							stroke="#572b24"
 							strokeWidth="4"
 						/>
-						<path
-							d="M51 145H272L243 168H79Z"
-							fill={`url(#${id}sheen)`}
-						/>
+						<path d="M51 145H272L243 168H79Z" fill={`url(#${id}sheen)`} />
 						<path d="M13 196H303M25 220H290" stroke="#e9b573" strokeWidth="3" />
 						<path
 							d="M48 199V218H272V199M110 199V218M209 199V218"
@@ -1118,13 +1151,7 @@ export const Furnishing = memo(function Furnishing({
 					<stop offset="0" stopColor="#fffceb" stopOpacity=".75" />
 					<stop offset=".45" stopColor="#fffceb" stopOpacity="0" />
 				</radialGradient>
-				<filter
-					id={`${id}aoBlur`}
-					x="-60%"
-					y="-60%"
-					width="220%"
-					height="220%"
-				>
+				<filter id={`${id}aoBlur`} x="-60%" y="-60%" width="220%" height="220%">
 					<feGaussianBlur stdDeviation="4.5" />
 				</filter>
 			</defs>

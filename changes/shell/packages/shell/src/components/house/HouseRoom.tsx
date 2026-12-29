@@ -13,6 +13,7 @@ import { VideoAvatarCanvas } from "../VideoAvatarCanvas";
 import { HistoryReader, type ReadingMark } from "./HistoryReader";
 import { HouseIdeas } from "./HouseIdeas";
 import { HouseInterior, type PendingDecor } from "./HouseInterior";
+import { useRoomSpace } from "./room-space";
 import { useHouseVisit, VisitProps } from "./HouseVisit";
 import { HouseUpdate } from "./HouseUpdate";
 import { useHouseBackground } from "./scene";
@@ -301,6 +302,7 @@ function Room({
 		editing = mode === "edit";
 	const pinned = useHouseBackground();
 	const atHome = pinned || mode === "visit" || editing;
+	const space = useRoomSpace();
 	useEffect(() => {
 		if (mode === "invite") {
 			setPanel("invite");
@@ -662,7 +664,7 @@ function Room({
 						대화로
 					</button>
 					<div className="house-location">
-						<b>{atHome ? "나이아의 집" : "함께 작업"}</b>
+						<b>{atHome ? (space === "office" ? "현대식 사무실" : "나이아의 집") : "함께 작업"}</b>
 						<small>
 							{count
 								? count + "명 작업 중"

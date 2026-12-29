@@ -14,6 +14,49 @@ import (
 	"time"
 )
 
+func TestHouseSpace(t *testing.T) {
+	office := houseRoom{Space: "office", Light: "night", Items: []housePiece{}}
+	for _, kind := range []string{"planter", "arcLamp", "espresso", "board", "aquarium", "player", "carpet"} {
+		office.Items = append(office.Items, housePiece{Kind: kind, Scale: 100, X: 45, Y: 91, Unlit: true})
+	}
+	home := houseRoom{Light: "day", Items: []housePiece{}, Other: &office}
+	encode := func() *houseRoom { data, _ := json.Marshal(home); return publicRoom(data) }
+	if result := encode(); result == nil || result.Space != "hanok" || result.Other == nil || result.Other.Space != "office" || len(result.Other.Items) != 7 || !result.Other.Items[1].Unlit || result.Other.Items[0].Unlit {
+		t.Fatal("separate layouts lost")
+	}
+	office.Items[2].Kind = "../file"
+	if result := encode(); result == nil || result.Other != nil {
+		t.Fatal("invalid secondary layout")
+	}
+	home.Space = "external"
+	if encode() != nil {
+		t.Fatal("unknown scene accepted")
+	}
+}
+
+func TestStudioFurniture(t *testing.T) {
+	var items []housePiece
+	for _, kind := range []string{"workstation", "swivel", "files", "armchair"} {
+		items = append(items, housePiece{Kind: kind, X: 40, Y: 78, Scale: 100, Unlit: true})
+	}
+	data, err := json.Marshal(houseRoom{Light: "day", Items: items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := publicRoom(data)
+	if room == nil || len(room.Items) != len(items) {
+		t.Fatal("studio layout rejected")
+	}
+	for i, item := range room.Items {
+		if item.Kind != items[i].Kind || item.Unlit != (i == 0) {
+			t.Fatalf("unexpected studio item %d", i)
+		}
+	}
+	if publicRoom(json.RawMessage("{\"light\":\"day\",\"items\":[{\"kind\":\"other\",\"x\":15,\"y\":79,\"scale\":100}]}")) != nil {
+		t.Fatal("unknown furniture accepted")
+	}
+}
+
 func TestHouse(t *testing.T) {
 	// Exercise the real gate and local file validation with a synthetic profile.
 	home := t.TempDir()

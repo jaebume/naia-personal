@@ -31,7 +31,9 @@ python -I -B companion/check_reliability.py
 
 - 대화창을 닫은 채로 시작해도 선택한 아바타가 표시됩니다. 직접 켠 아바타 숨김 설정은 유지합니다.
 - 동영상 아바타를 사용하면 상단 **＋ 초대**에서 동료를 초대하거나 **내보내기**로 제외할 수 있습니다. **함께 작업**을 누르면 현재 배경에서 각자에게 지시할 수 있습니다. 초대 명단은 작업공간별로 저장합니다.
-- **설정 → 일반 → 배경 → 나이아의 집**을 선택하면 집을 기본 배경으로 사용합니다. 소품을 눌러 반응을 보거나 **집 꾸미기**에서 배치를 바꿀 수 있습니다. 다른 배경으로 바꿔도 명단은 유지됩니다.
+- PC의 **설정 → 일반 → 배경**에서 **나이아의 집 · 한옥** 또는 **현대식 사무실**을 선택합니다. **집 꾸미기**에서 공간마다 가구와 조명을 따로 저장합니다. 기존 한옥 배치와 초대 명단은 유지됩니다.
+- 사무실에는 작업 책상, 회전의자, 시계 수납장, 가죽 안락의자 등 9개 소품이 기본으로 배치됩니다. 두 공간 모두에서 아이디어 보드, 열대어 수조, 레코드장 등을 추가할 수 있습니다. 편집을 끝낸 뒤 소품을 누르면 모니터 전원이나 수납장 문 같은 동작을 볼 수 있습니다.
+- 모바일에서는 **크게 보기 → 집 보기 → 공간·초대**를 엽니다. 기본값인 **PC 따라가기**를 유지하거나 휴대폰에서만 한옥이나 사무실을 선택할 수 있습니다. 소품 동작을 미리 봐도 PC의 배치는 바뀌지 않습니다.
 - 상단 **나이아의 집**으로 잠시 방문했다면 **대화로**를 눌러 선택해 둔 배경으로 돌아갑니다.
 
 ### 아바타에게 소스 작업 맡기기
@@ -75,5 +77,7 @@ PC에서 **나이아의 집 → 개별 지시 → 모델·폴더**를 엽니다.
 실행 중인 환경의 키·계정·접속 주소·개인 설정·아바타 그림·기억·대화는 이 저장소에 포함하지 않습니다. 모듈을 연결할 때는 각 도구의 등록 절차를 이용하세요. 개인 데이터를 소스 폴더에서 관리하지 마세요.
 
 ## 출처와 라이선스
+
+작업실의 3D 소품 원작은 [NVIDIA SimReady](https://huggingface.co/datasets/nvidia/simready-assets)이며 [CodePawl의 GLB 변환본](https://huggingface.co/datasets/codepawl/simready-glb)을 사용했습니다. 이 모델을 조합하고 재질과 조명을 조정해 렌더링한 WebP 그림 7장에는 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)이 적용됩니다. [그림별 원본과 변경 내역](changes/shell/packages/shell/src/components/house/studio/ATTRIBUTION.md)을 함께 제공합니다.
 
 Nextain의 [셸 코드](licenses/shell/LICENSE)와 [에이전트 코드](licenses/agent/LICENSE) 및 이들의 수정본에는 Apache License 2.0을 적용합니다. 원본의 AI 문맥 파일과 관련 문서에는 [셸 문맥 라이선스](licenses/shell/CONTEXT-LICENSE)와 [에이전트 문맥 라이선스](licenses/agent/CONTEXT-LICENSE)가 별도로 적용됩니다. 저작자는 [Nextain](https://github.com/nextain)이며 해당 문맥 파일 조건은 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)입니다. [동반 도구의 외부 의존성과 출처](companion/SOURCES.md)를 참고하세요.

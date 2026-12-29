@@ -69,6 +69,18 @@
 	transform-origin: bottom center;
 	animation: nh-twitch .32s ease-in-out 3;
 }
+.nh-studio-credit {
+	font-size: 11px;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+	flex: 0 0 auto;
+	max-height: 86px;
+	overflow-y: auto;
+}
+.nh-studio-credit summary {
+	cursor: pointer;
+}
+.nh-room .nh-piece[data-piece="armchair"][data-reacting] .nh-art,
 .nh-room .nh-piece[data-piece="cushion"][data-reacting] .nh-art {
 	animation: nh-squish .6s ease-in-out 2;
 }
@@ -571,6 +583,18 @@ section.nh-panel select {
 }
 .nh-label span {
 	margin-right: auto;
+}
+.nh-spaces {
+	display: grid;
+	grid-template-columns: 1fr 1.45fr;
+	gap: 5px;
+	margin: 9px 0 0;
+}
+.nh-panel .nh-spaces > button {
+	min-height: 32px;
+}
+.nh-room .nh-piece[data-piece="arcLamp"]:not([data-unlit]) svg {
+	filter: drop-shadow(0 0 9px #ffcf6459);
 }
 .nh-catalog {
 	display: grid;

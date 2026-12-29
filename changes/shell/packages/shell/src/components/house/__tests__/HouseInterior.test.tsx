@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { kinds, objects } from "../Furnishings";
-import { HouseInterior, type PendingDecor } from "../HouseInterior";
+import { HouseInterior, type PendingDecor, savedHouseLayout, selectInterior } from "../HouseInterior";
 import { placeReply } from "../furnishing-reply";
 import { useHouseVisit } from "../HouseVisit";
 
@@ -514,6 +514,59 @@ it("bounds the gallery, handles invalid cache and survives unavailable storage",
 	fireEvent.click(button("치우기"));
 	expect(screen.getByRole("alert")).toBeInTheDocument();
 	expect(container.querySelectorAll(".nh-piece")).toHaveLength(27);
+});
+
+it("keeps legacy hanok layout and separate office furniture and lighting after reopening", () => {
+	localStorage.setItem(key, JSON.stringify({ light:"dusk", followClock:false,
+		items:[{kind:"desk",x:27,y:81,scale:90}] }));
+	const view = render(<HouseInterior editing onClose={()=>{}} />);
+	expect(button("한옥")).toHaveAttribute("aria-pressed","true");
+	fireEvent.click(button("현대식 사무실"));
+	expect(button("되돌리기")).toBeDisabled();
+	fireEvent.click(button("달밤"));
+	fireEvent.click(button("열대어 수조 추가"));
+	expect(room().items.at(-1).kind).toBe("aquarium");
+	expect(savedHouseLayout()?.other).toMatchObject({space:"hanok",light:"dusk",items:[{kind:"desk",x:27,y:81,scale:90}]});
+	fireEvent.click(button("한옥"));
+	expect(room().items).toHaveLength(1);
+	expect(button("노을")).toHaveAttribute("aria-pressed","true");
+	view.unmount();
+	expect(selectInterior("office")).toBe(true);
+	expect(savedHouseLayout()).toMatchObject({space:"office",light:"night",followClock:false});
+	expect(room().items.at(-1).kind).toBe("aquarium");
+	expect(room().other.other).toBeUndefined();
+});
+
+it("adds studio furniture, keeps display power and resets moving parts", () => {
+	vi.useFakeTimers();
+	try {
+		const view = render(<HouseInterior editing onClose={() => {}} />);
+		for (const label of ["작업 책상", "회전의자", "시계 수납장", "가죽 안락의자"]) {
+			fireEvent.click(button(label + " 추가"));
+		}
+		view.rerender(<HouseInterior editing={false} onClose={() => {}} />);
+		const desk = button("작업 책상 12");
+		const frame = (name: string) =>
+			button(name).querySelector("image")?.getAttribute("href");
+		const lit = frame("작업 책상 12");
+		expect(lit).toBeTruthy();
+		fireEvent.click(desk);
+		expect(frame("작업 책상 12")).not.toBe(lit);
+		expect(room().items[11].unlit).toBe(true);
+		for (const name of ["회전의자 13", "시계 수납장 14"]) {
+			const before = frame(name);
+			fireEvent.click(button(name));
+			expect(frame(name)).not.toBe(before);
+			act(() => vi.advanceTimersByTime(2200));
+			expect(frame(name)).toBe(before);
+		}
+		view.unmount();
+		render(<HouseInterior editing={false} onClose={() => {}} />);
+		expect(button("작업 책상 12")).toHaveAttribute("aria-pressed", "false");
+		expect(frame("작업 책상 12")).not.toBe(lit);
+	} finally {
+		vi.useRealTimers();
+	}
 });
 
 it("preserves independent lantern switches and never toggles lights while editing", () => {

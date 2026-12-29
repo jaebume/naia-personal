@@ -1,5 +1,6 @@
 // Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { selectHouseBackground, useHouseBackground } from "./house/scene";
+import { useRoomSpace } from "./house/room-space";
 import { mergeCatalogModels } from "../lib/llm/small-model";
 import { defaultSmallModel, defaultThinkingLevel, LOCAL_SMALL_MODEL, smallModelChoices } from "../lib/llm/small-model";
 import { SMALL_MODEL_WEB_PREFERENCE, SOLAR_MINI_MODEL_ID } from "../lib/llm/model-defaults";
@@ -1182,6 +1183,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 	const [nvaModel, setNvaModel] = useState(existing?.nvaModel ?? "");
 	const [activeBgPath, setActiveBgPath] = useState<string>("");
 	const useHomeScene = useHouseBackground() && !isWebMode();
+	const interiorSpace = useRoomSpace();
 	const [pendingBgPath, setPendingBgPath] = useState<string | null>(null);
 	const [backgroundVideoFilename, setBackgroundVideoFilename] = useState<
 		string | undefined
@@ -5972,15 +5974,19 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 						<div style={{ display: "flex", gap: 8, alignItems: "center" }}>
 							<select
 								data-testid="settings-bg-select"
-								value={pendingBgPath ?? (useHomeScene ? "@naia-house" : activeBgPath) ?? ""}
+								value={pendingBgPath ?? (useHomeScene ? (interiorSpace==="office" ? "@naia-office" : "@naia-house") : activeBgPath) ?? ""}
 								data-usage-event="settings-tab.handle-clear-naia-bg-18.select"
 
 								onChange={(e) => {
 									const v = e.target.value;
-									if (v === "@naia-house" && !isWebMode()) {
-										++bgSelectRevision.current;
+									if ((v === "@naia-house" || v === "@naia-office") && !isWebMode()) {
+										const rev=++bgSelectRevision.current;
 										setPendingBgPath(null);
-										selectHouseBackground(true);
+										void import("./house/HouseInterior").then(({selectInterior})=>{
+											if (rev!==bgSelectRevision.current) return;
+											if (selectInterior(v==="@naia-office"?"office":"hanok")) selectHouseBackground(true);
+											else window.alert("공간을 저장하지 못했습니다. 집 꾸미기에서 배치를 확인하세요.");
+										});
 									} else if (!v) void handleClearNaiaBg();
 									else void handleNaiaBgSelect(v);
 								}}
@@ -5988,7 +5994,8 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								disabled={webAssetBusy !== null}
 							>
 								<option value="">{t("settings.bgNone")}</option>
-								{!isWebMode() && <option value="@naia-house">나이아의 집</option>}
+								{!isWebMode() && <option value="@naia-house">나이아의 집 · 한옥</option>}
+								{!isWebMode() && <option value="@naia-office">현대식 사무실</option>}
 								{naiaBgs.map((path) => {
 									const filename = path.split(/[/\\]/).pop() ?? path;
 									const isUserFile =

@@ -4,6 +4,8 @@ import { loadConfig } from "../../lib/config";
 import { Furnishing, type Kind, kinds, objects } from "./Furnishings";
 import { RoomLighting, useRoomLight } from "./RoomLighting";
 import { LIGHTS, type Light, StudyScene } from "./StudyScene";
+import { OfficeScene } from "./OfficeScene";
+import { roomKey as key, type Space } from "./room-space";
 import { trackReply } from "./furnishing-reply";
 import "./house.css";
 
@@ -33,18 +35,39 @@ const responses: Record<Kind, string> = {
 	tulips: "봄이 왔어요",
 	finch: "짹짹!",
 	lotus: "연꽃등",
+	workstation: "작업등과 모니터를",
+	swivel: "의자를 돌려 볼까요?",
+	files: "수납장에 노트를 넣어 뒀어요",
+	armchair: "푹신한 의자에서 잠깐 쉬어요",
+	planter: "몬스테라에 물을 줬어요",
+	arcLamp: "플로어 조명을",
+	espresso: "커피 한 잔 내릴게요",
+	board: "아이디어를 정리해 봤어요",
+	aquarium: "물고기들이 모였어요",
+	player: "오늘은 어떤 레코드가 좋을까요?",
+	carpet: "폭신한 러그에서 잠시 쉬어요",
 };
 const play: Partial<Record<Kind, string>> = {
 	cat: "야옹!",
 	rabbit: "깡총깡총!",
 	finch: "재잘재잘",
 };
-const isLight = (kind: Kind) => kind === "lamp" || kind === "lotus";
-type Room = {
+const isLight = (kind: Kind) =>
+	kind === "lamp" ||
+	kind === "lotus" ||
+	kind === "workstation" ||
+	kind === "arcLamp";
+const isSurface = (kind: Kind) => kind === "rug" || kind === "carpet";
+
+function alternateFrame(item: Item, active: boolean) {
+	return isLight(item.kind) ? item.unlit : active;
+}
+type Layout = {
 	light: Light;
 	followClock?: boolean;
 	items: (Item & { slot: number })[];
 };
+type Room = Layout & { space?: "hanok" | "office"; other?: Layout };
 type Draft = {
 	room: Room;
 	committed: Room;
@@ -59,7 +82,6 @@ type Drag = {
 	dy: number;
 	initial: Room;
 };
-const key = "naia-house-interior-v1";
 const limit = 28;
 const clamp = (v: number, min: number, max: number) =>
 	Math.min(max, Math.max(min, v));
@@ -71,7 +93,7 @@ function place(kind: Kind, x: number, y: number, size = 100): Item {
 	const baseY =
 		kind === "lamp"
 			? clamp(y, Math.max(18, width * 1.6), 61)
-			: clamp(y, kind === "rug" ? 66 + width * 0.36 : 67, 99);
+			: clamp(y, isSurface(kind) ? 66 + width * 0.36 : 67, 99);
 	return {
 		kind,
 		x: Math.round(centerX * 10) / 10,
@@ -109,7 +131,7 @@ function freeSpot(kind: Kind, items: Item[], room?: DOMRect, panel?: DOMRect) {
 	const preferred = objects[kind][3];
 	// A rug is a surface for furniture, but not for another rug.
 	const occupied = items
-		.filter((item) => (item.kind === "rug") === (kind === "rug"))
+		.filter((item) => isSurface(item.kind) === isSurface(kind))
 		.map((item) => footprint(item, aspect));
 	const start = place(kind, 50, preferred);
 	const { w, h } = footprint(start, aspect);
@@ -178,6 +200,32 @@ const initial: Room = {
 		place("treats", 68, 77, 80),
 	].map((item, slot) => ({ ...item, slot })),
 };
+const office: Layout = {
+	light: "day",
+	followClock: true,
+	items: [
+		place("carpet", 50, 90, 104),
+		place("planter", 6, 74, 94),
+		place("files", 84, 73, 88),
+		place("arcLamp", 66, 74, 91),
+		place("workstation", 20, 81, 96),
+		place("armchair", 74, 84),
+		place("espresso", 92, 87, 85),
+		place("swivel", 30, 87),
+		place("cat", 59, 87, 80),
+	].map((item, slot) => ({ ...item, slot })),
+};
+
+function swapped(room: Room): Room {
+	const { space, other, ...layout } = room;
+	const toOffice = space !== "office";
+	return {
+		...(other ?? (toOffice ? office : initial)),
+		space: toOffice ? "office" : "hanok",
+		other: layout,
+	};
+}
+
 function restore(): Room | null {
 	let raw: string | null;
 	try {
@@ -187,33 +235,47 @@ function restore(): Room | null {
 		return null;
 	}
 	try {
-		const room = JSON.parse(raw || "null");
-		if (
-			!room ||
-			!Object.keys(LIGHTS).includes(room.light) ||
-			!Array.isArray(room.items) ||
-			room.items.length > limit
-		)
-			return initial;
-		const items = room.items.map((i: Item, slot: number) => {
+		const saved = JSON.parse(raw || "null");
+		function parseLayout(room: Layout): Layout {
 			if (
-				!kinds.includes(i.kind) ||
-				![i.x, i.y, i.scale].every(Number.isFinite)
+				!room ||
+				!Object.keys(LIGHTS).includes(room.light) ||
+				!Array.isArray(room.items) ||
+				room.items.length > limit
 			)
-				throw Error("Invalid furnishing");
+				throw Error("Invalid layout");
+			const items = room.items.map((i: Item, slot: number) => {
+				if (
+					!kinds.includes(i.kind) ||
+					![i.x, i.y, i.scale].every(Number.isFinite)
+				)
+					throw Error("Invalid furnishing");
+				return {
+					...place(i.kind, i.x, i.y, i.scale),
+					slot,
+					...(isLight(i.kind) && i.unlit === true ? { unlit: true } : {}),
+				};
+			});
 			return {
-				...place(i.kind, i.x, i.y, i.scale),
-				slot,
-				...(isLight(i.kind) && i.unlit === true ? { unlit: true } : {}),
+				items,
+				light: room.light,
+				...(typeof room.followClock === "boolean"
+					? { followClock: room.followClock }
+					: {}),
 			};
-		});
-		return {
-			items,
-			light: room.light,
-			...(typeof room.followClock === "boolean"
-				? { followClock: room.followClock }
-				: {}),
-		};
+		}
+		const layout = parseLayout(saved);
+		const space = saved.space === "office" ? "office" : "hanok";
+		const fallback = space === "office" ? initial : office;
+		let other: Layout | undefined;
+		if (saved.other) {
+			try {
+				other = parseLayout(saved.other);
+			} catch {
+				other = fallback;
+			}
+		}
+		return { ...layout, space, ...(other ? { other } : {}) };
 	} catch {
 		return initial;
 	}
@@ -222,10 +284,11 @@ function restore(): Room | null {
 export function savedHouseLayout() {
 	const { committed, unreadable } = loadDraft();
 	if (unreadable) return null;
-	return {
-		light: committed.light,
-		followClock: !!committed.followClock,
-		items: committed.items.map(({ kind, x, y, scale, slot, unlit }) => ({
+	const publicLayout = (layout: Room) => ({
+		space: layout.space ?? "hanok",
+		light: layout.light,
+		followClock: !!layout.followClock,
+		items: layout.items.map(({ kind, x, y, scale, slot, unlit }) => ({
 			kind,
 			x,
 			y,
@@ -233,6 +296,10 @@ export function savedHouseLayout() {
 			slot,
 			unlit: !!unlit,
 		})),
+	});
+	return {
+		...publicLayout(committed),
+		other: publicLayout(swapped(committed)),
 	};
 }
 
@@ -252,6 +319,21 @@ function loadDraft() {
 		future: [],
 		unreadable: !stored,
 	};
+}
+
+export function selectInterior(space: Space) {
+	const { room, unreadable } = loadDraft();
+	if (unreadable) return false;
+	if ((room.space ?? "hanok") !== space) {
+		try {
+			localStorage.setItem(key, JSON.stringify(swapped(room)));
+		} catch {
+			return false;
+		}
+		window.dispatchEvent(new Event("naia-house-saved"));
+		window.dispatchEvent(new Event("naia-interior-selected"));
+	}
+	return true;
 }
 
 export function HouseInterior({
@@ -301,6 +383,16 @@ export function HouseInterior({
 		!arranging && reaction && reaction.inPreview === looking
 			? room.items.find((v) => v.slot === reaction.slot)
 			: undefined;
+	useEffect(() => {
+		const reload = () => {
+			if (notSaved || drag.current) return;
+			setDraft(loadDraft());
+			choose(-1);
+			reactTo(null);
+		};
+		window.addEventListener("naia-interior-selected", reload);
+		return () => window.removeEventListener("naia-interior-selected", reload);
+	}, [notSaved]);
 	useLayoutEffect(() => {
 		if (active && reaction && reply.current) return trackReply(reply.current);
 	}, [active, reaction]);
@@ -533,7 +625,11 @@ export function HouseInterior({
 	return (
 		<>
 			<div className="nh-background" aria-hidden="true">
-				<StudyScene id={id} light={light} />
+				{room.space === "office" ? (
+					<OfficeScene id={id} light={light} />
+				) : (
+					<StudyScene id={id} light={light} />
+				)}
 			</div>
 			<div
 				ref={host}
@@ -569,7 +665,7 @@ export function HouseInterior({
 								zIndex:
 									arranging && selected === i
 										? 1100
-										: item.kind === "rug"
+										: isSurface(item.kind)
 											? 1
 											: Math.round(item.y * 10),
 							}}
@@ -582,7 +678,11 @@ export function HouseInterior({
 							onKeyDown={(e) => keyMove(e, i)}
 						>
 							{item.kind === "lamp" && <span className="nh-cord" />}
-							<Furnishing id={id} kind={item.kind} />
+							<Furnishing
+								id={id}
+								kind={item.kind}
+								alternate={alternateFrame(item, active?.slot === v.slot)}
+							/>
 							{active?.slot === v.slot && reaction && (
 								<span
 									className="nh-effect"
@@ -629,7 +729,11 @@ export function HouseInterior({
 					aria-label={`${objects[active.kind][0]} · ${reaction.message}`}
 				>
 					<span aria-hidden="true" className="nh-reply-token">
-						<Furnishing id={id} kind={active.kind} />
+						<Furnishing
+							id={id}
+							kind={active.kind}
+							alternate={alternateFrame(active, true)}
+						/>
 					</span>
 					{reaction.message}
 				</output>
@@ -736,6 +840,25 @@ export function HouseInterior({
 					{warning}
 					{!compact && !looking && !unreadable && (
 						<>
+							<div className="nh-spaces" role="group" aria-label="공간 선택">
+								{(["hanok", "office"] as const).map((space) => (
+									<button
+										key={space}
+										type="button"
+										aria-pressed={(room.space ?? "hanok") === space}
+										disabled={notSaved}
+										onClick={() => {
+											if ((room.space ?? "hanok") === space) return;
+											cancel();
+											choose(-1);
+											reactTo(null);
+											save(swapped(room), [], []);
+										}}
+									>
+										{space === "office" ? "현대식 사무실" : "한옥"}
+									</button>
+								))}
+							</div>
 							<RoomLighting
 								current={light}
 								manual={room.light}
@@ -781,7 +904,13 @@ export function HouseInterior({
 								</button>
 							</div>
 							<div className="nh-catalog">
-								{kinds.map((kind) => (
+								{(room.space === "office"
+									? [
+											...kinds.slice(kinds.indexOf("workstation")),
+											...kinds.slice(0, kinds.indexOf("workstation")),
+										]
+									: kinds
+								).map((kind) => (
 									<button
 										key={kind}
 										type="button"
@@ -794,6 +923,18 @@ export function HouseInterior({
 									</button>
 								))}
 							</div>
+							<details className="nh-studio-credit">
+								<summary>작업실 소품 출처</summary>
+								NVIDIA SimReady · CodePawl GLB · CC BY 4.0
+								<br />
+								재질과 배치를 바꾸고 동작별로 렌더링했습니다.
+								<br />
+								huggingface.co/datasets/nvidia/simready-assets
+								<br />
+								huggingface.co/datasets/codepawl/simready-glb
+								<br />
+								creativecommons.org/licenses/by/4.0/
+							</details>
 							<div className="nh-controls">
 								<select
 									aria-label="배치한 물건"

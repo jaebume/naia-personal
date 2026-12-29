@@ -3,6 +3,15 @@ import type { Kind } from "./Furnishings";
 import "./visit.css";
 
 const reactions: Partial<Record<Kind, [string, string]>> = {
+	workstation: ["read", "✎ 아이디어 메모"],
+	swivel: ["spin", "빙글!"],
+	files: ["read", "노트를 찾아볼까?"],
+	armchair: ["rest", "잠깐 쉬어 가요"],
+	planter: ["water", "새잎이 자랐어요"],
+	espresso: ["sip", "커피 향이 좋네요"],
+	board: ["read", "다음 작업을 정리해요"],
+	aquarium: ["rest", "물고기를 보고 있어요"],
+	player: ["spin", "레코드를 골라요"],
 	books: ["read", "📖 한 장 더…"],
 	desk: ["read", "✎ 잠깐 메모"],
 	tea: ["sip", "차 향이 좋네"],

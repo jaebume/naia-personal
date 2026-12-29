@@ -113,6 +113,18 @@ footer{position:sticky;bottom:0;padding:8px 0 calc(10px + env(safe-area-inset-bo
 #houseHint{position:absolute;top:43px;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;border-radius:10px;background:#183933ef;color:#fff;padding:5px 9px;z-index:4;pointer-events:none}
 #homePicker{width:min(390px,95vw);max-height:85dvh;overflow:auto;color:#203b34;padding:15px;border:0;border-radius:20px}
 #homePicker .row{justify-content:space-between;margin-bottom:9px}
+#homeScenes{display:grid;grid-template-columns:1.05fr .68fr 1.18fr;padding:0;margin:0 0 9px 0;border:0;min-width:0;gap:4px}
+#homeScenes legend{font-weight:650;margin:6px 0}
+#homeScenes button{font-size:13px;line-height:1.2;padding:7px 3px;min-width:0;word-break:keep-all}
+#homeScenes button[aria-pressed=true]{background:#19574e;color:white}
+#homePicker{max-height:84dvh;overflow-y:auto}
+#homeDecor .homeItem[data-kind=carpet],#homeDecor .homeItem[data-kind=rug]{z-index:0}
+#homeDecor .homeItem:not([data-kind=carpet]):not([data-kind=rug]){z-index:1}
+#homeDecor{isolation:isolate}
+#portrait.large.in-house #houseGuests{font-size:12px;padding-inline:7px}
+#studioActions{margin-bottom:12px}
+#studioActions p{font-size:13px;margin:9px 0 4px}
+#studioActions button{font-size:13px;padding:7px 10px;margin:3px 4px 2px 0}
 #homePicker h2{font-size:19px;margin:0}
 #homePicker small{display:block;line-height:1.55;margin:6px 0 14px;color:#50645e}
 #homePicker button{font-size:14px}
@@ -127,7 +139,9 @@ footer{position:sticky;bottom:0;padding:8px 0 calc(10px + env(safe-area-inset-bo
  #portrait.large .identity small{padding:5px 6px;font-size:11px;white-space:nowrap}
  #portrait.large :is(#houseMode,#houseGuests,#portraitZoom){padding-inline:8px;font-size:12px;white-space:nowrap}
 }
-@container (max-width:296px){
+@container (max-width:328px){
+ #portrait.large.in-house #houseGuests{font-size:11px;padding-inline:5px}
+ #portrait.large .identity small{max-width:31%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  #portrait.large .identity{gap:3px;padding-inline:4px}
  #portrait.large .identity small{padding-inline:4px;font-size:10px;gap:3px}
  #portrait.large :is(#houseMode,#houseGuests,#portraitZoom){padding-inline:6px;font-size:11px;white-space:nowrap}

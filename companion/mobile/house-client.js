@@ -46,6 +46,31 @@ export function house(api,catalog,resize,idle){
  const $=id=>document.getElementById(id),stage=$('portrait'),mode=$('houseMode'),invite=$('houseGuests');
  const scene=$('homeScene'),decor=$('homeDecor'),friends=$('homeFriends'),picker=$('homePicker');
  const hint=$('houseHint'),choices=$('homeChoices'),canvas=$('portraitView');
+ const actions=$('studioActions');
+ const spaceKey='naia.mobile.home.space.v1',spaces=$('homeScenes');
+ let preference=read(spaceKey,'pc'),snapshot=null,artwork=null;
+ if(!['pc','office','hanok'].includes(preference))preference='pc';
+ function displayRoom(){
+  if(!snapshot||!artwork)return;
+  const active=snapshot.space||'hanok',second=snapshot.other;
+  const localView=second&&second.space===preference?second:snapshot;
+  for(const btn of spaces.querySelectorAll('button[data-scene]')){
+   const id=btn.dataset.scene;
+   btn.disabled=id!=='pc'&&id!==active&&id!==second?.space;
+   btn.setAttribute('aria-pressed',String(id===(preference===active||preference===second?.space?preference:'pc')));
+  }
+  roomView(localView,artwork);
+ }
+ spaces.onclick=e=>{
+  const id=e.target.closest('button[data-scene]')?.dataset.scene;
+  if(!['pc','office','hanok'].includes(id))return;
+  preference=id;save(spaceKey,id);displayRoom();
+ };
+ let endPreview;
+ function clearPreview(){
+  if(endPreview)endPreview();
+  endPreview=undefined;
+ }
  const all=a=>Array.isArray(a)?[...new Set(a)].filter(x=>typeof x==='string'&&Object.hasOwn(catalog,x)):[];
  const label=id=>catalog[id].label.replace(/ 3D$/,'')+(catalog[id].mesh?' 3D':'');
  let enabled=read(enabledKey,false)===true,main='',run=0,timer,flash,controller,layout='',people='',local=read(rosterKey,null),limit=4;
@@ -62,6 +87,9 @@ export function house(api,catalog,resize,idle){
   urls.clear();friends.replaceChildren();people='';
  }
  function stop(){
+  snapshot=artwork=null;
+  clearPreview();
+  actions.replaceChildren();actions.hidden=true;
   ++run;controller?.abort();clearTimeout(timer);note('');
   if(picker.open)picker.close();
   drop();decor.replaceChildren();layout='';showing=false;
@@ -72,17 +100,46 @@ export function house(api,catalog,resize,idle){
  function roomView(room,art){
   const hour=new Date().getHours();
   const light=room.followClock?(hour<6||hour>=20?'night':hour>=17?'dusk':'day'):room.light;
-  const tag=JSON.stringify([light,room.items]);if(tag===layout)return;
-  const img=document.createElement('img');img.className='homeSky';img.alt='';img.src=art.backgrounds[light]||art.backgrounds.day;
+  const tag=JSON.stringify([room.space,light,room.items]);if(tag===layout)return;
+  clearPreview();
+  const buttons=[];
+  const backgrounds=room.space==='office'?art.office:art.backgrounds;
+  scene.dataset.space=room.space||'hanok';
+  const img=document.createElement('img');img.className='homeSky';img.alt='';img.src=backgrounds[light]||backgrounds.day;
   const nodes=[img];
-  for(const p of room.items.slice(0,28)){
+  for(const p of room.items.slice(0,28).sort((a,b)=>a.y-b.y)){
    if(!Object.hasOwn(art.furniture,p.kind))continue;
-   const [,width,height,url]=art.furniture[p.kind],piece=document.createElement('img');
-   piece.alt='';piece.src=url;piece.className='homeItem';
+   const [label,width,height,url,other]=art.furniture[p.kind],piece=document.createElement('img');
+   const base=p.unlit&&other?other:url;
+   piece.alt='';piece.src=base;piece.className='homeItem';
+   if(other||p.kind==='armchair'){
+    const button=document.createElement('button');button.type='button';
+    button.textContent=label;
+    button.onclick=()=>{
+     if(follow!==(local===null)||selection.join('|')!==guests.join('|')){
+      $('homeCount').textContent='초대 변경을 먼저 적용해 주세요';
+      return;
+     }
+     clearPreview();picker.close();
+     if(other)piece.src=p.unlit?url:other;
+     const anim=p.kind==='armchair'&&!matchMedia('(prefers-reduced-motion: reduce)').matches?
+      piece.animate([{scale:'1'},{scale:'1.06 .94'},{scale:'1'}],{duration:600}):null;
+     note(label+' · 동작 미리보기');
+     const t=setTimeout(clearPreview,2100);
+     endPreview=()=>{clearTimeout(t);anim?.cancel();piece.src=base};
+    };
+    buttons.push(button);
+   }
    piece.style.width=(width*p.scale/100)+'%';piece.style.aspectRatio='320 / '+height;
    piece.style.left=p.x+'%';piece.style.top=p.y+'%';piece.dataset.kind=p.kind;
    if(p.unlit)piece.classList.add('unlit');
    nodes.push(piece);
+  }
+  actions.hidden=!buttons.length;
+  actions.replaceChildren();
+  if(buttons.length){
+   const title=document.createElement('p');title.textContent='소품 동작 미리보기 · PC 배치는 유지됩니다';
+   actions.append(title,...buttons);
   }
   scene.dataset.light=light;decor.replaceChildren(...nodes);layout=tag;
  }
@@ -176,7 +233,8 @@ export function house(api,catalog,resize,idle){
    limit=Number.isInteger(data.limit)?Math.max(1,Math.min(4,data.limit)):4;
    defaultRoster=all(data.members).filter(x=>ids.includes(x)).slice(0,limit-1);
    guests=local===null?defaultRoster:all(local).filter(x=>ids.includes(x)).slice(0,limit-1);
-   roomView(data.room||fallback,art);
+   snapshot=data.room||fallback;artwork=art;
+   displayRoom();
    invite.disabled=false;
    if(manual&&picker.open){selection=[...defaultRoster];follow=true;list()}
    await populate(guests,ticket);
