@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,70 @@ func (offlineTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("test offline")
 }
 func init() { client.Transport = offlineTransport{} }
+
+func TestDailyConfirmation(t *testing.T) {
+	script, err := os.ReadFile("mobile.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"AIChat 정기 발송 시작", "AIChat 정기 발송 중지"} {
+		if !strings.Contains(string(script), "'"+title+"'") {
+			t.Fatal("mobile prompt missing", title)
+		}
+		g := &gate{phone: device{Peer: peer{ID: "fake"}}}
+		client, server := net.Pipe()
+		defer client.Close()
+		go g.waitConfirm(server)
+		err := json.NewEncoder(client).Encode(obj{"Title": title, "Detail": "정기 발송 설정", "Source": "모바일", "Until": time.Now().Add(4 * time.Second).UnixMilli()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(time.Second); ; {
+			g.Lock()
+			p := g.approval
+			g.Unlock()
+			if p != nil {
+				if p.remember || !strings.Contains(p.payload, title) {
+					t.Fatal("only one-time confirmation allowed")
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("confirmation not delivered")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+func TestDailySchedule(t *testing.T) {
+	prompt, tools := modelPrompt(request{Text: "정기 발송 확인"}, profile{}, "/chat")
+	if !tools || !strings.Contains(prompt, "aichat_history") || !strings.Contains(prompt, "throughSeq") {
+		t.Fatal("missing room history or source lookup")
+	}
+	if !tools || !strings.Contains(prompt, "aichat_schedule_set") || !strings.Contains(prompt, "aichat_schedule로") {
+		t.Fatal("the shared scheduler is not available in chat")
+	}
+	if _, tools := modelPrompt(request{Text: "예약"}, profile{}, "/work"); tools {
+		t.Fatal("workspace content must not control schedules")
+	}
+	root := t.TempDir()
+	t.Setenv("USERPROFILE", root)
+	dir := filepath.Join(root, ".naia-runtime", "naia-access")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "daily-v1.bin"), []byte{1}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 28, 15, 1, 0, 0, time.UTC)
+	recordDailyCount(at, "done")
+	recordDailyCount(at, "do not record me")
+	b, err := os.ReadFile(filepath.Join(dir, "daily-phone-2026-12-29.log"))
+	if err != nil || string(b) != "mobile done\nmobile failed\n" {
+		t.Fatal("expected only fixed outcome labels in the KST day")
+	}
+}
 
 func TestProgressHardLimit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())

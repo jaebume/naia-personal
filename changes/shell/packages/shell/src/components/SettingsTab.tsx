@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { selectHouseBackground, useHouseBackground } from "./house/scene";
 import { useRoomSpace } from "./house/room-space";
 import { mergeCatalogModels } from "../lib/llm/small-model";
@@ -5965,7 +5965,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 					{/* #10: 배경 이미지 — 테마 바로 아래, 드롭다운 방식 (avatar 탭에서 이동) */}
 					<div className="settings-field">
 						<label>{t("settings.background")}</label>
-						{!isWebMode() && <button type="button" className="settings-btn" style={{marginBottom:8}} onClick={() => {
+						{!isWebMode() && <button type="button" className="settings-btn" style={{marginBottom:8}} data-usage-event="settings-tab.set-pending-bg-path-ui1.click" onClick={() => {
 							++bgSelectRevision.current;
 							setPendingBgPath(null);
 							selectHouseBackground(true);
@@ -6072,6 +6072,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											className="voice-preview-btn"
 											data-testid="settings-bg-web-upload"
 											disabled={webAssetBusy !== null}
+											data-usage-event="settings-tab.settings-bg-web-upload-ui1.click"
 											onClick={() => bgFileInputRef.current?.click()}
 
 										>
@@ -6084,6 +6085,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 												data-testid="settings-bg-web-delete"
 												style={{ color: "var(--error-color, #f44)" }}
 												disabled={webAssetBusy !== null}
+												data-usage-event="settings-tab.settings-bg-web-delete-ui1.click"
 												onClick={() =>
 													void handleWebDeleteAsset("background", activeBgPath)
 												}
@@ -6188,6 +6190,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										className="voice-preview-btn"
 										data-testid="memory-transfer-export"
 										disabled={transferStatus === "exporting"}
+										data-usage-event="settings-tab.memory-transfer-export-ui1.click"
 										onClick={async () => {
 											setTransferStatus("exporting");
 											try {
@@ -6282,6 +6285,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								href="https://hub.vroid.com/"
 								target="_blank"
 								rel="noopener noreferrer"
+								data-usage-event="settings-tab.open-url-ui1.click"
 								onClick={(e) => {
 									if (isWebMode()) return;
 									e.preventDefault();
@@ -6306,6 +6310,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									className="voice-preview-btn settings-nva-create__button"
 									aria-label={t("settings.nvaCreate")}
 									title={t("settings.nvaCreate")}
+									data-usage-event="settings-tab.open-nva-avatar-creator-24.click"
 									onClick={() => void openNvaAvatarCreator()}
 								>
 									{t("settings.nvaCreate")}
@@ -6442,6 +6447,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											type="button"
 											className="voice-preview-btn"
 											style={{ color: "var(--error-color, #f44)" }}
+											data-usage-event="settings-tab.handle-delete-asset-31.click"
 											onClick={() => handleDeleteAsset("nva-files", nvaModel)}
 										>
 											{t("settings.assetDelete")}
@@ -6469,6 +6475,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											className="voice-preview-btn"
 											data-testid="settings-nva-web-upload"
 											disabled={webAssetBusy !== null}
+											data-usage-event="settings-tab.settings-nva-web-upload-ui1.click"
 											onClick={() => nvaFileInputRef.current?.click()}
 										>
 											{t("settings.folderImport")}
@@ -6484,6 +6491,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 													data-testid="settings-nva-web-delete"
 													style={{ color: "var(--error-color, #f44)" }}
 													disabled={webAssetBusy !== null}
+													data-usage-event="settings-tab.settings-nva-web-delete-ui1.click"
 													onClick={() =>
 														void handleWebDeleteAsset("nva-files", selected)
 													}
@@ -6534,6 +6542,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								className="settings-save-btn"
 								data-testid="persona-example-btn"
 								disabled={personaDisabled}
+								data-usage-event="settings-tab.persona-example-btn-ui1.click"
 								onClick={() => {
 									const ex = {
 										agentName: t("settings.personaExampleName"),
@@ -6730,6 +6739,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											type="button"
 											className="settings-save-btn"
 											data-testid="persona-reset-default-btn"
+											data-usage-event="settings-tab.persona-reset-default-btn-ui1.click"
 											onClick={() => {
 												setPersona(DEFAULT_PERSONA);
 												savePersonaFields({ persona: DEFAULT_PERSONA });
@@ -7256,6 +7266,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									className="voice-preview-btn web-coupon-submit"
 									data-testid="web-coupon-submit"
 									disabled={couponSubmitting}
+									data-usage-event="settings-tab.web-coupon-submit-ui1.click"
 									onClick={() => void handleRedeemWebCoupon()}
 								>
 									{couponSubmitting
@@ -7381,6 +7392,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 																webAgentCore: true,
 																kioskDemo: isKioskDemo(),
 															})}
+															data-usage-event="settings-tab.profile-tts-provider-ui1.select"
 															onChange={(event) => {
 																const rawVal = event.target.value;
 																const next: TtsProviderId =
@@ -8562,6 +8574,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										className="settings-btn-primary"
 										data-testid="web-model-switch-confirm-btn"
 										disabled={evictingWebModel}
+										data-usage-event="settings-tab.web-model-switch-confirm-btn-ui1.click"
 										onClick={() => {
 											void handleConfirmWebModelSwitch();
 										}}
@@ -8573,6 +8586,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										className="settings-btn-secondary"
 										data-testid="web-model-switch-cancel-btn"
 										disabled={evictingWebModel}
+										data-usage-event="settings-tab.web-model-switch-cancel-btn-ui1.click"
 										onClick={() => setPendingWebModelSwitch(null)}
 									>
 										{t("webModel.cacheEvictCancelBtn")}
@@ -8595,6 +8609,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 									id="web-llm-profile-select"
 									data-testid="web-llm-profile-select"
 									value={webLlmProfilePref}
+									data-usage-event="settings-tab.web-llm-profile-select-ui1.select"
 									onChange={(event) => {
 										void handleWebLlmProfileChange(event.target.value);
 									}}
@@ -8632,13 +8647,14 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 							) : (
 								<>
 									<label htmlFor="small-model-sort">{t("settings.modelSort")}</label>
-									<select id="small-model-sort" value={smallSortMode} onChange={(event) => setSmallSortMode(event.target.value as ModelSortMode)}>
+									<select id="small-model-sort" value={smallSortMode} data-usage-event="settings-tab.set-small-sort-mode-ui1.select" onChange={(event) => setSmallSortMode(event.target.value as ModelSortMode)}>
 										<option value="recommended">{t("settings.modelSortRecommended")}</option>
 										<option value="price">{t("settings.modelSortPrice")}</option>
 										<option value="performance">{t("settings.modelSortPerformance")}</option>
 									</select>
 									<select id="small-model-select" data-testid="small-model-select"
 										value={!smallRole.inherit && smallRole.provider && smallRole.model ? JSON.stringify([smallRole.provider, smallRole.model]) : "__inherit__"}
+										data-usage-event="settings-tab.small-model-select-ui1.select"
 										onChange={(event) => {
 											const selected = event.target.value;
 											const [selectedProvider, selectedModel] = selected === "__inherit__" ? ["", ""] : JSON.parse(selected) as [ProviderId, string];
@@ -9155,6 +9171,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								) : (
 									<select
 										value={sttProvider}
+										data-usage-event="settings-tab.set-stt-provider-ui1.select"
 										onChange={(e) => {
 											const next = e.target.value as SttProviderId;
 											setSttProvider(next);
@@ -9331,6 +9348,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 								id="tts-provider-select"
 								data-testid="gateway-tts-provider"
 								value={ttsProvider}
+								data-usage-event="settings-tab.gateway-tts-provider-ui1.select"
 								onChange={async (e) => {
 									const next = e.target.value as TtsProviderId;
 									if (next === "naia-local-voice") {
@@ -9589,6 +9607,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											data-testid="browser-tts-voice"
 											value={ttsVoice}
 											disabled={!synthSupported}
+											data-usage-event="settings-tab.browser-tts-voice-ui1.select"
 											onChange={(e) => persistTtsVoice(e.target.value)}
 										>
 											<option value="">{t("webSpeech.defaultVoice")}</option>
@@ -9611,6 +9630,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 											type="button"
 											className="voice-preview-btn"
 											data-testid="browser-tts-preview-btn"
+											data-usage-event="settings-tab.browser-tts-preview-btn-ui1.click"
 											onClick={handleVoicePreview}
 											disabled={isPreviewing || !synthSupported}
 										>
@@ -10538,6 +10558,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										className="voice-preview-btn"
 										data-testid="log-viewer-open-explorer-btn"
 										disabled={webLogBusy}
+										data-usage-event="settings-tab.log-viewer-open-explorer-btn-ui1.click"
 										onClick={async () => {
 											setWebLogBusy(true);
 											try {
@@ -10561,6 +10582,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										data-testid="web-log-retention-select"
 										value={webLogRetention}
 										disabled={webLogBusy}
+										data-usage-event="settings-tab.web-log-retention-select-ui1.select"
 										onChange={async (e) => {
 											const next = e.target.value as WebLogRetentionPolicy;
 											setWebLogRetentionState(next);
@@ -10589,6 +10611,7 @@ function WorkspaceSettings({ boundPath, loginAdkPathRef }: {
 										className="voice-preview-btn"
 										data-testid="web-log-clear-btn"
 										disabled={webLogBusy}
+										data-usage-event="settings-tab.web-log-clear-btn-ui1.click"
 										onClick={async () => {
 											setWebLogBusy(true);
 											try {

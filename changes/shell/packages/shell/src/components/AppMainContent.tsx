@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import type {
 	Dispatch,
 	MutableRefObject,
@@ -232,7 +232,8 @@ export function AppMainContent(props: AppMainContentProps) {
 		updateInfo,
 	} = props;
 	const activeAppDescriptor = activeApp ? appRegistry.get(activeApp) : null;
-	const [house, setHouse] = useState<"visit" | "edit" | "closed" | "team" | "invite" | null>(null);
+	// Keep one board alive for authenticated phone requests even before the first visit.
+	const [house, setHouse] = useState<"visit" | "edit" | "closed" | "team" | "invite">("closed");
 	const [working, setWorking] = useState(0);
 	const [houseHistoryIssue, setHouseHistoryIssue] = useState(false);
 	const [houseDecorIssue, setHouseDecorIssue] = useState(false);
@@ -368,6 +369,7 @@ export function AppMainContent(props: AppMainContentProps) {
 			aria-expanded={avatarCornerOpen}
 			aria-label={t("hardkoG1a.layout.resizeAvatar")}
 			title={t("hardkoG1a.layout.resizeAvatar")}
+			data-usage-event="app-main-content.avatar-controls-toggle-ui1.click"
 			onClick={() => setAvatarCornerOpen((open) => !open)}
 		>
 			<svg
@@ -521,6 +523,7 @@ export function AppMainContent(props: AppMainContentProps) {
 								type="button"
 								className="web-mobile-workspace-close"
 								aria-label="Close"
+								data-usage-event="app-main-content.set-active-app-ui1.click"
 								onClick={() => setActiveApp(null)}
 							>
 								✕
@@ -533,6 +536,7 @@ export function AppMainContent(props: AppMainContentProps) {
 								className="web-mobile-menu-trigger"
 								aria-label="Menu"
 								aria-expanded={mobileMenu}
+								data-usage-event="app-main-content.set-mobile-menu-ui1.click"
 								onClick={() => setMobileMenu(!mobileMenu)}
 							>
 								☰
@@ -544,6 +548,7 @@ export function AppMainContent(props: AppMainContentProps) {
 											<button
 												type="button"
 												data-testid="web-mobile-login-btn"
+												data-usage-event="app-main-content.web-mobile-login-btn-ui1.click"
 												onClick={() => {
 													setMobileMenu(false);
 													openWebLoginPrompt("account");
@@ -562,6 +567,7 @@ export function AppMainContent(props: AppMainContentProps) {
 									)}
 									<button
 										type="button"
+										data-usage-event="app-main-content.toggle-ai-interference-enabled-ui1.click"
 										onClick={() => {
 											const btn = document.querySelector<HTMLButtonElement>(
 												'[data-testid="ai-bar-interference-btn"], .ai-control-bar button',
@@ -579,6 +585,7 @@ export function AppMainContent(props: AppMainContentProps) {
 									</button>
 									<button
 										type="button"
+										data-usage-event="app-main-content.set-mobile-menu-ui2.click"
 										onClick={() => {
 											document
 												.querySelector<HTMLButtonElement>(
@@ -592,6 +599,7 @@ export function AppMainContent(props: AppMainContentProps) {
 									</button>
 									<button
 										type="button"
+										data-usage-event="app-main-content.set-mobile-menu-ui3.click"
 										onClick={() => {
 											document
 												.querySelector<HTMLButtonElement>(
@@ -616,6 +624,7 @@ export function AppMainContent(props: AppMainContentProps) {
 										type="button"
 										data-testid="toggle-avatar-visibility-mobile"
 										aria-pressed={avatarVisible}
+										data-usage-event="app-main-content.toggle-avatar-visibility-mobile-ui1.click"
 										onClick={() => {
 											setStoredAvatarVisible(!avatarVisible);
 											setMobileMenu(false);
@@ -629,6 +638,7 @@ export function AppMainContent(props: AppMainContentProps) {
 											<button
 												type="button"
 												key={key}
+												data-usage-event="app-main-content.set-mobile-menu-ui4.click"
 												onClick={() => {
 													const camera = getCameraActions();
 													camera.zoom(key === "ai.avatarZoomIn" ? 0.1 : -0.1);
@@ -642,6 +652,7 @@ export function AppMainContent(props: AppMainContentProps) {
 									)}
 									<button
 										type="button"
+										data-usage-event="app-main-content.set-mobile-menu-ui5.click"
 										onClick={() => {
 											document
 												.querySelector<HTMLButtonElement>(".new-chat-btn")
@@ -656,6 +667,7 @@ export function AppMainContent(props: AppMainContentProps) {
 										<button
 											type="button"
 											data-testid="web-ax-dashboard-mobile-btn"
+											data-usage-event="app-main-content.web-ax-dashboard-mobile-btn-ui1.click"
 											onClick={() => {
 												setActiveApp("ax-dashboard");
 												setMobileMenu(false);
@@ -666,6 +678,7 @@ export function AppMainContent(props: AppMainContentProps) {
 									)}
 									<button
 										type="button"
+										data-usage-event="app-main-content.set-active-app-ui2.click"
 										onClick={() => {
 											setActiveApp("workspace");
 											setMobileMenu(false);
@@ -677,6 +690,7 @@ export function AppMainContent(props: AppMainContentProps) {
 										<button
 											type="button"
 											data-testid="web-character-card-mobile-btn"
+											data-usage-event="app-main-content.web-character-card-mobile-btn-ui1.click"
 											onClick={() => {
 												setMobileMenu(false);
 												if (mobileCharcardChat) {
@@ -692,6 +706,7 @@ export function AppMainContent(props: AppMainContentProps) {
 									{(!paymentLinksHidden || kioskDemo) && (
 										<button
 											type="button"
+											data-usage-event="app-main-content.set-mobile-menu-ui6.click"
 											onClick={() => {
 												document
 													.querySelector<HTMLButtonElement>(
@@ -708,6 +723,7 @@ export function AppMainContent(props: AppMainContentProps) {
 										<button
 											type="button"
 											data-app-id="land.naia.slides"
+											data-usage-event="app-main-content.set-active-app-ui3.click"
 											onClick={() => {
 												setActiveApp("land.naia.slides");
 												setMobileMenu(false);
@@ -724,6 +740,7 @@ export function AppMainContent(props: AppMainContentProps) {
 									<button
 										type="button"
 										data-testid="web-mobile-bgm-btn"
+										data-usage-event="app-main-content.web-mobile-bgm-btn-ui1.click"
 										onClick={() => {
 											setMobileMenu(false);
 											window.dispatchEvent(new CustomEvent("naia:bgm-toggle"));
@@ -733,6 +750,7 @@ export function AppMainContent(props: AppMainContentProps) {
 									</button>
 									<button
 										type="button"
+										data-usage-event="app-main-content.set-active-app-ui4.click"
 										onClick={() => {
 											setActiveApp("settings");
 											setMobileMenu(false);
@@ -799,6 +817,7 @@ export function AppMainContent(props: AppMainContentProps) {
 								type="button"
 								className="web-mobile-sheet-handle"
 								aria-label="Resize conversation"
+								data-usage-event="app-main-content.set-mobile-sheet-ui1.click"
 								onClick={(event) => {
 									// Pointer gestures are handled on pointerup; detail=0 is a keyboard or assistive activation.
 									if (event.detail !== 0) return;
@@ -936,6 +955,7 @@ export function AppMainContent(props: AppMainContentProps) {
 											className="naia-chat-mode"
 											aria-label={t("ai.avatarZoomIn")}
 											title={t("ai.avatarZoomIn")}
+											data-usage-event="app-main-content.avatar-corner-zoom-in-ui1.click"
 											onClick={() => {
 												const camera = getCameraActions();
 												camera.zoom(0.1);
@@ -950,6 +970,7 @@ export function AppMainContent(props: AppMainContentProps) {
 											className="naia-chat-mode"
 											aria-label={t("ai.avatarZoomOut")}
 											title={t("ai.avatarZoomOut")}
+											data-usage-event="app-main-content.avatar-corner-zoom-out-ui1.click"
 											onClick={() => {
 												const camera = getCameraActions();
 												camera.zoom(-0.1);
@@ -994,6 +1015,7 @@ export function AppMainContent(props: AppMainContentProps) {
 												avatarPanRef.current.active = false;
 												setAvatarPanActive(false);
 											}}
+											data-usage-event="app-main-content.avatar-corner-pan-ui1.click"
 											onClick={() => {
 												if (avatarPanRef.current.moved) {
 													avatarPanRef.current.moved = false;
@@ -1045,6 +1067,7 @@ export function AppMainContent(props: AppMainContentProps) {
 											className="naia-chat-mode"
 											aria-label={t("ai.avatarReset")}
 											title={t("ai.avatarReset")}
+											data-usage-event="app-main-content.avatar-corner-reset-ui1.click"
 											onClick={() => getCameraActions().reset()}
 										>
 											⌂
@@ -1242,6 +1265,7 @@ export function AppMainContent(props: AppMainContentProps) {
 											aria-label={t("appbar.closeApp")}
 											title={t("appbar.closeApp")}
 											data-testid="active-app-close-btn"
+											data-usage-event="app-main-content.active-app-close-btn-ui1.click"
 											onClick={() => closeRunningApp(activeApp)}
 										>
 											✕

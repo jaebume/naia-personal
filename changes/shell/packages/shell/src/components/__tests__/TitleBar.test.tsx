@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // @vitest-environment jsdom
 import {
 	cleanup,
@@ -8,7 +8,7 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { t } from "../../lib/i18n";
+import { getLocale, setLocale, t } from "../../lib/i18n";
 
 const {
 	mockMinimize,
@@ -171,6 +171,16 @@ afterEach(() => {
 });
 
 describe("UC-HOUSE title bar", () => {
+	const initialLocale = getLocale();
+	beforeEach(async () => { await setLocale("ko"); });
+	afterEach(async () => { await setLocale(initialLocale); });
+	it("localizes the guest controls and task count", async () => {
+		await setLocale("en");
+		render(<TitleBar {...props()} onTeam={vi.fn()} houseBusy={3} />);
+		expect(screen.getByRole("button", { name: "Invite or remove avatars" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Work together" })).toBeInTheDocument();
+		expect(screen.getByTitle("Open Naia’s home").textContent).toContain("Tasks 3");
+	});
 	it("keeps both save warnings and the active count independent outside the room", () => {
 		const controls = props();
 		const { rerender } = render(
@@ -182,9 +192,10 @@ describe("UC-HOUSE title bar", () => {
 			/>,
 		);
 		const opener = screen.getByTitle("나이아의 집 열기");
-		expect(opener.textContent).toMatch(/4명 작업 중.*내역 확인.*배치 미저장/);
+		// One avatar can own several jobs. The title counts jobs, not people.
+		expect(opener.textContent).toMatch(/작업 4건.*내역 확인.*배치 미저장/);
 		rerender(<TitleBar {...controls} houseBusy={1} houseDecorIssue />);
-		expect(opener.textContent).toContain("1명 작업 중");
+		expect(opener.textContent).toContain("작업 1건");
 		expect(opener.textContent).not.toContain("내역 확인");
 		expect(opener.textContent).toContain("배치 미저장");
 		rerender(<TitleBar {...controls} houseHistoryIssue />);

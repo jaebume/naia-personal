@@ -225,6 +225,7 @@ export function HistoryReader({
 						<select
 							aria-label="작업 바로가기"
 							value={reading ?? head.id}
+							data-usage-event="history-reader.select-ui1.select"
 							onChange={(e) => jump(e.currentTarget.value)}
 						>
 							{items.map((j, i) => (
@@ -245,6 +246,7 @@ export function HistoryReader({
 							data-updated={update || undefined}
 							aria-label={head.approval ? "승인 요청 보기" : "최신 작업으로"}
 							disabled={!reading && !head.approval}
+							data-usage-event="history-reader.house-jump-ui1.click"
 							onClick={latest}
 						>
 							<span aria-live="polite">

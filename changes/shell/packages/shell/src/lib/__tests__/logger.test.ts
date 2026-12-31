@@ -3,6 +3,58 @@ import { describe, expect, it, vi } from "vitest";
 import { Logger } from "../logger";
 
 describe("Logger", () => {
+	it("masks credentials in all parts of a diagnostic log", () => {
+		const spy = vi
+			.spyOn(globalThis.console, "warn")
+			.mockImplementation(() => {});
+		try {
+			Logger.warn(
+				"Auth?apiKey=privateComponent",
+				"failed #refresh_token=privateURL&status=401",
+				{
+					headers: {
+						"X-API-Key": "privateKey",
+						"Proxy-Authorization": "privateAuth",
+					},
+					nested: [
+						{
+							botToken: "privateBot",
+							client_secret: "privateSecret",
+							idToken: "privateId",
+						},
+					],
+					tokenCount: 42,
+					detail: "?token=Bearer privateBearer",
+					boundary: `${" ".repeat(1529)}sk-privateBoundaryValue`,
+				},
+			);
+			const line = spy.mock.calls[0][0];
+			expect(line).not.toContain("private");
+			expect(line).toContain("status=401");
+			expect(line).toContain('"tokenCount":42');
+			expect(Logger.getRecentLogs(1)).toEqual([line]);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("bounds diagnostic messages and stops traversing oversized arrays", () => {
+		const spy = vi
+			.spyOn(globalThis.console, "info")
+			.mockImplementation(() => {});
+		try {
+			const items = new Array(10000).fill(0);
+			const readTail = vi.fn(() => 1);
+			Object.defineProperty(items, 9999, { get: readTail });
+			Logger.info("Test", "a".repeat(100000), { items });
+			expect(readTail).not.toHaveBeenCalled();
+			expect(spy.mock.calls[0][0].length).toBeLessThan(9000);
+			expect(spy.mock.calls[0][0]).toContain("[truncated]");
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
 	it("redacts nested content, auth headers and secrets before logging", () => {
 		const spy = vi
 			.spyOn(globalThis.console, "info")

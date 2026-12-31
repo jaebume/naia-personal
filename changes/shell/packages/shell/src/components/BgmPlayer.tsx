@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { listen } from "@tauri-apps/api/event";
 import {
 	createYoutubeIframeBridgeHandshake,
@@ -3021,6 +3021,7 @@ export function BgmPlayer({ naia }: Props) {
 					<button
 						type="button"
 						className="bgm-yt-notice-close"
+						data-usage-event="bgm-player.set-youtube-notice-ui1.click"
 						onClick={() => setYoutubeNotice(null)}
 						aria-label={t("bgm.close")}
 						title={t("bgm.close")}
@@ -3187,6 +3188,7 @@ export function BgmPlayer({ naia }: Props) {
 								className="bgm-yt-backdrop"
 								data-testid="bgm-backdrop"
 								aria-hidden="true"
+								data-usage-event="bgm-player.bgm-backdrop-ui1.click"
 								onClick={() => setAppExpanded(false)}
 							/>
 						)}
@@ -3512,6 +3514,7 @@ export function BgmPlayer({ naia }: Props) {
 											className="bgm-local-import-btn"
 											data-testid="bgm-local-upload"
 											disabled={localImportBusy}
+											data-usage-event="bgm-player.bgm-local-upload-ui1.click"
 											onClick={() => localFileInputRef.current?.click()}
 										>
 											{localImportBusy ? t("bgm.webUploading") : t("bgm.webUpload")}
@@ -3573,6 +3576,7 @@ export function BgmPlayer({ naia }: Props) {
 													title={t("bgm.webRemove")}
 													aria-label={`${t("bgm.webRemove")} ${localNames[idx]}`}
 													data-testid="bgm-local-remove"
+													data-usage-event="bgm-player.bgm-local-remove-ui1.click"
 													onClick={(event) => {
 														event.stopPropagation();
 														void removeLocalFile(localPaths[idx]);
@@ -3656,6 +3660,7 @@ export function BgmPlayer({ naia }: Props) {
 								type="button"
 								className="bgm-mobile-mini-bar__btn"
 								data-testid="bgm-mobile-mini-open"
+								data-usage-event="bgm-player.bgm-mobile-mini-open-ui1.click"
 								onClick={() => {
 									setAppTab("youtube");
 									setAppExpanded(true);
@@ -3669,6 +3674,7 @@ export function BgmPlayer({ naia }: Props) {
 								type="button"
 								className="bgm-mobile-mini-bar__btn bgm-mobile-mini-bar__btn--stop"
 								data-testid="bgm-mobile-mini-stop"
+								data-usage-event="bgm-player.bgm-mobile-mini-stop-ui1.click"
 								onClick={stopAndDismissMobileYoutube}
 								title={t("bgm.stop")}
 								aria-label={t("bgm.stop")}
@@ -3728,6 +3734,7 @@ export function BgmPlayer({ naia }: Props) {
 							<button
 								type="button"
 								className="bgm-web-now-playing__btn"
+								data-usage-event="bgm-player.set-app-expanded-ui1.click"
 								onClick={() => setAppExpanded((prev) => !prev)}
 								title={t("bgm.appToggleTitle")}
 								aria-label={t("bgm.appToggleTitle")}
@@ -3738,6 +3745,7 @@ export function BgmPlayer({ naia }: Props) {
 								type="button"
 								className="bgm-web-now-playing__btn bgm-web-now-playing__btn--stop"
 								data-testid="bgm-web-stop-btn"
+								data-usage-event="bgm-player.bgm-web-stop-btn-ui1.click"
 								onClick={isMobileOrPortrait ? stopAndDismissMobileYoutube : togglePlay}
 								title={t("bgm.stop")}
 								aria-label={t("bgm.stop")}

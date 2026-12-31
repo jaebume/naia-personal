@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { invoke } from "@tauri-apps/api/core";
 import {
 	type MouseEvent,
@@ -537,6 +537,7 @@ export function AppBar({ onAddApp }: AppBarProps) {
 						title={t("hardkoG1a.appBar.deleteMode", {
 							name: mode.names?.[locale] ?? mode.name,
 						})}
+						data-usage-event="app-bar.handle-remove-app-7.click"
 						onClick={(e) => handleRemoveApp(e, mode.id)}
 					>
 						✕
@@ -630,15 +631,17 @@ export function AppBar({ onAddApp }: AppBarProps) {
 							role="dialog"
 							aria-modal="true"
 							aria-label={t("appbar.appStore")}
+							data-usage-event="app-bar.set-kiosk-store-notice-ui1.click"
 							onClick={() => setKioskStoreNotice(false)}
 						>
 							<div
 								className="app-bar-url-dialog"
 								role="document"
+								data-usage-event="app-bar.stop-propagation-ui1.click"
 								onClick={(e) => e.stopPropagation()}
 							>
 								<p>{t("hardkoG1a.appBar.webStoreNotice")}</p>
-								<button type="button" onClick={() => setKioskStoreNotice(false)}>
+								<button type="button" data-usage-event="app-bar.set-kiosk-store-notice-ui2.click" onClick={() => setKioskStoreNotice(false)}>
 									{t("hardkoG1a.close")}
 								</button>
 							</div>
@@ -772,6 +775,7 @@ export function AppBar({ onAddApp }: AppBarProps) {
 										<button
 											type="button"
 											className="app-bar-ctx-menu__item"
+											data-usage-event="app-bar.handle-ctx-close-app-ui1.click"
 											onClick={handleCtxCloseApp}
 										>
 											{t("appbar.closeApp")}

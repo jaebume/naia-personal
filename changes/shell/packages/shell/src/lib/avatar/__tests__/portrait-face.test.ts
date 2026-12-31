@@ -21,6 +21,12 @@ describe("portrait face", () => {
 				},
 			};
 			const rig = portraitRig(manifest);
+			const canonical = { ...manifest, speech_motion: { version: "1" } };
+			expect(portraitRig(canonical)).toBeUndefined();
+			expect(portraitRig({ ...manifest, animations: {
+				...manifest.animations,
+				talking: { loop: true, clip: "clips/talking-ko.webm" },
+			} })).toBeUndefined();
 			expect(rig?.paint?.eyes).toHaveLength(2);
 			expect(rig?.paint?.eyes[0]).not.toEqual(rig?.paint?.eyes[1]);
 			for (const [label, id] of bustNames) {

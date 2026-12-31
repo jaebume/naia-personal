@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { ResilientVideo } from "./ResilientVideo";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -1956,6 +1956,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
 									className="onboarding-step__bg-upload-btn"
 									data-testid="onboarding-avatar-upload"
 									disabled={avatarUploading}
+									data-usage-event="onboarding-wizard.onboarding-avatar-upload-ui1.click"
 									onClick={() => avatarFileInputRef.current?.click()}
 								>
 									{avatarUploading
@@ -2027,6 +2028,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
 									className="onboarding-step__bg-upload-btn"
 									data-testid="onboarding-bg-upload"
 									disabled={bgUploading}
+									data-usage-event="onboarding-wizard.onboarding-bg-upload-ui1.click"
 									onClick={() => bgFileInputRef.current?.click()}
 								>
 									{bgUploading
@@ -2175,6 +2177,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
 											key={voice.id}
 											type="button"
 											className={`onboarding-step__option${cloudVoice === voice.id ? " onboarding-step__option--selected" : ""}`}
+											data-usage-event="onboarding-wizard.set-cloud-voice-ui1.click"
 											onClick={() => {
 												setCloudVoice(voice.id);
 												setWebVoiceURI("");
@@ -2196,6 +2199,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
 											className="onboarding-step__input"
 											aria-label={t("onboard.voice.cloudTitle")}
 											value={cloudVoice}
+											data-usage-event="onboarding-wizard.set-cloud-voice-ui2.select"
 											onChange={(e) => {
 												const nextId = e.target.value;
 												if (!nextId) return;

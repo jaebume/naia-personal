@@ -31,6 +31,7 @@ type device struct {
 }
 type gate struct {
 	sync.Mutex
+	dispatch                       dispatchQueue
 	music                          musicGrant
 	library                        musicIndex
 	job                            *mobileJob
@@ -45,6 +46,7 @@ type gate struct {
 	tries                          int
 	cancel                         context.CancelFunc
 	session                        context.Context
+	sessionExpiry                  *time.Timer
 }
 
 func token() string         { return base64.RawURLEncoding.EncodeToString(randBytes(32)) }
@@ -91,6 +93,10 @@ func (g *gate) issueCode(target string) {
 	tell("code", g.code)
 }
 func (g *gate) end() {
+	if g.sessionExpiry != nil {
+		g.sessionExpiry.Stop()
+		g.sessionExpiry = nil
+	}
 	g.music = musicGrant{}
 	g.library = musicIndex{}
 	if g.cancel != nil {
@@ -98,6 +104,29 @@ func (g *gate) end() {
 	}
 	g.token = ""
 	g.challenge = ""
+}
+
+// Called with the gate held. Expire idle sessions even if the browser's
+// timers are suspended. A previous login's callback cannot end a new login.
+// An extension only moves the deadline; recheck it on wake instead of
+// resetting a timer on every request.
+func (g *gate) watchExpiry(session context.Context) {
+	if session == nil || session != g.session || g.token == "" {
+		return
+	}
+	delay := min(time.Until(g.idle), time.Until(g.absolute))
+	if delay <= 0 {
+		// An in-flight device challenge is independent of the expired token.
+		challenge := g.challenge
+		g.end()
+		g.challenge = challenge
+		return
+	}
+	g.sessionExpiry = time.AfterFunc(delay, func() {
+		g.Lock()
+		defer g.Unlock()
+		g.watchExpiry(session)
+	})
 }
 func (g *gate) revoke() {
 	g.Lock()
@@ -111,6 +140,7 @@ func (g *gate) revoke() {
 		return
 	}
 	g.phone = device{}
+	g.dispatch.clear()
 	tell("phone", "")
 }
 func (g *gate) validPeer(p peer) bool {
@@ -197,6 +227,7 @@ func (g *gate) auth(w http.ResponseWriter, r *http.Request, p peer) {
 		g.approval = nil
 		g.clearJobs()
 		g.phone = deviceInfo
+		g.dispatch.clear()
 		g.code = ""
 		tell("phone", p.Name)
 		answer(w, 200, obj{"ok": true})
@@ -235,6 +266,7 @@ func (g *gate) auth(w http.ResponseWriter, r *http.Request, p peer) {
 		g.token = token()
 		g.idle = time.Now().Add(15 * time.Minute)
 		g.absolute = time.Now().Add(4 * time.Hour)
+		g.watchExpiry(g.session)
 		tell("authenticated", p.Name)
 		answer(w, 200, obj{"token": g.token})
 	}
@@ -318,13 +350,16 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.Lock()
-	if !g.validPeer(p) || g.token == "" || !same("Bearer "+g.token, r.Header.Get("Authorization")) || time.Now().After(g.idle) || time.Now().After(g.absolute) {
+	if g.token != "" && (!time.Now().Before(g.idle) || !time.Now().Before(g.absolute)) {
+		g.watchExpiry(g.session)
+	}
+	if !g.validPeer(p) || g.token == "" || !same("Bearer "+g.token, r.Header.Get("Authorization")) || !time.Now().Before(g.idle) || !time.Now().Before(g.absolute) {
 		g.Unlock()
 		fail(w, 401, "다시 연결하세요.")
 		return
 	}
 	if r.URL.Path != "/poll" && r.URL.Path != "/approvals" && r.URL.Path != "/portrait" && r.URL.Path != "/progress" && r.URL.Path != "/bgm-stop" &&
-		r.URL.Path != "/house" && r.URL.Path != "/house-portrait" {
+		r.URL.Path != "/house" && r.URL.Path != "/house-portrait" && r.URL.Path != "/house-jobs" {
 		g.idle = time.Now().Add(15 * time.Minute)
 	}
 	session := g.session
@@ -349,6 +384,10 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/house" || r.URL.Path == "/house-portrait" {
 		houseHTTP(w, r.WithContext(ctx))
+		return
+	}
+	if r.URL.Path == "/house-jobs" || r.URL.Path == "/house-assign" || r.URL.Path == "/house-stop" {
+		g.dispatchHTTP(w, r.WithContext(ctx), session)
 		return
 	}
 	g.handleWork(w, r.WithContext(ctx), session)

@@ -681,10 +681,8 @@ export function unlockAudioContext(): void {
 	}
 	try {
 		if (typeof window.AudioContext === "function") {
-			const ctx = getSharedAudioContext();
-			if (ctx.state === "suspended") {
-				void ctx.resume?.()?.catch?.(() => {});
-			}
+			// The shared-context getter already resumes it in this gesture.
+			getSharedAudioContext();
 		} else {
 			const WebkitCtor = (
 				window as unknown as { webkitAudioContext?: typeof AudioContext }

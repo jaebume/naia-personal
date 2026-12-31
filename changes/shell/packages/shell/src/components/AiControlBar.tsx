@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { useEffect, useRef, useState } from "react";
 import { writeNaiaUiConfig } from "../lib/adk-store";
 import { getCameraActions } from "../lib/avatar/camera-actions";
@@ -272,6 +272,7 @@ export function AiControlBar({
 						? t("hardkoG1a.layout.switchLandscape")
 						: t("hardkoG1a.layout.switchPortrait")
 				}
+				data-usage-event="ai-control-bar.layout-orientation-toggle-ui1.click"
 				onClick={() => {
 					const next = toggleLayoutOrientation(layoutOrientation);
 					if (isKioskDemo()) {

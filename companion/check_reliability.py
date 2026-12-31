@@ -26,7 +26,8 @@ def watch(case):
     ctx=dict(approval_policy=NS(options=lambda:dict(watch=True,claim=True,mentions=False)),
              ROOT=source/'nonexistent-fixture',STATE='mock',room=lambda:dict(latestSeq='2',canPost=True),
              DELAYS=[5,10,20,40,60],time=time,json=json,
-             api=NS(ROOM='fixture',call=lambda _:dict(roomId='fixture',messages=[row])),
+             api=NS(ROOM='fixture',get=lambda _:'placeholder',call=lambda _:dict(roomId='fixture',messages=[row])),
+             room_context=NS(LIMIT=100,fetch=lambda _:[row],clean=lambda s,*_:s,readable=lambda m:True),
              room_post=NS(PATH='/mock',invoke=post,background_digest=lambda *_:'digest',
                           confirm_background=lambda *_:decision),vault=NS(put=lambda _,obj:saved.append(copy.deepcopy(obj))),
              allowed=lambda:True,rpc=lambda _:dict(jobs=[]),safe=lambda s:s,brain=brain)

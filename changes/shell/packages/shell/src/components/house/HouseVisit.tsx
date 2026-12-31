@@ -17,7 +17,9 @@ const reactions: Partial<Record<Kind, [string, string]>> = {
 	tea: ["sip", "차 향이 좋네"],
 	treats: ["snack", "한 입 냠냠"],
 	pine: ["water", "새잎이 났네"],
-	peony: ["water", "물 좀 줄까?"],
+	peony: ["water", "물 주는 중"],
+	cushion: ["rest", "폭신하다"],
+	star: ["spin", "별이 돈다!"],
 	tulips: ["water", "쑥쑥 자라렴"],
 	jar: ["flower", "✿ 매화 향기"],
 	cat: ["pet", "♡ 쓰담쓰담"],
@@ -141,6 +143,7 @@ function startVisit(
 	room: HTMLElement,
 	turn: number,
 	pair: number | null,
+	previous?: HTMLElement,
 ) {
 	const area = room.getBoundingClientRect();
 	const floor = stage.getBoundingClientRect();
@@ -162,7 +165,7 @@ function startVisit(
 			)
 				continue;
 			const hello = [
-				["산책할래?", "응, 같이 가자!"],
+				["안녕!", "반가워!"],
 				["오늘 어때?", "기분 좋은걸!"],
 				["차 한잔할까?", "좋아, 고마워!"],
 			][pair % 3];
@@ -193,6 +196,8 @@ function startVisit(
 			: [];
 	});
 
+	type Walk = { next: number; stop: () => void; piece?: HTMLElement; nextPair?: never };
+	let stroll: (() => Walk) | undefined;
 	for (let offset = 0; offset < seats.length; offset++) {
 		const index = (turn + offset) % seats.length;
 		const seat = seats[index];
@@ -200,41 +205,45 @@ function startVisit(
 		const r = seat.getBoundingClientRect();
 		if (r.width < 140 || r.height < (seats.length > 1 ? 120 : 145)) continue;
 
-		// Scale and translation share the same easing. Even at full stride
-		// the seat stays inside its lane plus any empty space at the ends.
+		// visit-trip scales to .68 about the feet. Use the freed space on
+		// both sides without covering a neighbour's click target.
 		const left = index ? r.left : area.left + 12;
 		const right = index + 1 < seats.length ? r.right : area.right - 12;
-		const stride = Math.min(210, area.width * 0.18);
-		const inset = r.width * 0.08;
+		const inset = r.width * 0.16;
+		const minX = left - r.left - inset;
+		const maxX = right - r.right + inset;
+		const rise = Math.max(0, r.bottom - floor.top - r.height * 0.68 - 54);
 		const options = pieces.flatMap(({ piece, box, reaction }) => {
 			const dx = center(box) - center(r);
-			const dy = box.top + box.height * 0.65 - (r.bottom - 36);
-			const distance = Math.hypot(dx, dy);
-			if (distance > Math.min(630, area.width * 0.49)) return [];
-			const x = clamp(
-				dx * 0.65,
-				Math.max(-stride, left - r.left - inset),
-				Math.min(stride, right - r.right + inset),
-			);
-			const y = clamp(dy * 0.45, -36, Math.min(8, floor.bottom + 8 - r.bottom));
-			if (Math.hypot(x, y) < 10) return [];
+			const sit = reaction[0] === "rest";
+			const gap = sit ? 0 : box.width * 0.32 + r.height * 0.13;
+			const x = clamp(Math.sign(dx) * Math.max(0, Math.abs(dx) - gap), minX, maxX);
+			const dy = box.bottom - box.height * 0.08 - (r.bottom - 20);
+			const y = clamp(dy, -rise, 0);
+			// Never trigger a remote interaction across another seat.
+			if (Math.abs(dx - x) > gap + 36 || Math.abs(dy - y) > r.height * 0.32)
+				return [];
 			return [
-				{ piece, box, reaction, x, y, score: distance + Math.random() * 360 },
+				{ piece, box, reaction, x, y, score: (piece === previous ? 2 : 0) +
+					(Math.hypot(x, y) < 40 ? 1 : 0) + Math.random() },
 			];
 		});
 		const target = options.sort((a, b) => a.score - b.score)[0];
 		if (!target) {
-			const x = seats.length === 1 ? (turn % 2 ? -1 : 1) : index === 0 ? -1 : 1;
-			return {
+			const x = seats.length === 1
+				? (turn % 2 ? minX : maxX)
+				: index === 0 ? minX : maxX;
+			stroll ??= () => ({
 				next: seats.length === 1 ? turn + 1 : index + 1,
 				stop: move(
 					seat,
-					x * (seats.length === 1 ? stride : inset),
-					-32,
+					x,
+					-Math.min(rise, floor.height * 0.22),
 					"stroll",
 					"",
 				),
-			};
+			});
+			continue;
 		}
 		const { piece, box, reaction, x, y } = target;
 		const back = move(seat, x, y, ...reaction);
@@ -251,7 +260,7 @@ function startVisit(
 			);
 			overlay.style.setProperty(
 				"--mouth-y",
-				r.bottom + y - r.height * 0.735 - area.top - py + "px",
+				r.bottom + y - r.height * 0.595 - area.top - py + "px",
 			);
 			overlay.style.setProperty("--face", px > area.width * 0.76 ? "-1" : "1");
 			overlay.dataset.action = reaction[0];
@@ -260,6 +269,7 @@ function startVisit(
 		piece.dataset.visited = "";
 		return {
 			next: index + 1,
+			piece,
 			stop() {
 				delete piece.dataset.visited;
 				if (overlay) {
@@ -270,13 +280,14 @@ function startVisit(
 			},
 		};
 	}
+	return stroll?.();
 }
 
 export function useHouseVisit(members: readonly string[], enabled: boolean) {
 	const root = useRef<HTMLDivElement>(null);
 	const turn = useRef(0);
 	const pair = useRef(0);
-	const social = useRef(true);
+	const social = useRef(false);
 	useLayoutEffect(() => {
 		const room = root.current;
 		const stage = room?.querySelector<HTMLElement>(".house-stage");
@@ -291,6 +302,7 @@ export function useHouseVisit(members: readonly string[], enabled: boolean) {
 			return;
 		const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 		let visit: ReturnType<typeof startVisit>;
+		let previous: HTMLElement | undefined;
 		let timer: number;
 		const blocked = () =>
 			document.hidden ||
@@ -304,7 +316,7 @@ export function useHouseVisit(members: readonly string[], enabled: boolean) {
 			visit?.stop();
 			visit = undefined;
 			if (!blocked())
-				timer = window.setTimeout(begin, 12000 + Math.random() * 14000);
+				timer = window.setTimeout(begin, 6500 + Math.random() * 4500);
 			else if (!document.hidden && !reduced.matches)
 				timer = window.setTimeout(reset, 5000);
 		}
@@ -320,6 +332,7 @@ export function useHouseVisit(members: readonly string[], enabled: boolean) {
 					room,
 					turn.current,
 					social.current ? pair.current : null,
+					previous,
 				);
 				if (visit) {
 					if (visit.nextPair !== undefined) {
@@ -327,6 +340,7 @@ export function useHouseVisit(members: readonly string[], enabled: boolean) {
 						social.current = false;
 					} else {
 						turn.current = visit.next;
+						previous = visit.piece;
 						social.current = true;
 					}
 				}

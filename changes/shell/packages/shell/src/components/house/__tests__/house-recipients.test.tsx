@@ -27,7 +27,10 @@ vi.mock("../../VideoAvatarCanvas", () => ({ VideoAvatarCanvas: () => null }));
 vi.mock("../HouseInterior", () => ({ HouseInterior: () => null }));
 // No furniture or movement clock in the recipient/badge fixture. The
 // UC-HOUSE idle visits browser test exercises the real layout and timers.
-vi.mock("../HouseVisit", () => ({ useHouseVisit: () => null, VisitProps: () => null }));
+vi.mock("../HouseVisit", () => ({
+	useHouseVisit: () => null,
+	VisitProps: () => null,
+}));
 vi.mock("../HouseIdeas", () => ({ HouseIdeas: fake.menu }));
 vi.mock("../house-jobs", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../house-jobs")>()),
@@ -497,7 +500,7 @@ it("never redirects a hidden question when an individual recipient is changed", 
 	expect(fake.start).not.toHaveBeenCalled();
 });
 
-it("does not let the history panel add a busy worker to a pending question", async () => {
+it("lets the owner add a busy worker explicitly from history", async () => {
 	await openRoom();
 	click("공통 질문");
 	type();
@@ -514,12 +517,11 @@ it("does not let the history panel add a busy worker to a pending question", asy
 		]),
 	);
 	click("B 작업 내역");
-	expect(
-		screen.getByRole("button", { name: "작업 담당으로 선택" }),
-	).toBeDisabled();
-	click("닫기 ×");
+	click("작업 담당으로 선택");
 	act(() => fake.update([]));
-	expect(screen.getByRole("textbox", { name: "A" })).toHaveValue("synthetic");
+	expect(screen.getByRole("textbox", { name: "A, B" })).toHaveValue(
+		"synthetic",
+	);
 });
 
 it("reopens a stopped individual instruction only for its owner without overwriting a different draft", async () => {
@@ -608,21 +610,49 @@ it("retains the chosen recipient until the draft and active task finish", async 
 	expect(screen.getByRole("alert")).toHaveTextContent("저장 실패");
 });
 
-it("does not add a busy avatar back into an existing common question", async () => {
+it("keeps explicitly selected busy recipients while a common draft is edited", async () => {
 	await openRoom();
 	click("공통 질문");
 	click("B 선택");
 	act(() => fake.update([{ who: "A", state: "running" }]));
 	type();
 	act(() => fake.update([]));
-	expect(screen.getByRole("textbox", { name: "B" })).toHaveValue("synthetic");
+	expect(screen.getByRole("textbox", { name: "A, B" })).toHaveValue(
+		"synthetic",
+	);
 	await act(async () => {
-		click("1명에게 보내기 ↑");
+		click("2명에게 보내기 ↑");
 	});
 	expect(fake.start).toHaveBeenCalledWith(
-		[{ who: "B", task: "synthetic", choice: undefined, project: false }],
+		["A", "B"].map((who) => ({
+			who,
+			task: "synthetic",
+			choice: undefined,
+			project: false,
+		})),
 		true,
 	);
+});
+
+it("keeps individual input available through three streams and offers queue cancellation", async () => {
+	await openRoom();
+	const tasks = ["running", "running", "running", "queued"].map((state, i) => ({
+		who: "A",
+		task: "work " + i,
+		id: "job" + i,
+		model: "test",
+		state,
+		phase: state,
+		start: Date.now(),
+	}));
+	act(() => fake.update(tasks));
+	expect(screen.getByText("진행 3 · 대기 1")).toBeInTheDocument();
+	type();
+	await act(async () => click("1명에게 보내기 ↑"));
+	expect(fake.start).toHaveBeenCalledTimes(1);
+	click("A 작업 내역");
+	expect(screen.getByRole("button", { name: "대기 취소" })).toBeEnabled();
+	expect(screen.getAllByRole("button", { name: "작업 중단" })).toHaveLength(3);
 });
 
 it("preserves individual typing begun during a slow mobile roster refresh", async () => {

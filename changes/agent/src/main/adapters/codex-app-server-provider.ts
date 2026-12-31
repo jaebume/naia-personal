@@ -47,6 +47,7 @@ export const CODEX_PROVIDER_CATALOG = Object.freeze([
 ]);
 
 export interface CodexTurnInput {
+  readonly thinkingLevel?: string;
   readonly ax?: boolean;
   readonly avatarWorker?: boolean;
   readonly allowHouseReads?: boolean;
@@ -171,6 +172,7 @@ export function makeCodexAppServerProvider(deps?: {
       const axTools = deps?.axExecutor?.specs().filter((spec) => opts.tools?.some((t) => t.name === spec.name)) ?? [];
       for await (const event of runTurn({
         model: deps?.model ?? config.model,
+        ...(config.thinkingLevel ? { thinkingLevel: config.thinkingLevel } : {}),
         prompt: folded.prompt,
         photos: messages.flatMap(m => m.role === "user" ? (m.inlineImages ?? []).map(image =>
           "data:" + image.mimeType + ";base64," + image.data) : []),
@@ -227,35 +229,28 @@ export interface RpcPeer {
 
 type SpawnCodex = () => Promise<ChildProcessWithoutNullStreams>;
 
-// app-server 는 reasoning effort 를 안 실으면 Codex CLI 기본값(`max`)을 쓴다.
-// 그런데 gpt-5.4 는 `max` 를 더는 받지 않는다(지원: none/low/medium/high/xhigh) —
-// 그대로 두면 앱 채팅 turn 이 400(unsupported_value)으로 통째로 죽는다. 그래서 항상
-// 지원되는 값을 명시한다. 기본은 대화형 음성 채팅에 맞춘 `medium`(낮은 지연으로
-// 문장 단위 스트리밍이 자연스럽게 겹치게) 이고, `NAIA_CODEX_REASONING_EFFORT` 로
-// 덮을 수 있다. subagent 경로(subagent-codex.ts)가 쓰는 `--config
-// model_reasoning_effort` 와 동일한 검증된 스위치다.
+// Use the validated Naia preference per conversation, including newly started workers.
 const ALLOWED_EFFORTS = new Set(["none", "low", "medium", "high", "xhigh"]);
-const APP_SERVER_REASONING_EFFORT = ALLOWED_EFFORTS.has(
-  process.env.NAIA_CODEX_REASONING_EFFORT ?? "",
-)
-  ? (process.env.NAIA_CODEX_REASONING_EFFORT as string)
-  : "medium";
+function codexEffort(level?: string) {
+  const value = level ?? process.env.NAIA_CODEX_REASONING_EFFORT;
+  return value && ALLOWED_EFFORTS.has(value) ? value : "high";
+}
 
 /** The desktop launcher adds the shared Naia MCP only for an initial
  * "app-server" argument. Workers run the same CLI with global overrides. */
-export function codexServerArgs(worker: boolean): string[] {
+export function codexServerArgs(worker: boolean, level?: string): string[] {
   return [
     ...(worker ? ["--config", "mcp_servers={}", "--config", "features.memories=false"] : []),
-    "app-server", "--config", `model_reasoning_effort="${APP_SERVER_REASONING_EFFORT}"`,
+    "app-server", "--config", `model_reasoning_effort="${codexEffort(level)}"`,
     // A standalone CLI does not inherit the desktop provisioning service.
     // Use the native Windows isolation backend where policy and OS permit it.
     ...(process.platform === "win32" ? ["--config", "features.prefer_mxc=true"] : []),
   ];
 }
 
-async function defaultSpawnCodex(worker = false): Promise<ChildProcessWithoutNullStreams> {
+async function defaultSpawnCodex(worker = false, level?: string): Promise<ChildProcessWithoutNullStreams> {
   const { spawn } = await import("node:child_process");
-  const args = codexServerArgs(worker);
+  const args = codexServerArgs(worker, level);
   if (process.platform === "win32") {
     return spawn(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", [codexExecutable(), ...args].join(" ")], {
       stdio: ["pipe", "pipe", "pipe"],
@@ -442,7 +437,7 @@ export async function* runCodexAppServerTurn(
   const signal = input.signal;
   const opening = peerFactory ? peerFactory() : input.ax
     ? makeCodexRpcPeer(() => spawnCodexAx(axCwd!, axModelCatalog))
-    : makeCodexRpcPeer(() => defaultSpawnCodex(input.avatarWorker === true));
+    : makeCodexRpcPeer(() => defaultSpawnCodex(input.avatarWorker === true, input.thinkingLevel));
   let peer: RpcPeer;
   try {
     peer = await waitForCodex(opening, signal, "spawn");
@@ -723,7 +718,7 @@ export function codexAxConfig(): Record<string, unknown> {
     ...Object.fromEntries(AX_DISABLED_FEATURES.map((name) => [`features.${name}`, false])),
     "mcp_servers": {}, "hooks": {}, "plugins": {}, "web_search": "disabled",
     "approval_policy": "never", "sandbox_mode": "read-only",
-    "project_doc_max_bytes": 0, "model_reasoning_effort": "low",
+    "project_doc_max_bytes": 0, "model_reasoning_effort": "high",
     "analytics.enabled": false, "otel.exporter": "none", "otel.trace_exporter": "none",
     "otel.metrics_exporter": "none", "otel.log_user_prompt": false, "otel.log_agent_responses": false,
     "history.persistence": "none", "feedback.enabled": false, "check_for_update_on_startup": false,

@@ -31,7 +31,7 @@ fn regular(f:&File)->bool {
     #[cfg(unix)] { use std::os::unix::fs::MetadataExt; f.metadata().is_ok_and(|m|m.nlink()==1) }
     #[cfg(not(any(unix,windows)))] {false}
 }
-fn read_small(p:&Path,max:u64)->Value {
+pub(super) fn read_small(p:&Path,max:u64)->Value {
     let Ok(m)=p.symlink_metadata() else {return Value::Null};
     if !m.is_file() || m.len()>max {return Value::Null}
     let Ok(f)=File::open(p) else {return Value::Null};

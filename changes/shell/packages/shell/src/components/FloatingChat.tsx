@@ -209,6 +209,7 @@ export function FloatingChat({
 						className="float-control"
 						title="기본 위치와 크기로 복원"
 						aria-label="기본 위치와 크기로 복원"
+						data-usage-event="floating-chat.float-control-ui1.click"
 						onClick={() => commit(null)}
 					>
 						<svg
@@ -231,6 +232,7 @@ export function FloatingChat({
 						aria-expanded={expanded}
 						title={expanded ? "대화창 접기" : "대화창 펼치기"}
 						aria-label={expanded ? "대화창 접기" : "대화창 펼치기"}
+						data-usage-event="floating-chat.float-control-ui2.click"
 						onClick={toggle}
 					>
 						<svg

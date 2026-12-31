@@ -1146,6 +1146,7 @@ test("UC-HOUSE idle neighbors greet each other and stop for reduced motion",asyn
 	await room.locator(".house-guests button").filter({hasText:"화연"}).click();
 	await room.locator(".house-side .house-primary").click();
 	await page.mouse.move(2,2);
+	await expect(room.locator(".nh-piece[data-visited]")).toHaveCount(1,{timeout:16000});
 	await expect(room.locator('[data-visit="greet"]')).toHaveCount(1,{timeout:41000});
 	await expect(room.locator('[data-visit="reply"]')).toHaveCount(1);
 	await page.waitForTimeout(2550);

@@ -145,6 +145,8 @@ for (const [name, id] of bustNames) {
 }
 export function portraitRig(m: NvaManifest) {
 	if (
+		// Canonical speech always owns a bundle that supplies its own atlas.
+		"speech_motion" in m ||
 		m.animations.idle?.clip !== "clips/portrait.webm" ||
 		m.animations.talking?.clip !== m.animations.idle.clip
 	)

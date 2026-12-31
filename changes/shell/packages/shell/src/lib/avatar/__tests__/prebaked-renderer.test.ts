@@ -357,6 +357,31 @@ describe("PrebakedAvatarRenderer", () => {
 		expect((renderer as unknown as { speak?: unknown }).speak).toBeUndefined();
 	});
 
+	it("plays the declared legacy speech loop for a solo desktop avatar, then returns to idle", async () => {
+		const manifest = baseManifest();
+		const clip = "clips/talking-ko.webm";
+		manifest.animations.talking = { clip, loop: true, can_talk: true };
+		manifest.speech_clips = { "speech-ko": { clip, locale: "ko-KR", audio: "embedded" } };
+		const resolveAssetUrl = vi.fn(async (path: string) => `blob:${path}`);
+		const renderer = new PrebakedAvatarRenderer({manifest, locale: "ko-KR", resolveAssetUrl});
+		const video = makeVideo();
+		renderer.start(video, document.createElement("canvas"));
+		try {
+			await Promise.resolve();
+			await Promise.resolve();
+			renderer.setSpeakingVisual(true);
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(resolveAssetUrl).toHaveBeenCalledWith(clip);
+			renderer.setSpeakingVisual(false);
+			await Promise.resolve();
+			await Promise.resolve();
+			expect(resolveAssetUrl).toHaveBeenLastCalledWith("clips/idle.webm");
+		} finally {
+			renderer.stop();
+		}
+	});
+
 	it("keeps the idle clip on setSpeakingVisual(true) — no talking/aiueo loop (SoT 8)", async () => {
 		const manifest = baseManifest();
 		const resolveAssetUrl = vi.fn(async (path: string) => `blob:${path}`);

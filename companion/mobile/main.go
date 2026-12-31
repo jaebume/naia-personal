@@ -21,11 +21,13 @@ import (
 func (g *gate) reserveDeployment() bool {
 	g.Lock()
 	defer g.Unlock()
-	if g.job != nil && g.job.state == "unsaved" {
+	// A connection timeout is not an acknowledgement that queued work stopped.
+	if g.job != nil && g.job.state == "unsaved" || g.dispatch.active() > 0 {
 		return false
 	}
 	select {
 	case busy <- struct{}{}:
+		g.dispatch.closed = true
 		return true
 	default:
 		return false
@@ -72,6 +74,11 @@ func main() {
 		return
 	}
 	defer ln.Close()
+	if stopDispatch, err := g.dispatchPipe(); err == nil {
+		defer stopDispatch()
+	} else {
+		tell("notice", "아바타 작업 연결에 실패했습니다. PC에서 작업을 확인하세요.")
+	}
 	shutdown, err := g.confirmPipe()
 	if err != nil {
 		tell("notice", "휴대폰 승인 연결을 사용할 수 없습니다. PC에서 확인하세요.")

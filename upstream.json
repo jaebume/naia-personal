@@ -7,13 +7,13 @@
     {
       "repo": "shell",
       "path": "docs/requirements.md",
-      "sha256": "e6a05ed8f1e71e82946bfa9cd1a53ddf2ac6f3f3307c32152049b089abbefec9",
+      "sha256": "5f681cb9e60ce91994cf1bfbd75330fb39114168b9fb25087c298c1d456f3129",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "docs/user-scenarios.md",
-      "sha256": "6d6239e83082bac7fe5cce3de9538cceb2656bfda213a1df7f72c7edfff7bd3b",
+      "sha256": "70f0152b19d95be4cbe5faf2095010f5ec6ce46e90806e76751e4ddb56b0f4ec",
       "modified": true
     },
     {
@@ -37,7 +37,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/e2e/chat-tools.spec.ts",
-      "sha256": "85787fa86709d155024acfd89c5e8200ddf79950d311cc96afc793f168aa2e55",
+      "sha256": "120935b50352dab037b3430842fab1fbd933d2b12686b341d4434ec02b418605",
       "modified": true
     },
     {
@@ -67,7 +67,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src-tauri/src/house_build.ps1",
-      "sha256": "199ea1c7fafc6cdc1bf53a6fda7d34c1186311004ffd2b08d809df0c457225c7",
+      "sha256": "c5d4fa1b4ef0e9051437d6cc2f23ef5d0b5738bda7729775e306a47c5feddb99",
       "modified": false
     },
     {
@@ -79,7 +79,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src-tauri/src/lib.rs",
-      "sha256": "fa33ea3cb07a5008d9fb5f9da9874b6f6a193eec92186bdba1fa3197eff1b7b2",
+      "sha256": "78e1bd5b3261b8dd994763b49a18d6460469d1eb2efded9e2aabe61df644debf",
       "modified": true
     },
     {
@@ -91,7 +91,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src-tauri/src/personal_checkin.rs",
-      "sha256": "d489cd8c1c36439b2ef3868b0ed80b10b2c9992bc3664b2e73be5ef5ec53286f",
+      "sha256": "f4b63d50876d19c619cc4f71ad8bcf2450b286a5bf9fd62af108793d0650b797",
       "modified": false
     },
     {
@@ -109,19 +109,19 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/AiControlBar.tsx",
-      "sha256": "f1bb18853eb4a6d6a3bcda0f2f1b0609d55b08cb0d9952a0c6fe9ec253306908",
+      "sha256": "5fb92da7f78cade1903bcf1820440bda48d12eedfc871a9662b21761f6e4f8c4",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/AppBar.tsx",
-      "sha256": "725a519d2934876fe1bb2624591cd4d53a16eab4c2b66d584a3fb822335c7d97",
+      "sha256": "1a44bb14deab76ebbc5d9e28d63509f6be04d56497bb16d2b0cbfc537f2a92c4",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/AppMainContent.tsx",
-      "sha256": "ac5ad54a1818a5552edb10d9a3c66fba3e41856bd78ccf4eea13db5c9f2d091d",
+      "sha256": "e689d8b896168774b34181ce03a99aaddb426824bb626b42e3e3c5f5674d1692",
       "modified": true
     },
     {
@@ -133,13 +133,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/BgmPlayer.tsx",
-      "sha256": "8b79c18eb1449abc755595392171d411702a1ae9e187515d645204f1d1aa3e21",
+      "sha256": "0e06a1be4703e81a885181a8b749bca42ffb202f01d16bbb2facc3d200eed16b",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/ChatArea.tsx",
-      "sha256": "e6c7817c631bc00a7afc55e97a7977598f1d1d71f800b07a08baf0314da66e48",
+      "sha256": "2c63951eed6f2f666a97ea62ba56f8e5020d2ccdc8307f6c23f581ee87e1610b",
       "modified": true
     },
     {
@@ -157,7 +157,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/FloatingChat.tsx",
-      "sha256": "073930637a0a9bc65b59f9e82cda89d02ab1f4cbb68cba2551f4ab1e2763f14c",
+      "sha256": "a90f6788c2e1e460ae9aee6c6df60d46655aded1e24696e842a3868d5e6b5761",
       "modified": false
     },
     {
@@ -169,7 +169,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/OnboardingWizard.tsx",
-      "sha256": "58b6543f34cc154f98d3049f13b432ecd72ca05689bdd1b452b6adcea7543a27",
+      "sha256": "20d3c7c8bcc80139269ba87ebf621cc574733fda4064144facf25afcb4cdea40",
       "modified": true
     },
     {
@@ -181,19 +181,19 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/SettingsTab.tsx",
-      "sha256": "caeb811fdb75adcd37afdd20ef8a5160d487e7382372f41e49855c6b188e2a91",
+      "sha256": "be888eaef236af998ca2fa941260df7fcb96f42930870490944a64d308e663ec",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/TaskProgress.tsx",
-      "sha256": "237b9b78ec156102d74f764fc1259790c672f63942df869a1c050873f35c7dd6",
+      "sha256": "61ce4487a51066b85a162108ada58536b22cfb2f4eec475b4f512123c55364c2",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/TitleBar.tsx",
-      "sha256": "e8535935913321cf32c19c8db189a06cb8c8e198a1e79529f5ed3395d99db655",
+      "sha256": "c9d2614bbfe490e5a3c388064b521c0e2f84ea7a50e09c9f2055e756265602d7",
       "modified": true
     },
     {
@@ -217,13 +217,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/__tests__/BgmPlayer.test.tsx",
-      "sha256": "6a679e68a5a6e229dbf6f7d99916298823c30bd29da57800c1f6e8094fe9a9ed",
+      "sha256": "278dc2a96b6399fafad683054b4fc287405fb8239dbcb7b538466985dd0d9901",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/__tests__/ChatArea.test.tsx",
-      "sha256": "563640c032268523647c4bce17520278fcac8ec8aee8672d3f04c03a31869b0e",
+      "sha256": "a958d5918b05455d980fdd3a32c79b79f03f847dba3b73242efbc3bfb672debf",
       "modified": true
     },
     {
@@ -253,7 +253,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/__tests__/SettingsTab.test.tsx",
-      "sha256": "b1a431ac287a03c1aba67265a0d407392161dead14f9f6807e2d3d236af3630b",
+      "sha256": "44c13b8a80535ae55931190e8c500895ab1d420ce4610b125855f40ced620af5",
       "modified": true
     },
     {
@@ -265,7 +265,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/__tests__/TitleBar.test.tsx",
-      "sha256": "1c4143e3fec08ee4e3e0a94a37a9eaf25b56507d5ec5574d6db71ecaf2462581",
+      "sha256": "0b0d244be84993fb87469552d92b86cea020857761f69607b1730e294886564f",
       "modified": true
     },
     {
@@ -301,43 +301,43 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HistoryReader.tsx",
-      "sha256": "4ccf70216eeabfe061289a1ee3864aaeebf8129df03d4899ee8c886e4de5c445",
+      "sha256": "45c3e7511dbd19d2176adea34f2b446b96205b359a9d8accd8c0c270329563bc",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseIdeas.tsx",
-      "sha256": "49e1053ad0f39807b7b776a454a5acf1f999a3e22c72013cf782cdf77f4f44e3",
+      "sha256": "8d3314f7f19ea6da4f340f1b63346464f726370fce5035c8958310304a9332e0",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseInterior.tsx",
-      "sha256": "6e05dfbb9c05da75780e3df798d493391e5018ea2e3022b6e15985e8bca8ade4",
+      "sha256": "c312b18e938ca54c8b910e0269b9861bb1b6463c04dd102f3e5247980e5846ed",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseRoom.tsx",
-      "sha256": "816174cfe756f995af2baf5d5f359cc215bf9e84633e853f6e03d48a813a1d80",
+      "sha256": "83e80d0bdeea986d44906276369a9ffb13ae9a146fddfb9a6b6d6b604c5dbb9d",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseUpdate.tsx",
-      "sha256": "957f15a0209cfac793d93667429add779d9a65420d07400b8d842bff6db940a2",
+      "sha256": "30fb5410e6380775936ea128267a90973fc0dd7d73f4a3cba501efa37f3921c8",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/HouseVisit.tsx",
-      "sha256": "9708ee770bcc7424cae94da38c6f7a7b6f3d08f70d306367ac83d6dde1a68165",
+      "sha256": "6a59b9ecb950b8dffe46415e7eab318afed30adfd2495a3b6030404b6d00c9bb",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/RoomLighting.tsx",
-      "sha256": "8223c82d1185e54ad9f901080951fa52ae0e0a4031a616fcea55e3cc875d3896",
+      "sha256": "5d734f1888ffb18dc6f115c8fdbccf87e58a94f59dbc90f9174ffa4c5a7c7c0d",
       "modified": false
     },
     {
@@ -349,7 +349,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/__tests__/HouseInterior.test.tsx",
-      "sha256": "3a59d916feaad098f8debdf4db0af6504111575cdc866e0fb7a4fae5de33dfd8",
+      "sha256": "40940f7e703bd48d5095bf9b5fa01fefcc811e057ee30ee9cb0014d135a31c7c",
       "modified": false
     },
     {
@@ -361,7 +361,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/__tests__/house-recipients.test.tsx",
-      "sha256": "a514e4dd2d58514b140f184738272bcd0529239f3c945430dd7ef6eb51a2b474",
+      "sha256": "404b273ce52d03496afdb49c226d05d11e4e6ae41c44bb216f049ed486322b58",
       "modified": false
     },
     {
@@ -385,13 +385,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/house-jobs.ts",
-      "sha256": "681c003086aef1d33d319c2fde51cd96f13e69a6bfafe6f1c77c84a138ea9a25",
+      "sha256": "890d1e653add8e07ba3faa65f5dacbaa0a47a8071652d5efc1f6c146acc6d041",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/house-room.css",
-      "sha256": "a3eb94b6b6a1a4a4a3760683322a9b41b445c09c495e0c1d0276e7a778333f18",
+      "sha256": "a524fa7793795dcc995d0b3077b2d66e9f14c6b13cad63b8f262df190585e2a1",
       "modified": false
     },
     {
@@ -415,7 +415,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/components/house/visit.css",
-      "sha256": "9981a205de22b9bb57fd114069db0c31d86639e85f5908343e9c826e63b22e37",
+      "sha256": "daa2d85f0672f091d65cf2182257c58502d50cd0797f63d30927800de1c4b2fe",
       "modified": false
     },
     {
@@ -487,7 +487,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/__tests__/logger.test.ts",
-      "sha256": "8b7cd629e092e8939907568a721f215bb90dc9391d2b156ba1ebe60c24fcd2ca",
+      "sha256": "7fff96ec9ae5be09a37f0eea94262fed5136a808e7b2723080539991c50280a6",
       "modified": true
     },
     {
@@ -523,13 +523,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/avatar/__tests__/portrait-face.test.ts",
-      "sha256": "38191ca866285aa776b9eb6d9d0fce2cf117982fbf4e0a32241039c414acf7a4",
+      "sha256": "53403481d75643c28d5e8d44bcd305764574b5e263b2e5211ff64dd0af78a173",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/avatar/__tests__/prebaked-renderer.test.ts",
-      "sha256": "124a33908fd3258562ba8d35d04bbb902956e153e72102bc49321c7b2398d200",
+      "sha256": "991b2e659aa195816a7d0cb7c1c6435ff86476cf8d14b518a9328abc742ac9b6",
       "modified": true
     },
     {
@@ -595,13 +595,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/avatar/portrait-face.ts",
-      "sha256": "f1eea05330dadd2e038a1704f0d1a75b7517d7ec18475731e9f487510b253433",
+      "sha256": "7934817455e00c0ea66a8699d8189debe483aa440c16d6560d84776f94231e10",
       "modified": false
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/avatar/prebaked-renderer.ts",
-      "sha256": "73102ba514004cd8add8255dc754d79cc1fa8bd487d253891313a7c3a3f1e86c",
+      "sha256": "03d4ff226f3919071572baa1181c235476296203503ecd6f90c36011567f920f",
       "modified": true
     },
     {
@@ -619,7 +619,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/config.ts",
-      "sha256": "9ee5c2cba55d5855183e815afa1ea99ecee9c35ad8f935ca950b867f8aa68d9f",
+      "sha256": "cf4af66888fa20fd4ad965ec3598dd9e0864781721b9f2d8fb1498cc15d5b8ec",
       "modified": true
     },
     {
@@ -643,13 +643,13 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/llm/model-defaults.ts",
-      "sha256": "31aa52c80548b5accfe83c9e8c7a09a8fb400052e4b1ef5c6ecfbd8cb7fccf34",
+      "sha256": "3b5f0c9c14512a54ae993be56ef44781917bf37f89ce395a22d30429d5d236a3",
       "modified": true
     },
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/logger.ts",
-      "sha256": "d4b2e31952ee849538d5101b58ed5c214fdb8f1f509d5c7f893d029be21bf8a2",
+      "sha256": "c94edd9d36ab5d0f3d7c679820436e312163188e2485e5c64724b72a039e86d3",
       "modified": true
     },
     {
@@ -733,7 +733,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/lib/voice/audio-queue.ts",
-      "sha256": "fad172408dabc5f36938d737aab4afb814a71a62cb9834db9c5a7e996240eac0",
+      "sha256": "8dd30d30b5272ce84a44fb87180ded4b919ff3e6c019e3fc7a92c4477c0968e1",
       "modified": true
     },
     {
@@ -751,7 +751,7 @@
     {
       "repo": "shell",
       "path": "packages/shell/src/styles/global.css",
-      "sha256": "4e96085f9d8f27aea42b495a32e35ba259a47c53197d48b6ae2052149f21c9e8",
+      "sha256": "3f307c8bca1f6aa0a4d40930e2f2c945eb117950314040eb9381408edd44f765",
       "modified": true
     },
     {
@@ -833,15 +833,868 @@
       "modified": false
     },
     {
+      "repo": "shell",
+      "path": "packages/shell/src-tauri/src/mobile_dispatch.rs",
+      "sha256": "2ca9c8c4fe50dca6db4ebdce2cff87043b0fa35e5858539c92accb2b72ea3b3e",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/__tests__/lab-auth.test.ts",
+      "sha256": "cb0b530478fb0a95ba3c7ecb46bdf279140514e4d3299c83c17db22f4b6aa510",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/ChatArea.installed-app.test.tsx",
+      "sha256": "d72b419be17e58bb7d7b06bdf52b5055105e619e2af51b6501ceebda1148e2b3",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/ChatArea.stream-settle.test.tsx",
+      "sha256": "cdf6821041f2e472d58398c7ac5b0f1f42bbcb96bd78360aba57a6eaf117f0e2",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/ChatArea.tool-calls-group.test.tsx",
+      "sha256": "a9353e74ae71ba164d668e485308f52cae5a06cc9ee5fe8b87ca40bd72eac20e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/ChatArea.user-message-order.test.tsx",
+      "sha256": "c2db60ae50705e07b72f29da972ac6083e03e00b3ff661fe62fe272dd17d05f5",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/ChatArea.web-opfs-auto-approve.test.tsx",
+      "sha256": "c4b963f485b10bcaab36fbb1c5f472cfa505c7c5ab283fceeab0dca4008f1bad",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/ChatArea.web.test.tsx",
+      "sha256": "af768592d3dab734c72d5c18ddf29d85f9b97d563ed117b01d45ae7f059380ed",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/OnboardingWizard.web-polish.test.tsx",
+      "sha256": "1124b955472b085b8556f67cfcc5f9f239360ad376f5670fe9c6b2acc0ad2d88",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/VideoAvatarCanvas.web.test.tsx",
+      "sha256": "03f76b183ccb28d8901242022689a11a7da6c8ac6a67fc376766f765c013e3dc",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/mobile-dispatch.ts",
+      "sha256": "132567fb87eb549b5ab2eda67099f4a2c9f7eaf4177af52a900480560c0b9137",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/__tests__/mobile-dispatch.test.ts",
+      "sha256": "e762602449ee67d359add6d31d9a6ea7067211d84cc7a910f91c38924c4a7c11",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/house/__tests__/house-dispatch.test.ts",
+      "sha256": "f54bb34d86a9821cd16c4f3b7d3982abec8f815129be4f3fe0f036bad3960478",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/i18n.ts",
+      "sha256": "f13260dbcf71a736c07b695a96f774780de35d1750cdc5d9bfd4d78737db3107",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/nva-alpha-bake.ts",
+      "sha256": "633bd47c9a0e4af8232869924d658bf7153a16a0a1168452ee1e61228e9b9dde",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/nva-speech/__tests__/canonical-speech.test.ts",
+      "sha256": "ddf35cc98cd681fc34036df687173d5ce028ff2b56d13b099df157f562550bad",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/kiosk-demo/knowledge.test.ts",
+      "sha256": "195486cd647216f25a7e74bc7e1fd0a78ed3a7054a98aef59cf8c4eed17997ad",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/command-table.ts",
+      "sha256": "beb7ef90936d799a9450f6d3a3cf6d79d59b13eef68dfc2ca80e37e40d52ef16",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/vivari-adk-skills.ts",
+      "sha256": "b424581abceb01dc24b9093c843d59a8196bf6b8983bc08e35fe2b0c4a4de2d8",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/__tests__/w418-app-clock-ux.test.tsx",
+      "sha256": "b0b2feb7b75b0c1b7307b1ef74643e02b857b0cef7e45b649154b93a0e585d6e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/i18n-web-strings.test.ts",
+      "sha256": "dfb707fc4d796de946e5c31aa8350698fe2b4d1113be4926fd19d9e8b90f7218",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/local-bridge-fix-10c.test.ts",
+      "sha256": "536353e24a257c380a8c55e757870f81aad4d84db6cdbdd8122a245bd04b1950",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/radio-dj-lab.contract.test.ts",
+      "sha256": "f1a59372656069481f435d0fdff53d8699ee79d93c71a922e498933d21002d83",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/__tests__/App.test.tsx",
+      "sha256": "3054b387edad7cecff546ce2c6251819ae35405be1480a828d5b71df5fadb004",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/ChatArea.thinking-layout.test.tsx",
+      "sha256": "16d42089a0b9026836f9a2a1e64e17a59faaf7967fb0e106afe2748b5049cb36",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/BgmPlayer.mobile-perf.test.tsx",
+      "sha256": "fe2c105687a3bdad16fec9918974489328bc2a50a238e2ab11cf5d1ef0ce904e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/__tests__/single-adk-root-guard.test.ts",
+      "sha256": "3a8dc81c73923a55b7c7bfa8a3e5908e0b504a18e43d4f3f56ee088cea424d1d",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/__tests__/w420a-codex-trace-office-reminder.test.tsx",
+      "sha256": "e0f211697f3f4c53f94acc049dba605ed89a1763ab5c34c96af603b75da03be5",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/__tests__/w420i-yt-search-charcard.test.tsx",
+      "sha256": "e83a72526d9381ef84bc3e743619339c7500a98cfe9f8a5bc30255cef9dab88f",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/__tests__/installer-instance.test.ts",
+      "sha256": "388eda2c6f0680acbdafed59545eaf5d0bb707b2128094ca88bc9c076c8b6f5f",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/__tests__/web-hosted-apps.test.ts",
+      "sha256": "71e2b877333086976bbf5ee1f8577cfc4bd2e4e2f73ce63e802a450cfd25e5f9",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/stage-runtime.mjs",
+      "sha256": "65aa49908e2f79ed64e3304602692558c37c81060098aa1c21c0bcf6a018c10a",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/validate-memory-checkout.mjs",
+      "sha256": "8245a32f2e088259eb849ecacb8a2d5d1ffe28f46e466865da2ac13785edada6",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/__tests__/validate-memory-checkout.test.ts",
+      "sha256": "3d6197ebf86635d20a21d36d5bc5795208af8ba1bd0692c1742523b241935154",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/stage-naia-bridge.mjs",
+      "sha256": "356d4e765086a7dad274b28b09e0e9f9e92edecf5418897cb1f9bd56d9926f76",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/verify-naia-bridge-smoke.mjs",
+      "sha256": "a9eb7ffb23689d6727cb77b1ccfe24b2bee058c1e6bf1122945f13a5b5053264",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/__tests__/stage-naia-bridge.test.ts",
+      "sha256": "8158b9f9b2b3be3c7ffeb2b36b1b6073cd34d337edfe3e13b565dce169a42f30",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/smallmodel-import.integration.test.tsx",
+      "sha256": "aa35473bb6f1aef87a960e32a9bfb2d009bc3966358d8f37a94f41f4490fc8be",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/model-facing-tools.contract.test.ts",
+      "sha256": "362b7b7c613501c09562bb153eb32a8a664887cca6e773875fda07b648db7f12",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/transfer/policy.test.ts",
+      "sha256": "7e2f24cc95ebd0c21825c3eaa6e6528037dae603263daf65ce9bfc1df40e02dd",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/__tests__/vivari-codex-wiring.test.ts",
+      "sha256": "7af3697d8ba15cf86d950b10bfd0cc0df1e5c1659c2683aaab76903782011b2e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/web-worker/__tests__/agent-worker-account-session.test.ts",
+      "sha256": "58e833c405f9a0abe50813e851599b4d87b6df295c759907e4a0e5688ccae9df",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/__tests__/generic-installed-slides.test.tsx",
+      "sha256": "1bfff3cf8225b762414e3a5e13ceaba27290ff2e36bc8be92fb650cae4506d3e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/workspace/__tests__/WebOfficePreview.slides-open.test.tsx",
+      "sha256": "42f67e06d0b5598d55da651f451faed353b997378e516510ecc85e0ba68ee266",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "docs/progress/usage-events/event-inventory.md",
+      "sha256": "e18ed4e1bea51dcec75dad04a8e7d5debce8978e833c6dc0e0c4e2b0c322b758",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/bundle-budget.json",
+      "sha256": "c8754296b8022146692a5a817f0105cb2e7a3dcdbe085909a9a8f32663dcf104",
+      "modified": true,
+      "notice": "Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0"
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/public/ga4.js",
+      "sha256": "49e3f3c0544f73a3c2745be50232da22b076e21645af31b2aaf885e96678f142",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/configure-android-release.test.mjs",
+      "sha256": "9e48cc667fb2ccef9e194af8f4ccacf51913190aa43a737e62fd2b6b4cc51b9e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/AxDashboardApp.tsx",
+      "sha256": "991947c7930a5f0c46d3158662cf1e99ae0c13034f93d1108622a7fafa137b08",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/AxDocExtra.tsx",
+      "sha256": "cb1b0b7760c8a8d84a126fa7d668b227711103b082c113791de7e97ba13424d5",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/AxReminderHost.tsx",
+      "sha256": "09250105407fafa07ba737584a2da8014501a18bfd64bba2200f7e3d96840e9f",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/AxVibeHost.tsx",
+      "sha256": "810d4c0b0ac5f11af0d32afec6e88c4469f569411110129fabd24147a6a9cf89",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/AxVibePreviewPanel.tsx",
+      "sha256": "58af8a94a24c0f76a85edf1174a3ba08699bfe0fb29191be41bfcb396004671f",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/__tests__/ax-dashboard-context-tracking.test.tsx",
+      "sha256": "cc595dad27b1d16f460cee6295d49d745f7c5c39f634be44afdc7f2991708401",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/__tests__/ax-dashboard-sw-preview.test.tsx",
+      "sha256": "63c42eb60491bb91a3a7a86be97f1e27e916c60e3a58a2e9542d5d651154c917",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/__tests__/ax-embed-single-source.test.tsx",
+      "sha256": "ab683903a038e6c33b9d81bdeb6889512147c58093f138cbe0e4ed6e6a877835",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/ax-dashboard.css",
+      "sha256": "99d88ea64dd93dd852e978a4034929bc86aec73cc82914ae3db444f2ecc28800",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/i18n/en.ts",
+      "sha256": "a3615e62dd9e6ea754c7d99f1969b6c4849e919477caab6211e26bb750194f0c",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/i18n/index.ts",
+      "sha256": "025346650afe53b69a0f1095a80f4d4d3a268eaf80d26d0fc58b47f6313b5ada",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/i18n/ko.ts",
+      "sha256": "16de08e507d62704f879b2da5b48936c9aa8c3c92ffb6d5949c26adc67c6d848",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/i18n/types.ts",
+      "sha256": "cd8b617e8e8b7ac44cc7e121d81af9d007bee16a53c81c3bd37d43aad8a01097",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/work/work-ledger-view.ts",
+      "sha256": "f8990abed51a6eeb24aac417674ad9c50d98fe7f29249c1eaef282b20b293124",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/charcard/CharCardApp.tsx",
+      "sha256": "d18f3857bc19ce17f6b838ba51f243d9691dfc9b424329aa14858a3a9c7e80ed",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/cloud-drive-sync/CloudDriveSyncApp.tsx",
+      "sha256": "51f1561abb513d8adfe2e8ed82222a8f3c147b0b9219bbb922a636f724aede88",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/cloud-drive-sync/CloudSyncModePrompt.tsx",
+      "sha256": "ff0b2db23659d71e092e537fa90aa853eb5e55e5f0b98201b5aaabf7b2548916",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/settings/index.tsx",
+      "sha256": "457822f8946b6639f7da197c2fa4523d69c9ea0c799234f3378a7123f0e44bbe",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/slides/SlidesControls.tsx",
+      "sha256": "af9f3fcf142dec426bfd06940b9a16fd5dd82ac7176378077aa4647a08fa6210",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/workspace/HerdrWorkspaceRail.tsx",
+      "sha256": "a76c59a49f4faa8a86c29b1f6201cd9d393c04181e1c8835be7285cc9a17b35a",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/workspace/StaticPagesPublishModal.tsx",
+      "sha256": "405e4829d3e2c2ec21b5bbd72cbc96195f4b4e54c264baba4f199e0654b50a50",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/workspace/WebOfficePreview.tsx",
+      "sha256": "e1a9b9de6577789dce29ba69a05ec0889629842d2b0928daadfa321a6f65afee",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/workspace/WebVivariTerminalPanel.tsx",
+      "sha256": "f69cd44e620046aa7de77808a35b8b373925983f5078519f92ba7889f324e08a",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/workspace/WebWorkspace.tsx",
+      "sha256": "e1081cf0e28054302f3ed8a63175445e0552adb2a8e520a11a964df7646df661",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/AxApprovalDraft.tsx",
+      "sha256": "14ead296b7524c7a7040d9ff8da38ea2c797995ea7a5e3a59a8dd85b2ec3f6fb",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/BugReportConsentModal.tsx",
+      "sha256": "6c6b21a2ca8f60a3657445bd4df10a7a77dc1f0a6eb19a5af8be62e67b7a2c45",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/CharacterThemeSettings.tsx",
+      "sha256": "c1eeaf904f72718f1ad59554c49bf7d18eeb274636ba2b65a4bffa0cbd4f9a66",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/ChatApprovalCard.tsx",
+      "sha256": "fc854115fc96f020f620bbfdfc7afe7b66b41251e1ef4184ecfc489aff410036",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/ChatMarkdown.tsx",
+      "sha256": "1129d5802599b2e66405af831dbe690eaec8ca6e8b600336cf54d7b0e95c6fc3",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/KioskDemoGate.tsx",
+      "sha256": "dfc1dc9903b0212f1c5546edce7b3ac47174e04f7d784b33ca419aa49040a893",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/KnowledgeSettingsTab.tsx",
+      "sha256": "97a4f92ba99e0e4444ffe3335fdc41640786722698050c40077954079b6a9017",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/LocalBridgeSettingsSection.tsx",
+      "sha256": "45071e5e762f486a790396265e66529cfac36b447102478fd6e345f14f0fd23f",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/MacSafariNotice.tsx",
+      "sha256": "f8d1cc2a74cb02acd2a6b1f240883e5fb5d5a6f7ee381f648505bca25f1fe612",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/SkillsTab.tsx",
+      "sha256": "96ce6189f17f4545201512b566ddbf6354be3149716987df17aa3da803aa3731",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/SmallLlmSection.tsx",
+      "sha256": "ef4adf37edd2e0c7039c4276c7626fc3df7859191a4b68c12501b940f4c8127e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/StudioApp.tsx",
+      "sha256": "0036f023aef2d931d4c52cf589affdcd637ef0ba7dea30a8f948253f7a14e5d9",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/StudioVoiceRefPanel.tsx",
+      "sha256": "242dde613b00df771216689caea691922088ad81f0c5d6a0d848580fc39341fd",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebAppInstallLink.tsx",
+      "sha256": "ab2eb4957e4cdf798ad78794515241d937519c6509d4f31e6c76bde401ae6393",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebChatEngineSelect.tsx",
+      "sha256": "432d0bf85fdd07f96f06e3d69debd837ca593e3f30eb29fe65db074690b39b7f",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebCreditChip.tsx",
+      "sha256": "dc581f89b50bb5e05576643a6fc585e0e400676479f9229803efce96d0b73217",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebGpuVoxCpm2SettingsSection.tsx",
+      "sha256": "16ba6090c4273a84999a0f9e8c017dc829c2aef1ef211b473045a2dcf25cb65c",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebLoginPromptModal.tsx",
+      "sha256": "497ac32034cbe71e842afe682ea61af2322691a62c0e282ade80d3f6c2ebdfce",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebLoginScreen.tsx",
+      "sha256": "bada28d3b0a1e78fe5157382d80fe684894b801ca3a38751dc743db15cc342bd",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebLogoutBackupModal.tsx",
+      "sha256": "089b9ab0343d5d7b73eb89a368d7f3f75f27d0df5e7b5a80f661888754b21f64",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebModelStatusBar.tsx",
+      "sha256": "d3b994967c1e482b6980a70fc856e44e716fe475c35c7ab610387fadde714e9b",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebOpfsCloudBackupSection.tsx",
+      "sha256": "1994b3c7bd72ea49373b38f9a2392773965254d0541efb8bd251683ac004c345",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebPushSettings.tsx",
+      "sha256": "f3af80cd9b7cde3d4d64c89c81f7f5f9e39eb3b92ceca45c28d018561adaa95e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebRuntimeHarnessBar.tsx",
+      "sha256": "88a55d2cbfb1008085cc17e2ea60465f0656c7191297301e13a0c1355db5a176",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebSlugOwnerGuard.tsx",
+      "sha256": "00f0c6476fea6f8973c38c606a3aaeb809a69d65e6f31096fc9a698cb89cdc15",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebStarterCards.tsx",
+      "sha256": "df8ec2dbfbf585ae214e61f519ec24063743d4cee172b0aec22985f16e745637",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebVisualAgentSlugSettings.tsx",
+      "sha256": "d5d24e489298521bace1c02d65cc213221539d555c010d3c8e767579223f643e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebWelcomeGuide.tsx",
+      "sha256": "722b8b83e68d86857838014b47b00dd7e86bbab9f8769fd515a57036025dbf2f",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebWorkspaceSetup.tsx",
+      "sha256": "ba8f7e0878d344fa29dde5ddf769f7d5ca0389c2af676b9623e3c2f807b538ba",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/WebWorkspaceZipBackupSection.tsx",
+      "sha256": "3448a665e3efa98aab3636e58eb281ab1d5f6615a9b23e9e99e03dd5e752ae60",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/ChatArea.html-generation-status.test.tsx",
+      "sha256": "909a2f0c378e54bfc4a6c32d84de99a8e1c67dbcb4cee21b9288e924d5dfb176",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/LocalBridgeSettingsSection.test.tsx",
+      "sha256": "a6c9800326fe558e506d91fd2758eea2961534140bb9c8672e9e91b54bf64403",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/WebOpfsCloudBackupSection.test.tsx",
+      "sha256": "c340a9f8424ab8b958cc77a4350f00b9b8adadc4acc1e591d342b34c34d2edc6",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/i18n-hardko-g1a.test.ts",
+      "sha256": "d2a24a045cba11151a341df599a503e0eed3ff756b7707849490081bedfacdb0",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/local-bridge-fix-7b.test.ts",
+      "sha256": "01f166a5d5b0129a26f58c64881971ae78b44b3388c846a614be9070c1059732",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/nva.test.ts",
+      "sha256": "6316cfff5796d2364620e194f8af4204eef964ee2099d6405c300591d003edf5",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/__tests__/usage-events.test.ts",
+      "sha256": "49f3430d3d8fad9e310564356f69c604d3cfbca14ab754070a163a5cd08c14df",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/nva-speech/speech-tier-schema.ts",
+      "sha256": "c8054721387dad3e323326feba30cf6dee4771d97646b0ba45cf97820d2136ba",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/ar.ts",
+      "sha256": "c64d245566acdaf56c61e3c015691bbdd12a0a911b3d1b530ef6d34b97eaa352",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/bn.ts",
+      "sha256": "92aca27846f85e6d01cc92c669c7e27850de6a9b7e1f0fc6f88239cd6fc158d8",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/chat-wire.ts",
+      "sha256": "a308fabb6e76f8849528bcb89d7d1a4f5f3f9a4b0781bc4e1e6c845f3eac4b5a",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/de.ts",
+      "sha256": "8b20e1ee6f78d28eddbfefe02bfaa9c5a841232641b3e1ee77f84e0967ca0f22",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/en.ts",
+      "sha256": "66224cea3b37c571799dd2e19571dd596d0f977bd53438eed66f54dcb0b9f004",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/es.ts",
+      "sha256": "1e7b539cf7310a1c22a6dae8ebadcece4bf3dac620c3d01c53a99c639eaff1ad",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/fr.ts",
+      "sha256": "00e03cd2e086aa5c46ea278106270b60287683f4e01e48d91e4d8f5039b60e73",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/hi.ts",
+      "sha256": "eb4df88b3623746ccc2aa293517eff2003eb18b007fc71fac82a6c24e6d9a796",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/id.ts",
+      "sha256": "f2127cc72cd48fabc6698bbcbb77425eddb3150c7bcd756fec12d1a5f44b5beb",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/ja.ts",
+      "sha256": "01f608c780649bdf7e0b2c9d167761a6d640b5314a1455113b12cb38b97c6951",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/ko.ts",
+      "sha256": "7743339eeb7d917097fb015b6e82b4758f18171e9df1868109cf3793d4ff8b9a",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/pt.ts",
+      "sha256": "b233afe033f12234c77a82c6e3d5a7587750e268ae917a96f5c35bc73bec16ca",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/ru.ts",
+      "sha256": "f5d8be4c41bcd49586bf3cdd6be0da88820118f2307f130a114a74cd70d8d993",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/speech-tier.ts",
+      "sha256": "84725a13d4f29aebf3ea40632ec63a70b49324bd54452e7873e4c2e60f66c64c",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/vi.ts",
+      "sha256": "3aadd94ef678bec15145ab4fb9452f691a1dd693fb50971e3b3e678a9b83da9e",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/locales/zh.ts",
+      "sha256": "10c68ffd567315716a6b67cb0a9badf1b96d1588fc775af6a8a6ed454208151d",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/usage-delivery.ts",
+      "sha256": "3585441588f519090613d2035a3f6db729892cccb314ec7daad6b1f2acb70773",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/usage-events.ts",
+      "sha256": "1857d515a7d8f509fb1940437eab9fda8fb55fc8ed7cebda2ac4d632c7698ba8",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/usage-inventory.ts",
+      "sha256": "cb9745e114cc9b928e164d6d382160b725d54e0dd3b9c71872d7302cc1b86466",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/usage-runtime.ts",
+      "sha256": "054d090048f75c54ae60b81c5e646e92747f138e303cfb39ac122ee35dd25b55",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/__tests__/ga4-csp.test.ts",
+      "sha256": "6078ec1f723e426a12cad9dd6d829aa6f2d9999c19adefef05233988e5926a4f",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/__tests__/w420b-merge-working-btn-publish.test.tsx",
+      "sha256": "27dc078ad78f4a903bddbd4434a9d9f4e20639a4d1e16e80a285be1e4ffd56f0",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/__tests__/web-stage1-features.test.tsx",
+      "sha256": "30a8d00222cacb6a4924b6d983d8f10154fe934c489c2d3c58a73632b9ad9a1c",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/vivari-clock.ts",
+      "sha256": "ffcf5201c7748977df9ca1df974362cf173b1783560091f89f2d16b08c00bf10",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/vivari-codex-engine.ts",
+      "sha256": "0a4b5d96f14b03d43c60bfcebd27ecaa74c82fd99bcb0781001d9d0d063608ef",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/apps/ax-dashboard/__tests__/ax-vibe-save-race.test.tsx",
+      "sha256": "38cf6d8415346010f0f26187da7b989676311e7ad9b69e1ca05b4502536c814f",
+      "modified": false
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/web-runtime/__tests__/w420f-trace-rename-skygarden.test.tsx",
+      "sha256": "7f7ecf32cc8ad4c5781950b43abcc7c8e3f7dee9227f3874154176e771e6407d",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/__tests__/platform-matrix.test.ts",
+      "sha256": "b2f125a254cff89c73f03a0f3454decb800666d249728cabc32736d080762e8c",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/scripts/prepare-steam-depot.mjs",
+      "sha256": "858b4a22f56f8ff5c8be2b7b6e89ef07bacd1f7220f46eee8c75d92b0fb4d4a8",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/components/__tests__/ChatArea.approval-notice.test.tsx",
+      "sha256": "beb3efcaac7da17385dac9498da222796a735fdca737fd5d80cba1f324c8aa9c",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/__tests__/macos-nva-fallback.test.ts",
+      "sha256": "c269905d016ba389386953f2ac310aea43de591dd849e949a4f2769ef589b674",
+      "modified": true
+    },
+    {
+      "repo": "shell",
+      "path": "packages/shell/src/lib/avatar/desktop-public-assets.ts",
+      "sha256": "ca39268c48ed1ddba048acfab4e2238054f0f42bd14ecd42f2721b1ce65a8237",
+      "modified": true
+    },
+    {
       "repo": "agent",
       "path": "docs/requirements.md",
-      "sha256": "0ab1fd202b05706c343c18a5b2f42a6a7f35557653b5f655018e15827bc46390",
+      "sha256": "eba919d555442f53945128a14905e73806cc8391f1429065f815d32f7f2ba98b",
       "modified": true
     },
     {
       "repo": "agent",
       "path": "docs/user-scenarios.md",
-      "sha256": "288c06baa29ed366b14a5dd1648757f914da3320ab58d5598b3b4e8495abd3dd",
+      "sha256": "51a0757b0e5026300eb4bae6f436b35fe5a1aebdd1b3a45c8a6cbd1f3b5e2449",
       "modified": true
     },
     {
@@ -871,7 +1724,7 @@
     {
       "repo": "agent",
       "path": "src/main/adapters/codex-app-server-provider.ts",
-      "sha256": "67ab19dac5cc4f8edce80574b2fd901f4f27d02aa89ddb4ddafec57a44758daf",
+      "sha256": "42c4760507e5215e12b1ac6f97bc3f6e39a0f1cd5c5169a4d85dec23b7a097fd",
       "modified": true
     },
     {
@@ -931,7 +1784,7 @@
     {
       "repo": "agent",
       "path": "src/main/adapters/turn-progress.ts",
-      "sha256": "03dc765e22c18d08eec487843233475a7fc8f46a011ee04aae67b9723716cae8",
+      "sha256": "3d740242fc4bd6973312a6acf3f2d91e3c0eebf2cb82799457bf44aad2f927c3",
       "modified": false
     },
     {
@@ -1010,6 +1863,60 @@
       "repo": "agent",
       "path": "src/test/uc1-openai-compat.contract.test.ts",
       "sha256": "d157c355eb12c240830925432482df4d540bb9caef1728966bbb369755dbc542",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "bin/naia-agent.mjs",
+      "sha256": "6b05b50cc4c2cf6d7803211b15a03b5c558f89065ac3380a68ffa23084c4313e",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "scripts/builds/agent-stdio-entry.mjs",
+      "sha256": "bcb1224e7befac11cbf227a91aa9b825e2431fa7d84a6e0d49787579b86c6528",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/delegate-agent-skill.contract.test.ts",
+      "sha256": "d21326142cf7e32f891b783bf43f0422aa1c84a9cef23286f375f22e8b2c22cd",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/discord-serve-process.integration.test.ts",
+      "sha256": "3331d5d6583421a60e597309d65d2102765b6e09dc41dc3d4fb7856190d10840",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/discord-trusted-state.contract.test.ts",
+      "sha256": "5a172e41f15ac8b6a36b879d65f651f9494391cdf9e2e8bfdfb846763b01a509",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/product-storage-boundary.contract.test.ts",
+      "sha256": "adafb5adf7eda814d77df35a33eec93d6d120ca9b8de7d83c610d57164770260",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/uc-knowledge.integration.test.ts",
+      "sha256": "371cd4b99cba4ba86ce5e269fb6027b6cf4cfa11ace2db71d248c34b85160720",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/uc1-memory-process.integration.test.ts",
+      "sha256": "c9a3db909ca5fece6c501eca6db98a0283db7836db12e397353ee457e7fbe73d",
+      "modified": true
+    },
+    {
+      "repo": "agent",
+      "path": "src/test/wire-union-drift.contract.test.ts",
+      "sha256": "a516995ca533be69544acc0162bdef62921bc179eb6b8eb3cc81e30b2669b455",
       "modified": true
     }
   ]

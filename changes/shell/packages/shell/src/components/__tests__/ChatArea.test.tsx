@@ -1,8 +1,9 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setupChatAreaTests, FakeSpeechRecognition, capturedRequests, mockInvoke, mockSendAppSkills } from "./chat-area-fixture";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { getLocale, setLocale } from "../../lib/i18n";
 import * as configApi from "../../lib/config";
 import { useChatStore } from "../../stores/chat";
 import { ChatArea } from "../ChatArea";
@@ -25,6 +26,9 @@ describe("ChatArea", () => {
 	registerChatAreaCases07();
 
 	describe("personal desktop sessions", () => {
+		const initialLocale = getLocale();
+		beforeEach(async () => { await setLocale("ko"); });
+		afterEach(async () => { await setLocale(initialLocale); });
 		// These cases exercise the editor and the queue with a ready local model.
 		// Keep their runtime fixture scoped away from admission and denial tests.
 		beforeEach(() => {

@@ -7,7 +7,7 @@
 <label id="pairbox" hidden>PC에 표시된 12자리 코드<input autocomplete="off" inputmode="numeric" id="code" maxlength="14" placeholder="0000 0000 0000"></label>
 <button class="primary wide" id="login" hidden>기기 키로 연결</button><p class="note" id="help" hidden>처음 등록할 때만 PC에서 발급한 코드를 입력하세요. 다음부터 같은 브라우저에서 자동으로 연결됩니다.</p></section>
 <div id="app" hidden>
-<nav><button id="talkTab" aria-pressed="true">음성 대화</button><button id="workTab" aria-pressed="false">PC 작업실</button><button id="bgmOpen" type="button" aria-label="배경음악" aria-controls="bgmPanel" aria-expanded="false">♫ 음악</button></nav>
+<nav><button id="talkTab" aria-pressed="true">음성 대화</button><button id="workTab" aria-pressed="false">PC 작업실</button><button id="dispatchOpen" type="button" aria-haspopup="dialog" hidden>팀 작업</button><button id="bgmOpen" type="button" aria-label="배경음악" aria-controls="bgmPanel" aria-expanded="false">♫ 음악</button></nav>
 <section id="bgmPanel" aria-label="배경음악" hidden>
  <div class="row"><select id="bgmTrack" aria-label="배경음악 선곡">
   <optgroup label="기본 음악"><option value="afternoon">Afternoon Whispers</option><option value="frosted">Frosted Horizons</option>
@@ -90,6 +90,30 @@
 <div id="avatarOptions"></div>
 <small role="status" id="avatarStatus"></small>
 <button type="button" class="primary wide" id="avatarApply" disabled>적용하기</button>
+</dialog>
+<dialog id="dispatchPanel" aria-labelledby="dispatchTitle">
+ <div class="row dispatchHead"><h2 id="dispatchTitle">팀 작업</h2><button type="button" id="dispatchClose" autofocus>닫기</button></div>
+ <div id="dispatchExpiry" role="alert" hidden><span>곧 잠깁니다. 미전송 입력은 지워집니다.</span> <button id="dispatchExtend" type="button">시간 연장</button></div>
+ <div id="dispatchBody">
+  <p id="dispatchState" role="status"></p>
+  <div id="dispatchForm">
+   <div class="row">
+    <label>담당 아바타<select id="dispatchWho" aria-label="담당 아바타"></select></label>
+    <label>작업 범위<select id="dispatchMode" aria-label="작업 범위">
+     <option value="workspace">기본 작업공간</option>
+     <option value="project">나이아 소스</option>
+     <option value="ask">질문만</option>
+    </select></label>
+   </div>
+   <small id="dispatchCapacity"></small>
+   <textarea id="dispatchTask" rows="3" maxlength="6000" aria-label="맡길 작업" placeholder="이 아바타에게 맡길 작업을 입력하세요"></textarea>
+   <div class="row"><small id="dispatchHint"></small><button id="dispatchSend" type="button" class="primary" disabled>맡기기</button></div>
+  </div>
+  <p id="dispatchNote" role="status"></p>
+  <div class="row"><h3>휴대폰에서 맡긴 작업</h3><button id="dispatchSync" type="button">새로고침</button></div>
+  <p id="dispatchEmpty">아직 맡긴 작업이 없어요.</p>
+  <div id="dispatchList"></div>
+ </div>
 </dialog>
 <dialog id="homePicker" aria-labelledby="homeTitle">
  <div class="row"><h2 id="homeTitle">나이아의 집</h2><button type="button" id="homeCancel" autofocus>닫기</button></div>

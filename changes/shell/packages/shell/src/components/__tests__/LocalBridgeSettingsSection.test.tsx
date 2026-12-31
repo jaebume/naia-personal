@@ -1,0 +1,832 @@
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "../../lib/i18n";
+import {
+	LocalBridgeSettingsSection,
+	MANUAL_BRIDGE_RUN_CMD,
+} from "../LocalBridgeSettingsSection";
+import {
+	getPendingWorkerBridgeConfigForTests,
+} from "../../lib/web-runtime/agent-bridge";
+import {
+	LOCAL_BRIDGE_CONFIG_KEY,
+	LOCAL_BRIDGE_TOKEN_KEY,
+	clearLocalBridgeToken,
+	formatLocalBridgeFetchError,
+	pairLocalBridge,
+	probeLocalBridge,
+} from "../../lib/web-runtime/local-bridge-client";
+import { setWebAssetsModeForTests } from "../../lib/web-runtime/web-assets";
+import {
+	getLocalBridgeAgent,
+	getWebChatEngine,
+	setLocalBridgeAgent,
+	setWebChatEngine,
+} from "../../lib/web-runtime/web-engine-select";
+
+function jsonResponse(body: unknown, status = 200): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+}
+
+describe("LocalBridgeSettingsSection", () => {
+	beforeEach(() => {
+		localStorage.clear();
+		sessionStorage.clear();
+		clearLocalBridgeToken();
+		setLocalBridgeAgent(null);
+		setWebChatEngine("direct");
+	});
+
+	afterEach(async () => {
+		cleanup();
+		vi.restoreAllMocks();
+		setWebAssetsModeForTests(null);
+		await setLocale("en");
+		delete (window as unknown as { __TAURI_INTERNALS__?: unknown })
+			.__TAURI_INTERNALS__;
+	});
+
+	it("probes bridge health and displays available adapters", async () => {
+		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+			expect(String(input)).toBe("http://127.0.0.1:3940/health");
+			return jsonResponse({
+				ok: true,
+				version: "0.1.0",
+				adapters: [
+					{ id: "agy", available: true },
+					{ id: "claude", available: true },
+					{ id: "codex", available: false },
+				],
+			});
+		});
+
+		render(<LocalBridgeSettingsSection fetchImpl={fetchMock as unknown as typeof fetch} />);
+
+		const urlInput = screen.getByTestId("local-bridge-url") as HTMLInputElement;
+		expect(urlInput.value).toBe("http://127.0.0.1:3940");
+
+		// [L10] Browser support notice is visible
+		expect(screen.getByTestId("local-bridge-browser-notice").textContent).toMatch(
+			/Chromium|Firefox/i,
+		);
+
+		fireEvent.click(screen.getByTestId("local-bridge-probe-btn"));
+
+		await waitFor(() => {
+			expect(screen.getByTestId("local-bridge-health-status").textContent).toMatch(
+				/connected|연결/i,
+			);
+		});
+		const adapterList = screen.getByTestId("local-bridge-adapters-list");
+		expect(adapterList.textContent).toContain("agy");
+		expect(adapterList.textContent).toContain("claude");
+	});
+
+	it("pairs with 6-digit code and stores token in localStorage by default (persist opt-out moves it) [H3]", async () => {
+		const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			expect(String(input)).toBe("http://127.0.0.1:3940/v1/pair/exchange");
+			expect(init?.method).toBe("POST");
+			return jsonResponse({
+				token: "persisted-secret-token-123",
+				tokenId: "tok-1",
+				expiresAt: Date.now() + 86_400_000,
+			});
+		});
+
+		render(<LocalBridgeSettingsSection fetchImpl={fetchMock as unknown as typeof fetch} />);
+
+		// Default persistToken checkbox must be checked (localStorage default)
+		const persistCheckbox = screen.getByTestId(
+			"local-bridge-persist-token",
+		) as HTMLInputElement;
+		expect(persistCheckbox.checked).toBe(true);
+
+		fireEvent.change(screen.getByTestId("local-bridge-pair-code"), {
+			target: { value: "654321" },
+		});
+		fireEvent.click(screen.getByTestId("local-bridge-pair-btn"));
+
+		await waitFor(() => {
+			expect(localStorage.getItem(LOCAL_BRIDGE_TOKEN_KEY)).toBe(
+				"persisted-secret-token-123",
+			);
+		});
+		expect(sessionStorage.getItem(LOCAL_BRIDGE_TOKEN_KEY)).toBeNull();
+
+		// Opting out migrates the live token to sessionStorage without clearing it
+		fireEvent.click(persistCheckbox);
+		expect(persistCheckbox.checked).toBe(false);
+		expect(sessionStorage.getItem(LOCAL_BRIDGE_TOKEN_KEY)).toBe(
+			"persisted-secret-token-123",
+		);
+		expect(localStorage.getItem(LOCAL_BRIDGE_TOKEN_KEY)).toBeNull();
+
+		// Opting back in migrates it back to localStorage
+		fireEvent.click(persistCheckbox);
+		expect(persistCheckbox.checked).toBe(true);
+		expect(localStorage.getItem(LOCAL_BRIDGE_TOKEN_KEY)).toBe(
+			"persisted-secret-token-123",
+		);
+		expect(sessionStorage.getItem(LOCAL_BRIDGE_TOKEN_KEY)).toBeNull();
+	});
+
+	it("separates execution mode (local vs remote-ssh) from AI engines and restores last AI engine on mode toggle", () => {
+		render(<LocalBridgeSettingsSection />);
+		const modeSelect = screen.getByTestId(
+			"local-bridge-execution-mode",
+		) as HTMLSelectElement;
+		const adapterSelect = screen.getByTestId(
+			"local-bridge-adapter",
+		) as HTMLSelectElement;
+
+		expect(modeSelect.value).toBe("local");
+
+		// AI engine dropdown must list ONLY LLM/CLI engines and NEVER ssh
+		const optionValues = Array.from(adapterSelect.options).map((o) => o.value);
+		expect(optionValues).toEqual(["agy", "claude", "codex", "opencode", "local-openai"]);
+		expect(optionValues).not.toContain("ssh");
+
+		fireEvent.change(adapterSelect, { target: { value: "local-openai" } });
+		expect(screen.getByTestId("local-bridge-endpoint")).toBeTruthy();
+		expect(screen.getByTestId("local-bridge-model")).toBeTruthy();
+		expect(screen.queryByTestId("local-bridge-ssh-target")).toBeNull();
+
+		// Switch to remote-ssh execution mode
+		fireEvent.change(modeSelect, { target: { value: "remote-ssh" } });
+		expect(screen.getByTestId("local-bridge-ssh-target")).toBeTruthy();
+		expect(screen.queryByTestId("local-bridge-adapter")).toBeNull();
+		expect(screen.queryByTestId("local-bridge-endpoint")).toBeNull();
+		expect(
+			JSON.parse(localStorage.getItem(LOCAL_BRIDGE_CONFIG_KEY) ?? "{}").adapter,
+		).toBe("ssh");
+
+		// Switch back to local: restores last selected AI engine (local-openai)
+		fireEvent.change(modeSelect, { target: { value: "local" } });
+		const restoredAdapter = screen.getByTestId(
+			"local-bridge-adapter",
+		) as HTMLSelectElement;
+		expect(restoredAdapter.value).toBe("local-openai");
+		expect(screen.getByTestId("local-bridge-endpoint")).toBeTruthy();
+		expect(screen.queryByTestId("local-bridge-ssh-target")).toBeNull();
+		expect(
+			JSON.parse(localStorage.getItem(LOCAL_BRIDGE_CONFIG_KEY) ?? "{}").adapter,
+		).toBe("local-openai");
+	});
+
+	it("initializes execution mode to remote-ssh when saved config has adapter='ssh'", () => {
+		localStorage.setItem(
+			LOCAL_BRIDGE_CONFIG_KEY,
+			JSON.stringify({
+				baseUrl: "http://127.0.0.1:3940",
+				adapter: "ssh",
+				target: "dev@example-host",
+				persistToken: false,
+			}),
+		);
+
+		render(<LocalBridgeSettingsSection />);
+		const modeSelect = screen.getByTestId(
+			"local-bridge-execution-mode",
+		) as HTMLSelectElement;
+		expect(modeSelect.value).toBe("remote-ssh");
+		expect(
+			(screen.getByTestId("local-bridge-ssh-target") as HTMLInputElement).value,
+		).toBe("dev@example-host");
+		expect(screen.queryByTestId("local-bridge-adapter")).toBeNull();
+
+		// Switching to local falls back to default AI engine (agy)
+		fireEvent.change(modeSelect, { target: { value: "local" } });
+		expect(
+			(screen.getByTestId("local-bridge-adapter") as HTMLSelectElement).value,
+		).toBe("agy");
+	});
+
+	it("renders verified local run guide without unpublished @naia/bridge commands, supports collapsible toggle, copy, and Korean labels", async () => {
+		await setLocale("ko");
+		const writeTextMock = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			value: { writeText: writeTextMock },
+			configurable: true,
+		});
+
+		const { container } = render(<LocalBridgeSettingsSection />);
+
+		// Must NEVER expose unpublished @naia/bridge npm commands anywhere in rendered UI
+		expect(container.textContent).not.toContain("@naia/bridge");
+		expect(container.textContent).not.toContain("npx @naia/bridge");
+		expect(container.textContent).not.toContain("npm install -g @naia/bridge");
+
+		// Desktop app auto-pairing note is prominently shown in web environment
+		expect(
+			screen.getByTestId("local-bridge-desktop-download-note").textContent,
+		).toMatch(/데스크톱|내장 브리지/);
+
+		// 3 clear steps and consistent Korean labels
+		expect(screen.getByTestId("local-bridge-step-1").textContent).toContain("1단계");
+		expect(screen.getByTestId("local-bridge-step-2").textContent).toContain("2단계");
+		expect(screen.getByTestId("local-bridge-step-3").textContent).toContain("3단계");
+		expect(screen.getByLabelText("브리지 주소")).toBeTruthy();
+		expect(screen.getByTestId("local-bridge-probe-btn").textContent).toBe("연결 확인");
+		expect(screen.getByLabelText("6자리 페어링 코드")).toBeTruthy();
+		expect(screen.getByTestId("local-bridge-pair-btn").textContent).toBe("연결");
+		expect(screen.getByTestId("local-bridge-revoke-btn").textContent).toBe("연결 해제");
+		expect(screen.getByLabelText("로컬 브릿지 엔진 사용")).toBeTruthy();
+
+		// Collapsible manual terminal guide (closed by default, toggles open/closed)
+		const toggleBtn = screen.getByTestId("local-bridge-manual-toggle");
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.queryByTestId("local-bridge-manual-panel")).toBeNull();
+
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByTestId("local-bridge-manual-panel")).toBeTruthy();
+
+		const expectedCmd = "npx @nextain/naia-bridge";
+		const codeEl = screen.getByTestId("local-bridge-manual-cmd");
+		expect(codeEl.textContent).toBe(expectedCmd);
+
+		// 6-digit PIN onboarding help mentions actual script & Pairing code
+		const pinHelp = screen.getByTestId("local-bridge-pair-help");
+		expect(pinHelp.textContent).toContain("Pairing code");
+		expect(pinHelp.textContent).toMatch(/Start built-in bridge|내장 브리지 시작/i);
+
+		// Click one-click copy button for verified manual command
+		const copyManualBtn = screen.getByTestId("local-bridge-copy-manual-btn");
+		fireEvent.click(copyManualBtn);
+		await waitFor(() => {
+			expect(writeTextMock).toHaveBeenCalledWith(expectedCmd);
+			expect(copyManualBtn.textContent).toContain("복사됨");
+		});
+
+		// Clicking toggle again collapses the panel
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.queryByTestId("local-bridge-manual-panel")).toBeNull();
+	});
+
+	it("uses single-command npx @nextain/naia-bridge without && for Windows PowerShell 5.1 compatibility", () => {
+		render(<LocalBridgeSettingsSection />);
+		fireEvent.click(screen.getByTestId("local-bridge-manual-toggle"));
+
+		const cmdText = screen.getByTestId("local-bridge-manual-cmd").textContent ?? "";
+
+		expect(MANUAL_BRIDGE_RUN_CMD).toBe("npx @nextain/naia-bridge");
+		expect(cmdText).not.toMatch(/--allow-(exec|browser)|\s-y\b/);
+		const help = screen.getByTestId("local-bridge-manual-approval-note");
+		expect(help).toHaveTextContent("--allow-exec");
+		expect(help).toHaveTextContent("--allow-browser");
+		expect(MANUAL_BRIDGE_RUN_CMD).not.toContain("&&");
+		expect(cmdText).not.toContain("&&");
+		expect(cmdText).toBe("npx @nextain/naia-bridge");
+	});
+
+	it("shows global-install fallback with default workspace and keeps Windows guidance", async () => {
+		await setLocale("ko");
+		render(<LocalBridgeSettingsSection />);
+		fireEvent.click(screen.getByTestId("local-bridge-manual-toggle"));
+
+		const note = screen.getByTestId("local-bridge-npm-permission-note");
+		expect(note.textContent).not.toContain("naia-bridge.tgz");
+		expect(note.textContent).toContain("npm i -g @nextain/naia-bridge");
+		expect(note.textContent).toContain("Documents/Naia");
+		expect(note.textContent).toMatch(/Windows/);
+
+		// Windows path stays a single npx command without &&
+		expect(screen.getByTestId("local-bridge-manual-cmd").textContent).toBe(
+			"npx @nextain/naia-bridge",
+		);
+	});
+
+	it("handles missing clipboard API safely when clicking manual copy button", () => {
+		Object.defineProperty(navigator, "clipboard", {
+			value: undefined,
+			configurable: true,
+		});
+
+		render(<LocalBridgeSettingsSection />);
+		fireEvent.click(screen.getByTestId("local-bridge-manual-toggle"));
+		const copyManualBtn = screen.getByTestId("local-bridge-copy-manual-btn");
+		expect(() => fireEvent.click(copyManualBtn)).not.toThrow();
+	});
+
+	it("activates local-bridge engine and reverts to direct on revoke/disconnect", async () => {
+		const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.endsWith("/v1/pair/exchange")) {
+				return jsonResponse({ token: "active-token-xyz", tokenId: "tok-2" });
+			}
+			if (url.endsWith("/v1/pair/revoke")) {
+				return jsonResponse({ ok: true });
+			}
+			return jsonResponse({ ok: true });
+		});
+
+		render(<LocalBridgeSettingsSection fetchImpl={fetchMock as unknown as typeof fetch} />);
+
+		// Pair first
+		fireEvent.change(screen.getByTestId("local-bridge-pair-code"), {
+			target: { value: "123456" },
+		});
+		fireEvent.click(screen.getByTestId("local-bridge-pair-btn"));
+		await waitFor(() => {
+			expect(localStorage.getItem(LOCAL_BRIDGE_TOKEN_KEY)).toBe(
+				"active-token-xyz",
+			);
+		});
+
+		// Pairing automatically activates local-bridge engine
+		const enableToggle = screen.getByTestId(
+			"local-bridge-enable-toggle",
+		) as HTMLInputElement;
+		expect(enableToggle.checked).toBe(true);
+		expect(getWebChatEngine()).toBe("local-bridge");
+		expect(getLocalBridgeAgent()).not.toBeNull();
+
+		// Toggling off and back on works cleanly
+		fireEvent.click(enableToggle);
+		expect(getWebChatEngine()).toBe("direct");
+		fireEvent.click(enableToggle);
+		expect(getWebChatEngine()).toBe("local-bridge");
+		expect(getLocalBridgeAgent()).not.toBeNull();
+
+		// Disconnect / revoke
+		fireEvent.click(screen.getByTestId("local-bridge-revoke-btn"));
+		await waitFor(() => {
+			expect(fetchMock).toHaveBeenCalledWith(
+				"http://127.0.0.1:3940/v1/pair/revoke",
+				expect.objectContaining({
+					method: "POST",
+					headers: { Authorization: "Bearer active-token-xyz" },
+				}),
+			);
+		});
+		expect(getWebChatEngine()).toBe("direct");
+		expect(getLocalBridgeAgent()).toBeNull();
+		expect(sessionStorage.getItem(LOCAL_BRIDGE_TOKEN_KEY)).toBeNull();
+		expect(localStorage.getItem(LOCAL_BRIDGE_TOKEN_KEY)).toBeNull();
+		// Config persisted without token
+		expect(localStorage.getItem(LOCAL_BRIDGE_CONFIG_KEY) ?? "").not.toContain(
+			"active-token-xyz",
+		);
+	});
+
+	it("exposes model input across all local adapters and fires Brain activation callbacks when embedded", () => {
+		const onActivated = vi.fn();
+		const onDeactivated = vi.fn();
+		render(
+			<LocalBridgeSettingsSection
+				embeddedInBrain
+				onBridgeActivated={onActivated}
+				onBridgeDeactivated={onDeactivated}
+			/>,
+		);
+
+		// Duplicate top divider hidden when embedded inside Brain (LLM)
+		expect(screen.queryByText("로컬 브릿지 (NAIA Bridge)")).toBeNull();
+
+		// Model preset dropdown is immediately visible for default agy adapter
+		const modelSelect = screen.getByTestId(
+			"local-bridge-model",
+		) as HTMLSelectElement;
+		fireEvent.change(modelSelect, {
+			target: { value: "gemini-4-neon-high" },
+		});
+		expect(JSON.parse(localStorage.getItem(LOCAL_BRIDGE_CONFIG_KEY) ?? "{}").model).toBe(
+			"gemini-4-neon-high",
+		);
+
+		// Selecting custom model reveals free-text input
+		fireEvent.change(modelSelect, {
+			target: { value: "__custom__" },
+		});
+		const customInput = screen.getByTestId(
+			"local-bridge-model-custom",
+		) as HTMLInputElement;
+		fireEvent.change(customInput, {
+			target: { value: "Qwen4-35B-A3B-Heretic-Q4_K_M" },
+		});
+		expect(JSON.parse(localStorage.getItem(LOCAL_BRIDGE_CONFIG_KEY) ?? "{}").model).toBe(
+			"Qwen4-35B-A3B-Heretic-Q4_K_M",
+		);
+		fireEvent.change(screen.getByTestId("local-bridge-adapter"), { target: { value: "opencode" } });
+		const openCodeModel = screen.getByTestId("local-bridge-model") as HTMLSelectElement;
+		expect(openCodeModel.options[0]?.textContent).toBe("OpenCode 기본 설정 이용");
+		expect(openCodeModel.options[0]?.value).toBe("");
+		fireEvent.change(openCodeModel, { target: { value: "__custom__" } });
+		expect(screen.getByTestId("local-bridge-model-custom")).toBeInTheDocument();
+
+		// Switching adapter to claude keeps model input visible
+		fireEvent.change(screen.getByTestId("local-bridge-adapter"), {
+			target: { value: "claude" },
+		});
+		expect(screen.getByTestId("local-bridge-model")).toBeTruthy();
+
+		// Toggling engine fires Brain activation/deactivation callbacks
+		const toggle = screen.getByTestId(
+			"local-bridge-enable-toggle",
+		) as HTMLInputElement;
+		fireEvent.click(toggle);
+		expect(onActivated).toHaveBeenCalledTimes(1);
+		fireEvent.click(toggle);
+		expect(onDeactivated).toHaveBeenCalledTimes(1);
+	});
+
+	it("supports connection-only (general tab) and brain-only (brain tab) split view modes", () => {
+		const onOpenGeneral = vi.fn();
+		const { unmount } = render(
+			<LocalBridgeSettingsSection viewMode="connection-only" />,
+		);
+		expect(screen.getByTestId("local-bridge-step-1")).toBeTruthy();
+		expect(screen.getByTestId("local-bridge-pair-code")).toBeTruthy();
+		expect(screen.queryByTestId("local-bridge-adapter")).toBeNull();
+		expect(screen.queryByTestId("local-bridge-model")).toBeNull();
+		unmount();
+
+		render(
+			<LocalBridgeSettingsSection
+				embeddedInBrain
+				viewMode="brain-only"
+				onOpenConnectionSettings={onOpenGeneral}
+			/>,
+		);
+		expect(screen.queryByTestId("local-bridge-step-1")).toBeNull();
+		expect(screen.queryByTestId("local-bridge-pair-code")).toBeNull();
+		expect(screen.getByTestId("local-bridge-brain-status")).toBeTruthy();
+		expect(screen.getByTestId("local-bridge-adapter")).toBeTruthy();
+		expect(screen.getByTestId("local-bridge-model")).toBeTruthy();
+		expect(screen.queryByTestId("local-bridge-enable-toggle")).toBeNull();
+		fireEvent.click(screen.getByTestId("local-bridge-open-general-btn"));
+		expect(onOpenGeneral).toHaveBeenCalledTimes(1);
+	});
+
+	it("renders host multi-GPU inventory, persists LLM/Voice GPU assignments and local voice toggle", async () => {
+		sessionStorage.setItem("naia-local-bridge-token", "tok-gpu-test");
+		const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.includes("/v1/hardware")) {
+				return new Response(
+					JSON.stringify({
+						gpuCount: 2,
+						gpus: [
+							{
+								index: 0,
+								name: "NVIDIA GeForce RTX 3090",
+								memoryTotalMb: 24576,
+								memoryFreeMb: 12288,
+								memoryUsedMb: 12288,
+								utilizationPct: 10,
+							},
+							{
+								index: 1,
+								name: "NVIDIA GeForce RTX 3090",
+								memoryTotalMb: 24576,
+								memoryFreeMb: 20480,
+								memoryUsedMb: 4096,
+								utilizationPct: 0,
+							},
+						],
+						voiceEngine: {
+							reachable: true,
+							ttsReady: true,
+							url: "http://127.0.0.1:8910",
+						},
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({ models: [] }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}) as unknown as typeof fetch;
+
+		render(<LocalBridgeSettingsSection fetchImpl={mockFetch} />);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("local-bridge-hardware-panel")).toBeTruthy();
+		});
+		expect(screen.getByTestId("local-bridge-gpu-list").textContent).toContain(
+			"NVIDIA GeForce RTX 3090",
+		);
+		expect(screen.getByTestId("local-bridge-multi-gpu-selects")).toBeTruthy();
+
+		fireEvent.change(screen.getByTestId("local-bridge-llm-gpu-select"), {
+			target: { value: "1" },
+		});
+		// [R18-M1] Worker bridge config must reflect new llmGpuIndex synchronously without stale React 18 batching reads
+		expect(getPendingWorkerBridgeConfigForTests()?.llmGpuIndex).toBe(1);
+		fireEvent.change(screen.getByTestId("local-bridge-voice-gpu-select"), {
+			target: { value: "0" },
+		});
+		fireEvent.click(screen.getByTestId("local-bridge-voice-toggle"));
+
+		const saved = JSON.parse(
+			localStorage.getItem(LOCAL_BRIDGE_CONFIG_KEY) ?? "{}",
+		);
+		expect(saved.llmGpuIndex).toBe(1);
+		expect(saved.voiceGpuIndex).toBe(0);
+		expect(saved.useLocalBridgeVoice).toBe(true);
+
+		// Resetting back to auto ("") immediately clears llmGpuIndex in pending worker config
+		fireEvent.change(screen.getByTestId("local-bridge-llm-gpu-select"), {
+			target: { value: "" },
+		});
+		expect(getPendingWorkerBridgeConfigForTests()?.llmGpuIndex).toBeUndefined();
+	});
+
+	it("renders dynamic adapters from GET /v1/adapters and allows selecting a custom adapter ID (R19-H3)", async () => {
+		sessionStorage.setItem(LOCAL_BRIDGE_TOKEN_KEY, "tok-dyn-ui");
+		const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.endsWith("/v1/adapters")) {
+				return jsonResponse({
+					adapters: [
+						{ id: "agy", available: true, displayName: "Antigravity" },
+						{ id: "opencode", available: true, displayName: "OpenCode CLI" },
+						{ id: "local-openai", available: true, displayName: "Local OpenAI" },
+						{ id: "ssh", available: false, displayName: "SSH" },
+					],
+				});
+			}
+			if (url.endsWith("/v1/hardware")) {
+				return jsonResponse({
+					gpus: [],
+					gpuCount: 0,
+					voiceEngine: { reachable: false, ttsReady: false, url: "http://127.0.0.1:8910" },
+				});
+			}
+			return jsonResponse({ models: [], providers: [] });
+		}) as unknown as typeof fetch;
+
+		render(<LocalBridgeSettingsSection fetchImpl={mockFetch} />);
+
+		await waitFor(() => {
+			const select = screen.getByTestId("local-bridge-adapter") as HTMLSelectElement;
+			const values = Array.from(select.options).map((o) => o.value);
+			expect(values).toContain("opencode");
+			expect(values).not.toContain("ssh");
+		});
+
+		const select = screen.getByTestId("local-bridge-adapter") as HTMLSelectElement;
+		fireEvent.change(select, { target: { value: "opencode" } });
+		expect(select.value).toBe("opencode");
+		const saved = JSON.parse(localStorage.getItem(LOCAL_BRIDGE_CONFIG_KEY) ?? "{}");
+		expect(saved.adapter).toBe("opencode");
+	});
+
+	it("supports switching transportMode to relay and persisting relayUrl and bridgeId", () => {
+		render(<LocalBridgeSettingsSection />);
+
+		const modeSelect = screen.getByTestId(
+			"local-bridge-transport-mode",
+		) as HTMLSelectElement;
+		expect(modeSelect.value).toBe("http");
+
+		fireEvent.change(modeSelect, { target: { value: "relay" } });
+
+		const relayUrlInput = screen.getByTestId(
+			"local-bridge-relay-url",
+		) as HTMLInputElement;
+		const bridgeIdInput = screen.getByTestId(
+			"local-bridge-bridge-id",
+		) as HTMLInputElement;
+
+		fireEvent.change(relayUrlInput, {
+			target: { value: "wss://api.naia.land/relay" },
+		});
+		fireEvent.change(bridgeIdInput, {
+			target: { value: "br_relayui123456" },
+		});
+
+		const saved = JSON.parse(
+			localStorage.getItem(LOCAL_BRIDGE_CONFIG_KEY) ?? "{}",
+		) as Record<string, unknown>;
+		expect(saved.transportMode).toBe("relay");
+		expect(saved.relayUrl).toBe("wss://api.naia.land/relay");
+		expect(saved.bridgeId).toBe("br_relayui123456");
+	});
+
+	it("[R14-H1] hydrates, persists, and forwards desktop embedded sidecar permission flags", async () => {
+		localStorage.setItem("naia-adk-path", "/tmp/test-adk-r14");
+
+		const invokeFn = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+			if (cmd === "naia_bridge_sidecar_status") {
+				return {
+					running: false,
+					mode: "stopped",
+					host: null,
+					port: null,
+					pairingCode: null,
+					bridgeId: null,
+					error: null,
+				};
+			}
+			if (cmd === "naia_bridge_get_config") {
+				return {
+					base_url: "http://127.0.0.1:3940",
+					transport_mode: "http",
+					relay_url: null,
+					bridge_id: null,
+					workspace_allow: ["/tmp/existing-ws"],
+					allow_exec: true,
+					allow_browser: false,
+				};
+			}
+			if (cmd === "naia_bridge_set_config") {
+				return true;
+			}
+			if (cmd === "naia_bridge_sidecar_start") {
+				return {
+					running: true,
+					mode: "embedded",
+					host: "127.0.0.1",
+					port: 49999,
+					pairingCode: "123456",
+					bridgeId: "br_r14test",
+					error: null,
+				};
+			}
+			return args ?? null;
+		});
+
+		const fetchMock = vi.fn(async () =>
+			jsonResponse({ token: "r14-tok", tokenId: "t-r14" }),
+		) as unknown as typeof fetch;
+
+		render(
+			<LocalBridgeSettingsSection
+				desktopIpc={{ invokeFn }}
+				fetchImpl={fetchMock}
+			/>,
+		);
+
+		const wsInput = (await screen.findByTestId(
+			"local-bridge-desktop-workspace-allow",
+		)) as HTMLInputElement;
+		const execBox = screen.getByTestId(
+			"local-bridge-desktop-allow-exec",
+		) as HTMLInputElement;
+		const browserBox = screen.getByTestId(
+			"local-bridge-desktop-allow-browser",
+		) as HTMLInputElement;
+
+		await waitFor(() => {
+			expect(wsInput.value).toBe("/tmp/existing-ws");
+			expect(execBox.checked).toBe(true);
+			expect(browserBox.checked).toBe(false);
+		});
+
+		fireEvent.change(wsInput, { target: { value: "/tmp/ws-1, /tmp/ws-2" } });
+		fireEvent.click(browserBox);
+
+		await waitFor(() => {
+			expect(invokeFn).toHaveBeenCalledWith(
+				"naia_bridge_set_config",
+				expect.objectContaining({
+					adkPath: "/tmp/test-adk-r14",
+					config: expect.objectContaining({
+						workspace_allow: ["/tmp/ws-1", "/tmp/ws-2"],
+						allow_exec: true,
+						allow_browser: true,
+					}),
+				}),
+			);
+		});
+
+		fireEvent.click(screen.getByTestId("local-bridge-desktop-start-btn"));
+
+		await waitFor(() => {
+			expect(invokeFn).toHaveBeenCalledWith(
+				"naia_bridge_sidecar_start",
+				expect.objectContaining({
+					workspaceAllow: ["/tmp/ws-1", "/tmp/ws-2"],
+					allowExec: true,
+					allowBrowser: true,
+				}),
+			);
+		});
+	});
+
+	it("[R17-M3] pre-fills relay config and pairing code from URL hash fragment and immediately scrubs hash", async () => {
+		window.history.replaceState(
+			null,
+			"",
+			"/settings#relay=wss%3A%2F%2Frelay.naia.land&bridge=br_deep123&code=778899",
+		);
+		expect(window.location.hash).toContain("code=778899");
+
+		render(<LocalBridgeSettingsSection />);
+
+		await waitFor(() => {
+			expect(window.location.hash).toBe("");
+		});
+
+		const transportSelect = screen.getByTestId(
+			"local-bridge-transport-mode",
+		) as HTMLSelectElement;
+		expect(transportSelect.value).toBe("relay");
+
+		const relayUrlInput = screen.getByTestId(
+			"local-bridge-relay-url",
+		) as HTMLInputElement;
+		expect(relayUrlInput.value).toBe("wss://relay.naia.land");
+
+		const bridgeIdInput = screen.getByTestId(
+			"local-bridge-bridge-id",
+		) as HTMLInputElement;
+		expect(bridgeIdInput.value).toBe("br_deep123");
+
+		const pairCodeInput = screen.getByTestId(
+			"local-bridge-pair-code",
+		) as HTMLInputElement;
+		expect(pairCodeInput.value).toBe("778899");
+	});
+
+	it("shows Chrome 142+ Local Network Access guidance on fetch TypeError in web mode", async () => {
+		setWebAssetsModeForTests(true);
+		const failingFetch = vi.fn(async () => {
+			throw new TypeError("Failed to fetch");
+		}) as unknown as typeof fetch;
+
+		// English locale check
+		await setLocale("en");
+		const probeResEn = await probeLocalBridge(
+			"http://127.0.0.1:3940",
+			failingFetch,
+		);
+		expect(probeResEn.ok).toBe(false);
+		expect(probeResEn.error).toContain("Chrome 142+");
+		expect(probeResEn.error).toContain("Local Network Access");
+		expect(probeResEn.error).toContain("naia-bridge");
+
+		// Korean locale check
+		await setLocale("ko");
+		const pairResKo = await pairLocalBridge("http://127.0.0.1:3940", "123456", {
+			fetchImpl: failingFetch,
+		});
+		expect(pairResKo.ok).toBe(false);
+		expect(pairResKo.error).toContain("Chrome 142");
+		expect(pairResKo.error).toContain("로컬 네트워크 액세스");
+		expect(pairResKo.error).toContain("naia-bridge");
+
+		render(<LocalBridgeSettingsSection fetchImpl={failingFetch} />);
+		fireEvent.click(screen.getByTestId("local-bridge-probe-btn"));
+
+		await waitFor(() => {
+			const status = screen.getByTestId("local-bridge-pair-status");
+			expect(status.textContent).toContain("Chrome 142");
+			expect(status.textContent).toContain("로컬 네트워크 액세스");
+		});
+
+		// In non-web desktop mode, raw error message is preserved
+		setWebAssetsModeForTests(false);
+		expect(
+			formatLocalBridgeFetchError(
+				new TypeError("Failed to fetch"),
+				"http://127.0.0.1:3940",
+			),
+		).toBe("Failed to fetch");
+	});
+
+	it("hides desktop-only local-bridge-desktop-start-btn in web mode even when __TAURI_INTERNALS__ shim exists, and renders it in desktop mode", () => {
+		// Web mode with shimmed __TAURI_INTERNALS__ (as installed by installWebRuntime)
+		setWebAssetsModeForTests(true);
+		(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+			invoke: vi.fn(async () => {
+				throw new Error("desktop_only:naia_bridge_sidecar_start");
+			}),
+		};
+
+		const { unmount } = render(<LocalBridgeSettingsSection />);
+		expect(
+			screen.queryByTestId("local-bridge-desktop-start-btn"),
+		).toBeNull();
+		expect(
+			screen.getByTestId("local-bridge-desktop-download-note"),
+		).toBeTruthy();
+		unmount();
+
+		// Desktop mode with native __TAURI_INTERNALS__
+		setWebAssetsModeForTests(false);
+		render(<LocalBridgeSettingsSection />);
+		expect(
+			screen.getByTestId("local-bridge-desktop-start-btn"),
+		).toBeTruthy();
+		expect(
+			screen.queryByTestId("local-bridge-desktop-download-note"),
+		).toBeNull();
+	});
+
+	it("discloses bridge-turn voice-reading credit cost in the local-bridge section (2.3)", async () => {
+		await setLocale("ko");
+		render(<LocalBridgeSettingsSection />);
+		const note = screen.getByTestId("local-bridge-tts-cost-note");
+		expect(note.textContent).toMatch(/크레딧/);
+		expect(note.textContent).toMatch(/음성|TTS/);
+	});
+});

@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef } from "react";
 import { t } from "../lib/i18n";
@@ -70,50 +70,74 @@ export function TitleBar({
 	);
 
 	const houseToggle = onHouse && (
+		<>
+			{onTeam && (
 				<>
-					{onTeam && <>
-						<button type="button" className="titlebar-btn stage-command" onClick={() => onTeam("invite")} title="아바타 초대·제외" aria-label="아바타 초대·제외">
-							<span aria-hidden="true">＋</span> 초대
-						</button>
-						<button type="button" className="titlebar-btn stage-command" onClick={() => onTeam("team")} title="현재 배경에서 아바타별 작업" aria-label="함께 작업">
-							함께 작업
-						</button>
-					</>}
 					<button
 						type="button"
-						className="titlebar-btn"
-						style={{
-							width: "auto",
-							padding: "0 10px",
-							gap: 5,
-							color: "var(--cream, #f6e5C2)",
-						}}
-						ref={houseButton}
-						aria-expanded={houseOpen}
-						title={houseOpen ? "나이아의 집 닫기" : "나이아의 집 열기"}
-						onClick={onHouse}
+						className="titlebar-btn stage-command"
+						data-usage-event="title-bar.on-team-ui1.click"
+						onClick={() => onTeam("invite")}
+						title={t("hardkoG1a.titleBar.inviteHint")}
+						aria-label={t("hardkoG1a.titleBar.inviteHint")}
 					>
-						<svg
-							width="15"
-							height="15"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							strokeWidth="1.7"
-							strokeLinejoin="round"
-							aria-hidden="true"
-						>
-							<path d="M2 11 12 3l10 8M5 9v12h5v-7h4v7h5V9" />
+						<span aria-hidden="true">＋</span>
+						<span className="stage-command-text">{t("hardkoG1a.titleBar.invite")}</span>
+					</button>
+					<button
+						type="button"
+						className="titlebar-btn stage-command"
+						data-usage-event="title-bar.on-team-ui2.click"
+						onClick={() => onTeam("team")}
+						title={t("hardkoG1a.titleBar.teamHint")}
+						aria-label={t("hardkoG1a.titleBar.team")}
+					>
+						<svg className="stage-team-icon" width="17" height="17" viewBox="0 0 24 24"
+							fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+							<circle cx="9" cy="8" r="3" />
+							<path d="M2 20v-1c0-3 3-5 7-5s7 2 7 5v1M15 5a3 3 0 0 1 0 6M18 14c2.5.7 4 2.3 4 5v1" />
 						</svg>
-						{houseBusy ? `집 · ${houseBusy}명 작업 중` : "나이아의 집"}
-						{houseHistoryIssue && (
-							<output style={{ color: "#ffd38a" }}>· 내역 확인</output>
-						)}
-						{houseDecorIssue && (
-							<output style={{ color: "#ffd38a" }}>· 배치 미저장</output>
-						)}
+						<span className="stage-command-text">{t("hardkoG1a.titleBar.team")}</span>
 					</button>
 				</>
+			)}
+			<button
+				type="button"
+				className="titlebar-btn stage-room"
+				ref={houseButton}
+				aria-expanded={houseOpen}
+				title={houseOpen ? t("hardkoG1a.titleBar.closeHouse") : t("hardkoG1a.titleBar.openHouse")}
+				data-usage-event="title-bar.on-house-ui1.click"
+				onClick={onHouse}
+			>
+				<svg
+					width="15"
+					height="15"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.7"
+					strokeLinejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M2 11 12 3l10 8M5 9v12h5v-7h4v7h5V9" />
+				</svg>
+				<span className="stage-room-text">
+					{houseBusy ? t("hardkoG1a.titleBar.jobs", { count: houseBusy }) : t("hardkoG1a.titleBar.house")}
+				</span>
+				{houseBusy > 0 && <span className="stage-job-count" data-count={houseBusy} aria-hidden="true" />}
+				{houseHistoryIssue && (
+					<output title={t("hardkoG1a.titleBar.history")}>
+						<span>· {t("hardkoG1a.titleBar.history")}</span>
+					</output>
+				)}
+				{houseDecorIssue && (
+					<output title={t("hardkoG1a.titleBar.decor")}>
+						<span>· {t("hardkoG1a.titleBar.decor")}</span>
+					</output>
+				)}
+			</button>
+		</>
 	);
 	const toggleVerb = appVisible ? t("hardkoG1a.titleBar.hideChat") : t("hardkoG1a.titleBar.showChat");
 	const toggleBtn = (

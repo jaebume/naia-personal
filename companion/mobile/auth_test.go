@@ -15,6 +15,49 @@ import (
 	"time"
 )
 
+func TestSessionDeadline(t *testing.T) {
+	for _, absolute := range []bool{false, true} {
+		g := &gate{token: "test", challenge: "new-signature", idle: time.Now().Add(time.Hour), absolute: time.Now().Add(time.Hour)}
+		g.session, g.cancel = context.WithCancel(context.Background())
+		if absolute {
+			g.absolute = time.Now().Add(30 * time.Millisecond)
+		} else {
+			g.idle = time.Now().Add(30 * time.Millisecond)
+		}
+		ctx := g.session
+		g.watchExpiry(ctx)
+		select {
+		case <-ctx.Done():
+		case <-time.After(3 * time.Second):
+			t.Fatal("silent browser did not expire")
+		}
+		g.Lock()
+		if g.token != "" || g.sessionExpiry != nil || g.challenge != "new-signature" {
+			t.Fatal("bad expiry state")
+		}
+		g.Unlock()
+	}
+}
+
+func TestSessionExtensionAndReentry(t *testing.T) {
+	g := &gate{token: "next", idle: time.Now().Add(time.Minute), absolute: time.Now().Add(time.Hour)}
+	g.session, g.cancel = context.WithCancel(context.Background())
+	defer g.end()
+	// A stale wake following "extend" must schedule the remaining time.
+	g.watchExpiry(g.session)
+	if g.sessionExpiry == nil || g.session.Err() != nil {
+		t.Fatal("lost extension")
+	}
+	old := g.session
+	g.end()
+	g.session, g.cancel = context.WithCancel(context.Background())
+	g.token = "replacement"
+	g.watchExpiry(old)
+	if g.token != "replacement" || g.session.Err() != nil || g.sessionExpiry != nil {
+		t.Fatal("old timer affected next login")
+	}
+}
+
 func TestAccess(t *testing.T) {
 	t.Chdir(t.TempDir())
 	p := peer{"me", "phone1", "myphone"}

@@ -1,3 +1,4 @@
+import { dispatchPanel } from './dispatch-client.js';
 // Only the lead owns a WebGL context. Companions are small renders, mounted
 // only in the full view and fetched through the authenticated channel.
 const starter=[
@@ -75,6 +76,12 @@ export function house(api,catalog,resize,idle){
  const label=id=>catalog[id].label.replace(/ 3D$/,'')+(catalog[id].mesh?' 3D':'');
  let enabled=read(enabledKey,false)===true,main='',run=0,timer,flash,controller,layout='',people='',local=read(rosterKey,null),limit=4;
  let guests=[],ids=[],selection=[],defaultRoster=[],follow=false,showing=false;
+ const team=dispatchPanel(api,label,async()=>{
+  const data=await api('house');
+  const lead=stage.dataset.active||data.members[0];
+  const others=all(local===null?data.members:local).filter(id=>id!==lead&&data.ids.includes(id));
+  return all([lead,...others]).filter(id=>data.ids.includes(id)).slice(0,data.limit);
+ });
  let frame=null;
  const observer=new ResizeObserver(place);
  const urls=new Map();
@@ -212,6 +219,7 @@ export function house(api,catalog,resize,idle){
    button.dataset.avatar=id;button.append(image);
    button.onclick=()=>{
     note(label(id));
+    team.open(id);
     if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
      image.animate([{translate:'0 0'},{translate:'0 -6px',rotate:'-4deg'},{translate:'0 0'}],{duration:510});
    };

@@ -88,6 +88,7 @@ export function HouseUpdate({ busy }: { busy: boolean }) {
 		<section className="house-update" aria-label="PC 소스 적용">
 			<button
 				type="button"
+				data-usage-event="house-update.button-ui1.click"
 				onClick={start}
 				disabled={busy || waiting || running}
 			>

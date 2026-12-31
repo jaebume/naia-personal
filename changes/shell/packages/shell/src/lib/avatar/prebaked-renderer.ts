@@ -623,10 +623,21 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 		void this.playIdle();
 	}
 
-	/**
-	 * Speaking state only. The mouth moves solely through playSpeechTiming
-	 * (canonical player); without a plan the idle clip keeps playing.
-	 */
+	private useTalkingClip(): boolean {
+		if (this.config.room) return true;
+		if (this.speechStage) {
+			return this.speechStage.assetsLoaded === false && !this.speechStage.speaking;
+		}
+		// Legacy video bundles explicitly register their looping talking
+		// animation as speech. Never substitute an unrelated one-shot clip.
+		const { animations, speech_clips } = this.config.manifest;
+		const talking = animations.talking;
+		return !!talking?.loop && !!talking.can_talk && !!talking.clip &&
+			talking.clip !== animations.idle?.clip &&
+			Object.values(speech_clips ?? {}).some(slot => slot?.clip === talking.clip);
+	}
+
+	/** The speech stage owns lip sync when present. Fallback clips stay muted. */
 	setSpeakingVisual(active: boolean): void {
 		if (!this.video || this.disposed) return;
 		this.speakingVisual = active;
@@ -644,9 +655,7 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 		this.generation++;
 		if (active) {
 			const needsFallbackClip =
-				Boolean(this.speechStage) &&
-				this.speechStage?.assetsLoaded === false &&
-				!this.speechStage.speaking &&
+				this.useTalkingClip() &&
 				Boolean(this.config.manifest.animations.talking?.clip);
 			if (this.config.room || this.activeGesture || needsFallbackClip) {
 				this.activeGesture = false;
@@ -1562,8 +1571,7 @@ export class PrebakedAvatarRenderer implements AvatarSpeechRenderer {
 		const generation = this.generation;
 		const fallbackClip =
 			this.speakingVisual &&
-			(this.config.room || (this.speechStage?.assetsLoaded === false &&
-			!this.speechStage.speaking))
+			this.useTalkingClip()
 				? this.config.manifest.animations.talking?.clip
 				: undefined;
 		const override = this.idleOverride

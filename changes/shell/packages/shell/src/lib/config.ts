@@ -763,7 +763,9 @@ function cachedCredentials(raw: string | null): Record<string, string> {
 export function writePublicConfigCache(input: Record<string, unknown> | null): void {
 	const original = localStorage.getItem(CONFIG_STORAGE_KEY);
 	const json = input ? JSON.stringify(publicFields(input)) : "";
-	if (original && Object.keys(cachedCredentials(original)).length) {
+	// In the visitor kiosk the previous guest's credentials must never be
+	// retained or migrated to the next guest. The kiosk signs in separately.
+	if (!isKioskDemo() && original && Object.keys(cachedCredentials(original)).length) {
 		pendingPublic = { original, path: localStorage.getItem("naia-adk-path"), json };
 		return;
 	}

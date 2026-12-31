@@ -92,7 +92,23 @@ try{
     Invoke-HouseTool $node @('node_modules/typescript/bin/tsc','--noEmit','--pretty','false')
     $phase='tests'
     Publish-HousePhase $phase
-    Invoke-HouseTool $node @('node_modules/vitest/vitest.mjs','run','--maxWorkers=2','--testTimeout','20000','src/components/house/__tests__','src/lib/__tests__/chat-service.test.ts','src/lib/llm/__tests__/registry.test.ts','src/lib/__tests__/logger.test.ts')
+    # Keep the release gate independent of live accounts, cloud calls and local secrets.
+    $checks = @(
+        'src/components/house/__tests__'
+        'src/components/__tests__/TitleBar.test.tsx'
+        'src/components/__tests__/ChatArea.stream-settle.test.tsx'
+        'src/components/__tests__/ChatArea.user-message-order.test.tsx'
+        'src/components/__tests__/ChatArea.tool-calls-group.test.tsx'
+        'src/lib/__tests__/chat-service.test.ts'
+        'src/lib/llm/__tests__/registry.test.ts'
+        'src/lib/__tests__/logger.test.ts'
+        'src/__tests__/lab-auth.test.ts'
+        'src/lib/__tests__/config-secrets.test.ts'
+        'src/lib/avatar/__tests__/portrait-face.test.ts'
+        'src/lib/avatar/__tests__/prebaked-renderer.test.ts'
+        'src/lib/avatar/__tests__/nva-alpha-bake.test.ts'
+    )
+    Invoke-HouseTool $node (@('node_modules/vitest/vitest.mjs','run','--maxWorkers=2','--testTimeout','30000') + $checks)
     $phase='web'
     Publish-HousePhase $phase
     Invoke-HouseTool $node @('node_modules/vite/bin/vite.js','build')

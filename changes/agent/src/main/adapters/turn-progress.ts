@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { availableParallelism } from "node:os";
+import { availableParallelism, homedir } from "node:os";
+import { appendFile, access } from "node:fs/promises";
+import { join } from "node:path";
 import type { AgentEmit, ChatRequest } from "../domain/chat.js";
 
 type Status = "running" | "waiting" | "done" | "failed" | "stopped" | "unknown";
@@ -10,6 +12,15 @@ type Job = {
   avatar?: string;
 };
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+// The PC scheduler consumes fixed counters only, never the transcript or a tool payload.
+async function countForReflection(j: Job) {
+  if (process.platform !== "win32" || process.env.NAIA_MCP_NAME !== "aichat") return;
+  const root = join(homedir(), ".naia-runtime", "naia-access");
+  await access(join(root,"daily-v1.bin"));
+  const day = new Date(j.at + 9 * 3600000).toISOString().slice(0,10);
+  const kind = j.build ? "build" : j.avatar ? "avatar" : "desktop";
+  await appendFile(join(root, "daily-pc-" + day + ".log"), kind+" "+j.state+"\n");
+}
 const taskID = /^req-\d+-[a-f0-9-]{36}$/i;
 const avatarID = /^avatar-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 export const progressPrefix = "naia.progress.";
@@ -114,6 +125,7 @@ export class TurnProgress {
         e.kind==="toolResult" ? (e.outcomeUnknown?"unknown":e.success?"done":"failed") : e.kind.endsWith("pprovalRequest")?"waiting":"running");
     } else if (e.kind==="finish" || e.kind==="error") {
       j.state=e.kind==="finish"?"done":e.message==="cancelled"?"stopped":"failed";
+      void countForReflection(j).catch(() => { /* optional summary cannot delay delivery */ });
       for (const s of j.steps) if (s.state==="running"||s.state==="waiting") s.state=j.state==="stopped"?"stopped":"unknown";
       // prune walks the map backwards. Keep the newest 32 by completion,
       // including late finishes and jobs that share the same millisecond.

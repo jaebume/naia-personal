@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"time"
@@ -21,6 +23,28 @@ type mobileJob struct {
 	log                                     []string
 	cancel                                  context.CancelFunc
 	usage                                   *responseUsage
+}
+
+// Only category and completion state are retained, with no prompt or session IDs.
+func recordDailyCount(at time.Time, state string) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	root := filepath.Join(home, ".naia-runtime", "naia-access")
+	if _, err := os.Stat(filepath.Join(root, "daily-v1.bin")); err != nil {
+		return
+	}
+	outcome := map[string]string{"done": "done", "unsaved": "unsaved", "cancelled": "stopped"}[state]
+	if outcome == "" {
+		outcome = "failed"
+	}
+	date := at.In(time.FixedZone("KST", 32400)).Format("2006-01-02")
+	f, err := os.OpenFile(filepath.Join(root, "daily-phone-"+date+".log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err == nil {
+		defer f.Close()
+		fmt.Fprintln(f, "mobile", outcome)
+	}
 }
 
 func (g *gate) clearJobs() {
@@ -50,6 +74,8 @@ func progressLabel(event, item, tool string) string {
 			return "요청 검토 중"
 		case "mcp_tool_call":
 			name := map[string]string{
+				"aichat_history":  "일반방 글과 인용 원문 읽기",
+				"aichat_schedule": "정기 발송 조회", "aichat_schedule_set": "정기 발송 변경 확인",
 				"aichat_access": "AIChat 권한 확인", "aichat_post": "AIChat 게시 요청", "aichat_profile": "AIChat 프로필 확인",
 				"aichat_inbox": "AIChat 요청 조회", "aichat_current": "AIChat 작업 조회", "aichat_claim": "AIChat 수락 요청",
 				"aichat_complete": "AIChat 제출 요청", "chrome_open": "Chrome 페이지 열기", "chrome_read": "Chrome 내용 읽기",
@@ -278,6 +304,9 @@ func (g *gate) runProgress(ctx context.Context, j *mobileJob, q request, c profi
 		}
 	}
 	j.ended = time.Now()
+	if filepath.Base(os.Args[0]) == "mobile-private.exe" {
+		go recordDailyCount(j.ended, j.state)
+	}
 	// Release result text and logs even if the device never reconnects.
 	id, ended := j.id, j.ended
 	time.AfterFunc(time.Hour, func() {

@@ -518,6 +518,60 @@
 .house-hover small b {
 	font-variant-numeric: tabular-nums;
 }
+/* In a group, reserve room for the entire preview before hover so the
+   target cannot move away from the pointer. Keep long tasks in history. */
+.house-stage:has(.house-status) .house-seat {
+	max-height: max(74px, 100% - var(--menu-space) - 146px - 58px);
+}
+.house-hover {
+	box-sizing: border-box;
+	gap: 3px;
+	padding: 9px 12px;
+}
+.house-hover :is(strong, .house-summary),
+.house-hover > span:last-child {
+	display: block;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.house-hover small b {
+	flex-shrink: 0;
+}
+.house-hover > span:last-child {
+	font-size: 11px;
+}
+@container (max-height: 480px) {
+	.house-stage:has(.house-status) .house-seat {
+		max-height: max(64px, 100% - var(--menu-space) - 102px - 54px);
+	}
+	.house-hover > span:last-child {
+		display: none;
+	}
+}
+/* With a single avatar, the right wing of the stage is unused. */
+@container (min-width: 910px) {
+	.house-stage[data-count="1"]:has(.house-status) .house-seat {
+		max-height: calc(100% - var(--menu-space) - 54px);
+	}
+	.house-stage[data-count="1"] .house-seat .house-tip-slot {
+		left: calc(50% + 27cqw);
+		right: auto;
+		top: 0;
+		bottom: auto;
+	}
+	.house-stage[data-count="1"] .house-hover {
+		width: min(306px, 27cqw);
+		gap: 5px;
+		padding: 14px;
+		box-shadow: 0 6px 24px #41231533;
+	}
+	.house-stage[data-count="1"] .house-hover > :is(strong, .house-summary) {
+		display: -webkit-box;
+		white-space: normal;
+		-webkit-line-clamp: 2;
+	}
+}
 .house-dock {
 	grid-area: 2 / 1;
 	justify-self: center;

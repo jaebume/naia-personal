@@ -1,4 +1,4 @@
-<!-- Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0 -->
+<!-- Naia Personal · Modified 2026-12-31 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0 -->
 # User Scenarios (P01) + Test Coverage Map
 
 ## UC-AGENT-RECOVERY-ORDER · 늦게 끝난 작업 다시 보기
@@ -1265,3 +1265,17 @@ Test Coverage Map · UC-PERSONAL-026 → 개인 기능 회귀 검사, 패키지 
 UC-HOUSE-WORK 사용자는 개별 지시에서 아바타별로 구독 모델을 선택해 두 소스 작업을 병렬 처리한다. 보낸 뒤 요청한 모델과 실제 모델, 도구 실행 여부와 실패를 확인한다. 공통 질문은 수정 권한 없이 보낸다.
 
 Test Coverage Map · UC-HOUSE-WORK → 기본 설정과 빈 선택, 좁은 창, 실행 중 고정, 지원하지 않는 모델 거부, 두 구독의 실제 파일 수정, 결과 및 오류 복구, 대화와 작업 분리, 객체 상호작용과 배경 가독성 확인.
+
+## 에이전트 검증과 재시작
+
+UC-AGENT-REPLAY · 유지보수자는 새로 복원한 소스에서 원본 이력과 셸 통신 규약을 대조한다. 사용자는 Windows에서도 위임한 작업이 지정 폴더에만 머물고, 프로세스가 정상 종료된 뒤 기억을 읽거나 다시 시작할 수 있기를 기대한다.
+
+Test Coverage Map · UC-AGENT-REPLAY
+
+- `issue-team-benchmark.contract`, `multi-issue-benchmark.contract`, `wire-union-drift.contract`에서 고정 커밋의 조상 관계, 입력 변경 여부, 실제 실행 결과와 양쪽 통신 표본을 대조한다.
+- `delegate-agent-skill.contract`에서 직접 지정과 디렉터리 링크를 통한 외부 경로를 모두 거부한다.
+- `discord-trusted-state.contract`에서 파일 쓰기와 상위 디렉터리 교체 권한을 구분한다. `discord-serve-process.integration`에서 시작 중 종료, 중복 종료, 재시작과 잠금 해제를 확인한다.
+- `uc1-memory-process.integration`에서 현재 소스를 빌드하고 인증된 종료, 메모리 기록, 새 프로세스에서의 회상을 검사한다.
+- `discord-serve-process.integration`에서 Windows용 `naia-agent serve` 명령의 도움말과 잘못된 인자의 종료 코드를 확인한다. 자식 프로세스를 강제 종료하는 대신 주 프로세스의 종료 이벤트가 실제 서비스의 정리 핸들러에 도달해야 한다. Windows의 강제 종료는 이 검사의 대상이 아니다.
+- `product-storage-boundary.contract`와 `uc-knowledge.integration`에서 작업공간을 벗어나는 연결을 따라 지식을 복사하거나 읽을 수 없어야 한다.
+- `discord-serve-process.integration`에서 Windows 호스트 파일이 빠졌을 때 오류를 보고하고, 가짜 게이트웨이에서 첫 준비 상태 파일 교체가 일시적으로 실패하면 같은 상태를 끝내 게시하는지 대조한다.

@@ -612,11 +612,11 @@ export function HouseInterior({
 				{unreadable ? "배치를 읽지 못했어요." : "배치가 저장되지 않았어요."}
 			</span>
 			{unreadable ? (
-				<button type="button" onClick={() => setDraft(loadDraft())}>
+				<button type="button" data-usage-event="house-interior.set-draft-ui1.click" onClick={() => setDraft(loadDraft())}>
 					다시 읽기
 				</button>
 			) : (
-				<button type="button" onClick={() => save(room, history, future)}>
+				<button type="button" data-usage-event="house-interior.button-ui1.click" onClick={() => save(room, history, future)}>
 					배치 다시 저장
 				</button>
 			)}
@@ -674,6 +674,7 @@ export function HouseInterior({
 							onPointerUp={(e) => move(e, true)}
 							onPointerCancel={cancel}
 							onLostPointerCapture={cancel}
+							data-usage-event="house-interior.nh-piece-ui1.click"
 							onClick={() => (arranging ? choose(i) : visit(i))}
 							onKeyDown={(e) => keyMove(e, i)}
 						>
@@ -755,6 +756,7 @@ export function HouseInterior({
 								aria-label="가려진 소품 눌러보기"
 								value=""
 								disabled={!room.items.length}
+								data-usage-event="house-interior.select-ui1.select"
 								onChange={(e) => {
 									const i = Number(e.target.value);
 									if (e.target.value && room.items[i]) visit(i);
@@ -777,6 +779,7 @@ export function HouseInterior({
 									<div className="nh-jumps">
 										<button
 											type="button"
+											data-usage-event="house-interior.button-ui2.click"
 											onClick={() =>
 												jumpTo(".nh-light button[aria-pressed=true]")
 											}
@@ -785,6 +788,7 @@ export function HouseInterior({
 										</button>
 										<button
 											type="button"
+											data-usage-event="house-interior.button-ui3.click"
 											onClick={() => jumpTo(".nh-catalog button:enabled")}
 											disabled={room.items.length >= limit}
 										>
@@ -792,6 +796,7 @@ export function HouseInterior({
 										</button>
 										<button
 											type="button"
+											data-usage-event="house-interior.button-ui4.click"
 											onClick={() => jumpTo(".nh-controls select")}
 										>
 											배치
@@ -806,12 +811,14 @@ export function HouseInterior({
 									type="button"
 									aria-label="패널 위치 바꾸기"
 									title="패널 위치 바꾸기"
+									data-usage-event="house-interior.button-ui5.click"
 									onClick={() => dock((v) => !v)}
 								>
 									{left ? "→" : "←"}
 								</button>
 								<button
 									type="button"
+									data-usage-event="house-interior.button-ui6.click"
 									onClick={() => fold((v) => !v)}
 									aria-expanded={!compact}
 								>
@@ -823,6 +830,7 @@ export function HouseInterior({
 							<button
 								type="button"
 								ref={backButton}
+								data-usage-event="house-interior.set-tour-ui1.click"
 								onClick={() => setTour(false)}
 							>
 								편집으로
@@ -832,6 +840,7 @@ export function HouseInterior({
 							type="button"
 							className="nh-done"
 							ref={doneButton}
+							data-usage-event="house-interior.on-close-ui1.click"
 							onClick={onClose}
 						>
 							완료
@@ -847,6 +856,7 @@ export function HouseInterior({
 										type="button"
 										aria-pressed={(room.space ?? "hanok") === space}
 										disabled={notSaved}
+										data-usage-event="house-interior.button-ui7.click"
 										onClick={() => {
 											if ((room.space ?? "hanok") === space) return;
 											cancel();
@@ -874,6 +884,7 @@ export function HouseInterior({
 								<button
 									type="button"
 									ref={toggle}
+									data-usage-event="house-interior.set-tour-ui2.click"
 									onClick={() => {
 										cancel();
 										setTour(true);
@@ -896,10 +907,10 @@ export function HouseInterior({
 								<span>
 									소품 {room.items.length} / {limit}
 								</span>
-								<button type="button" onClick={undo} disabled={!history.length}>
+								<button type="button" data-usage-event="house-interior.button-ui8.click" onClick={undo} disabled={!history.length}>
 									되돌리기
 								</button>
-								<button type="button" onClick={redo} disabled={!future.length}>
+								<button type="button" data-usage-event="house-interior.button-ui9.click" onClick={redo} disabled={!future.length}>
 									다시 실행
 								</button>
 							</div>
@@ -916,6 +927,7 @@ export function HouseInterior({
 										type="button"
 										disabled={room.items.length >= limit}
 										aria-label={`${objects[kind][0]} 추가`}
+										data-usage-event="house-interior.button-ui10.click"
 										onClick={() => add(kind)}
 									>
 										<Furnishing kind={kind} id={id} />
@@ -939,6 +951,7 @@ export function HouseInterior({
 								<select
 									aria-label="배치한 물건"
 									value={selected}
+									data-usage-event="house-interior.select-ui2.select"
 									onChange={(e) => choose(Number(e.target.value))}
 								>
 									<option value={-1}>배치한 물건 선택</option>
@@ -950,6 +963,7 @@ export function HouseInterior({
 								</select>
 								<button
 									type="button"
+									data-usage-event="house-interior.button-ui11.click"
 									onClick={() => remove(selected)}
 									disabled={!current}
 								>
@@ -962,6 +976,7 @@ export function HouseInterior({
 										type="button"
 										aria-label="크기 줄이기"
 										disabled={current.scale <= 60}
+										data-usage-event="house-interior.button-ui12.click"
 										onClick={() =>
 											change(
 												selected,
@@ -981,6 +996,7 @@ export function HouseInterior({
 										type="button"
 										aria-label="크기 키우기"
 										disabled={current.scale >= 150}
+										data-usage-event="house-interior.button-ui13.click"
 										onClick={() =>
 											change(
 												selected,
@@ -998,6 +1014,7 @@ export function HouseInterior({
 									<button
 										type="button"
 										disabled={room.items.length >= limit}
+										data-usage-event="house-interior.button-ui14.click"
 										onClick={() => add(current.kind)}
 									>
 										하나 더

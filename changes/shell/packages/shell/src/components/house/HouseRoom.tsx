@@ -7,6 +7,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { connectMobileDispatch, type Access } from "./mobile-dispatch";
 import { getAdkPath, listNaiaAssets } from "../../lib/adk-store";
 import { houseCapacity } from "../../lib/task-progress";
 import { VideoAvatarCanvas } from "../VideoAvatarCanvas";
@@ -66,7 +67,11 @@ const modelLabel = (job: Job) =>
 	job.requested !== job.provider + ":" + job.model
 		? " · 요청 " + job.requested
 		: "");
-type Routes = { choices: Record<string, string>; project: boolean };
+type Routes = {
+	access: Access;
+	choices: Record<string, string>;
+	project: boolean;
+};
 function readRoutes(key: string): Routes {
 	try {
 		const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -75,9 +80,18 @@ function readRoutes(key: string): Routes {
 				([, v]) => !!workerChoice(v),
 			),
 		);
-		return { choices, project: saved.project === true };
+		return {
+			access:
+				saved.access === undefined || saved.access === "project"
+					? "project"
+					: saved.access === "workspace"
+						? "workspace"
+						: "ask",
+			choices,
+			project: saved.project === true,
+		};
 	} catch {
-		return { choices: {}, project: false };
+		return { access: "ask", choices: {}, project: false };
 	}
 }
 const limitLabel = (job: Job) =>
@@ -152,10 +166,24 @@ function duration(job: Job) {
 	);
 }
 
-function Status({ job }: { job: Job }) {
+function Status({ job, others }: { job: Job; others: Job[] }) {
+	const waiting = others.filter((j) => j.state === "queued").length;
 	return (
 		<span className={"house-status is-" + job.state} role="status">
-			<b>{job.approval ? "승인 대기" : workStatus(job)}</b>
+			<b>
+				{job.approval
+					? "승인 대기"
+					: others.length > 1
+						? [
+								others.length - waiting
+									? "진행 " + (others.length - waiting)
+									: "",
+								waiting ? "대기 " + waiting : "",
+							]
+								.filter(Boolean)
+								.join(" · ")
+						: workStatus(job)}
+			</b>
 			{active(job) && (
 				<span>{job.model || job.provider || "모델 확인 중"}</span>
 			)}
@@ -163,7 +191,7 @@ function Status({ job }: { job: Job }) {
 		</span>
 	);
 }
-function Hover({ j, id }: { j: Job; id: string }) {
+function Hover({ j, id, others }: { j: Job; id: string; others: Job[] }) {
 	return (
 		<span className="house-tip-slot">
 			<span className="house-hover" role="tooltip" id={id}>
@@ -178,6 +206,22 @@ function Hover({ j, id }: { j: Job; id: string }) {
 						{duration(j)} {active(j) ? "경과" : "소요"}
 					</b>
 				</small>
+				{others
+					.filter((x) => x !== j && x.state !== "queued")
+					.map((x) => (
+						<small key={x.id}>
+							<span className="house-summary">
+								{x.model} · {x.task}
+							</span>
+							<b>{duration(x)}</b>
+						</small>
+					))}
+				{others.some((x) => x.state === "queued") && (
+					<span>
+						대기 {others.filter((x) => x.state === "queued").length}건 ·
+						클릭해서 내역 보기
+					</span>
+				)}
 			</span>
 		</span>
 	);
@@ -231,9 +275,12 @@ function Room({
 				: "작업 내역";
 	const routeKey = "naia.house.routes.v1/" + adk;
 	const [routes, setRoutes] = useState(() => readRoutes(routeKey));
+	const currentRoutes = useRef(routes);
 	const [saveIssue, setSaveIssue] = useState(false);
 	function changeRoutes(next: Routes) {
+		currentRoutes.current = next;
 		setRoutes(next);
+		board.current?.recheckAccess();
 		try {
 			localStorage.setItem(routeKey, JSON.stringify(next));
 			setSaveIssue(false);
@@ -310,8 +357,11 @@ function Room({
 		}
 	}, [mode, setMode]);
 	const count = jobs.filter(active).length;
+	const queued = jobs.filter((j) => j.state === "queued").length;
 	const home = file(nvaModel || "");
-	const current = (id: string) => jobs.find((j) => j.who === id);
+	const current = (id: string) =>
+		jobs.find((j) => j.who === id && j.approval) ??
+		jobs.find((j) => j.who === id);
 	const dirty = Object.values(drafts).some((value) => value.trim());
 	const otherUnsaved = [...pending.keys()].some((id) => id !== adk);
 	const historyIssue = !!storageIssue || otherUnsaved;
@@ -337,9 +387,22 @@ function Room({
 	}, [historyIssue, onHistoryIssue]);
 
 	useEffect(() => {
-		const ctrl = createBoard(adk, update, setStorageIssue, pending);
+		const ctrl = createBoard(adk, update, setStorageIssue, pending, (job) => {
+			const access = currentRoutes.current.access;
+			return (
+				job.askOnly ||
+				access === "project" ||
+				(!job.project && access === "workspace")
+			);
+		});
 		board.current = ctrl;
+		const detach = connectMobileDispatch(
+			ctrl,
+			adk,
+			() => currentRoutes.current,
+		);
 		return () => {
+			detach();
 			ctrl.dispose();
 			board.current = null;
 			onWorking(0);
@@ -420,7 +483,15 @@ function Room({
 	// A phone selection can arrive while the roster is loading or a draft is
 	// open. Apply the latest roster only after the whole exchange is finished.
 	useEffect(() => {
-		if (!visible || loading || dirty || posting || count || !limit) return;
+		if (
+			!visible ||
+			loading ||
+			dirty ||
+			posting ||
+			(count && members.length) ||
+			!limit
+		)
+			return;
 		setMembers((prev) => {
 			const keep = prev.length ? prev : previous(adk);
 			const next = [...new Set([lead, ...keep])]
@@ -431,7 +502,18 @@ function Room({
 				? prev
 				: next;
 		});
-	}, [visible, loading, dirty, posting, count, limit, catalog, lead, adk]);
+	}, [
+		visible,
+		loading,
+		dirty,
+		posting,
+		count,
+		members.length,
+		limit,
+		catalog,
+		lead,
+		adk,
+	]);
 	useEffect(() => {
 		if (!members.length) return;
 		if (limit)
@@ -483,8 +565,7 @@ function Room({
 		setPanel("history");
 		setFocus(id);
 	}
-	const selectionLocked = (id: string) =>
-		posting || (shared && question && active(current(id)));
+	const selectionLocked = (_id: string) => posting;
 	function toggle(id: string) {
 		if (selectionLocked(id)) return;
 		select((prev) =>
@@ -493,9 +574,7 @@ function Room({
 		setNotice("");
 	}
 	// Keep each input under its seat regardless of the order of selection.
-	const recipients = members.filter(
-		(id) => selected.includes(id) && !active(current(id)),
-	);
+	const recipients = members.filter((id) => selected.includes(id));
 	const inputKeys =
 		shared && (recipients.length || question) ? ["*"] : recipients;
 	const hiddenDrafts = Object.keys(drafts).filter(
@@ -513,8 +592,8 @@ function Room({
 		const id = j.askOnly === false ? j.who : "*";
 		const blocked = !members.includes(j.who)
 			? "먼저 이 아바타를 초대해 주세요."
-			: posting || active(current(j.who))
-				? "작업이 끝난 뒤 복원할 수 있어요."
+			: posting
+				? "전송이 끝난 뒤 복원할 수 있어요."
 				: drafts[id]?.trim()
 					? id === "*"
 						? "공통 질문을 작성 중이에요."
@@ -527,6 +606,7 @@ function Room({
 				<button
 					type="button"
 					disabled={!!blocked}
+					data-usage-event="house-room.set-group-ui1.click"
 					onClick={() => {
 						if (blocked) return;
 						write((prev) => ({ ...prev, [id]: j.task }));
@@ -594,12 +674,13 @@ function Room({
 	);
 	const visitRoom = useHouseVisit(
 		members,
-		atHome && visible &&
+		atHome &&
+			visible &&
 			!editing &&
 			!panel &&
 			!loading &&
 			!posting &&
-			count < members.length &&
+			members.some((id) => !active(current(id))) &&
 			!dirty &&
 			!petFriend,
 	);
@@ -608,7 +689,7 @@ function Room({
 	const historyAlert = storageIssue ? (
 		<div role="alert" className="house-note house-storage">
 			<span>{storageIssue}</span>
-			<button type="button" onClick={() => board.current?.retryStorage()}>
+			<button type="button" data-usage-event="house-room.button-ui1.click" onClick={() => board.current?.retryStorage()}>
 				{pending.has(adk) ? "저장 다시 시도" : "내역 다시 읽기"}
 			</button>
 		</div>
@@ -621,7 +702,11 @@ function Room({
 	return (
 		<div
 			ref={visitRoom}
-			className={"house-room" + (editing ? " is-editing" : "") + (atHome ? "" : " on-current-scene")}
+			className={
+				"house-room" +
+				(editing ? " is-editing" : "") +
+				(atHome ? "" : " on-current-scene")
+			}
 			role="region"
 			aria-label={atHome ? "나이아의 집" : "함께 작업"}
 			onKeyDown={(e) => {
@@ -632,18 +717,21 @@ function Room({
 				}
 			}}
 		>
-			{atHome && <Interior
-				editing={editing}
-				onClose={finishEditing}
-				pending={decor}
-				onSaveIssue={reportDecor}
-				onPet={onPet}
-			/>}
+			{atHome && (
+				<Interior
+					editing={editing}
+					onClose={finishEditing}
+					pending={decor}
+					onSaveIssue={reportDecor}
+					onPet={onPet}
+				/>
+			)}
 			{!editing && (
 				<div className="house-top">
 					<button
 						type="button"
 						ref={opener}
+						data-usage-event="house-room.set-mode-ui1.click"
 						onClick={() => setMode("closed")}
 						className="house-return"
 						title="기존 배경과 일반 대화로 돌아가기"
@@ -664,10 +752,21 @@ function Room({
 						대화로
 					</button>
 					<div className="house-location">
-						<b>{atHome ? (space === "office" ? "현대식 사무실" : "나이아의 집") : "함께 작업"}</b>
+						<b>
+							{atHome
+								? space === "office"
+									? "현대식 사무실"
+									: "나이아의 집"
+								: "함께 작업"}
+						</b>
 						<small>
 							{count
-								? count + "명 작업 중"
+								? [
+										count - queued ? "진행 " + (count - queued) + "건" : "",
+										queued ? "대기 " + queued + "건" : "",
+									]
+										.filter(Boolean)
+										.join(" · ")
 								: limit
 									? members.length + " / " + limit + "명"
 									: "연결 확인 중"}
@@ -676,6 +775,7 @@ function Room({
 					<nav aria-label="집 메뉴">
 						<button
 							type="button"
+							data-usage-event="house-room.set-panel-ui1.click"
 							onClick={(e) => {
 								returnTarget.current = e.currentTarget;
 								setPanel("invite");
@@ -684,17 +784,20 @@ function Room({
 						>
 							＋ 초대
 						</button>
-						{atHome && <button
-							type="button"
-							ref={editButton}
-							onClick={() => {
-								returnTarget.current = "edit";
-								setPanel("");
-								setMode("edit");
-							}}
-						>
-							집 꾸미기
-						</button>}
+						{atHome && (
+							<button
+								type="button"
+								ref={editButton}
+								data-usage-event="house-room.set-panel-ui2.click"
+								onClick={() => {
+									returnTarget.current = "edit";
+									setPanel("");
+									setMode("edit");
+								}}
+							>
+								집 꾸미기
+							</button>
+						)}
 						<HouseIdeas
 							space={adk}
 							jobs={jobs}
@@ -721,6 +824,7 @@ function Room({
 						/>
 						<button
 							type="button"
+							data-usage-event="house-room.button-ui2.click"
 							onClick={(e) =>
 								history(
 									selected[0] || members[0] || jobs[0]?.who || "",
@@ -741,6 +845,7 @@ function Room({
 				}}
 			>
 				{members.map((id, i) => {
+					const others = jobs.filter((j) => j.who === id && active(j));
 					const j = current(id),
 						tipId = tipPrefix + "-" + i,
 						work = active(j),
@@ -763,12 +868,13 @@ function Room({
 							<button
 								type="button"
 								className="house-actor"
+								data-usage-event="house-room.house-actor-ui1.click"
 								onClick={(e) => history(id, e.currentTarget)}
 								aria-label={name(id) + " 작업 내역"}
 								aria-describedby={!editing && show ? tipId : undefined}
 								title={show ? undefined : "클릭해서 작업 내역 보기"}
 							>
-								{!editing && show && j && <Status job={j} />}
+								{!editing && show && j && <Status job={j} others={others} />}
 								<span className="house-character">
 									<RoomAvatar
 										key={artVersion.get(id) ?? 0}
@@ -792,7 +898,9 @@ function Room({
 										✦<i>✧</i>
 									</span>
 								)}
-								{!editing && show && j && <Hover j={j} id={tipId} />}
+								{!editing && show && j && (
+									<Hover j={j} id={tipId} others={others} />
+								)}
 							</button>
 							{!editing && (
 								<button
@@ -801,6 +909,7 @@ function Room({
 									aria-label={name(id) + " 선택"}
 									aria-pressed={checked}
 									disabled={selectionLocked(id)}
+									data-usage-event="house-room.house-name-ui1.click"
 									onClick={() => toggle(id)}
 								>
 									{checked ? "✓ " : ""}
@@ -830,7 +939,7 @@ function Room({
 										: "에이전트에 연결할 수 없습니다."
 									: "설정에서 동영상 아바타를 추가해 주세요."}
 							{!loading && (
-								<button type="button" onClick={() => refresh((n) => n + 1)}>
+								<button type="button" data-usage-event="house-room.button-ui3.click" onClick={() => refresh((n) => n + 1)}>
 									다시 확인
 								</button>
 							)}
@@ -841,7 +950,7 @@ function Room({
 							{notice && (
 								<div className="house-note" role="alert">
 									{notice}
-									<button type="button" onClick={() => setNotice("")}>
+									<button type="button" data-usage-event="house-room.set-notice-ui1.click" onClick={() => setNotice("")}>
 										닫기
 									</button>
 								</div>
@@ -857,7 +966,8 @@ function Room({
 												key={id}
 												type="button"
 												aria-label={label + " 초안 열기"}
-												disabled={posting || busy}
+												disabled={posting}
+												data-usage-event="house-room.show-draft-ui1.click"
 												onClick={() => showDraft(id)}
 											>
 												{label}
@@ -873,6 +983,7 @@ function Room({
 										type="button"
 										aria-pressed={!shared}
 										disabled={posting}
+										data-usage-event="house-room.set-shared-ui1.click"
 										onClick={() => {
 											setShared(false);
 											setNotice("");
@@ -884,6 +995,7 @@ function Room({
 										type="button"
 										aria-pressed={shared}
 										disabled={posting}
+										data-usage-event="house-room.set-group-ui2.click"
 										onClick={() => {
 											if (!shared && !question) setGroup(recipients);
 											setShared(true);
@@ -896,6 +1008,7 @@ function Room({
 										type="button"
 										disabled={posting}
 										aria-haspopup="dialog"
+										data-usage-event="house-room.set-panel-ui3.click"
 										onClick={(e) => {
 											returnTarget.current = e.currentTarget;
 											setPanel("models");
@@ -910,14 +1023,15 @@ function Room({
 									{shared
 										? "모두에게 같은 질문 · 도구 사용 안 함"
 										: routes.project
-											? "소스 직접 수정 · 서로 다른 파일을 맡겨 주세요"
-											: "이름으로 선택 · 캐릭터를 누르면 내역"}
+											? "한 명당 3건 · 소스 작업은 파일을 나눠 주세요"
+											: "한 명당 동시 3건 · 초과 시 자동 대기"}
 								</span>
 								<button
 									type="button"
 									disabled={posting}
+									data-usage-event="house-room.set-notice-ui2.click"
 									onClick={() => {
-										select(members.filter((id) => !active(current(id))));
+										select(members);
 										setNotice("");
 									}}
 								>
@@ -941,10 +1055,16 @@ function Room({
 												value={drafts[id] || ""}
 												maxLength={6000}
 												disabled={posting}
-												placeholder={shared ? "질문 입력" : "할 일 입력"}
+												placeholder={
+													shared
+														? "질문 입력"
+														: active(current(id))
+															? "추가 작업 입력"
+															: "할 일 입력"
+												}
 												onChange={(e) => {
 													const v = e.target.value;
-													// A busy avatar finishing later must not join this draft.
+													// Freeze the visible recipients when typing starts.
 													if (id === "*" && !drafts[id]?.trim() && v.trim())
 														setGroup(recipients);
 													write((prev) => ({ ...prev, [id]: v }));
@@ -965,15 +1085,14 @@ function Room({
 									))}
 									{!inputKeys.length && (
 										<span className="house-empty">
-											{count === members.length
-												? "모두 작업 중입니다. 아바타를 누르면 진행 상황을 볼 수 있어요."
-												: "일을 맡길 아바타의 이름을 선택하세요."}
+											일을 맡길 아바타의 이름을 선택하세요.
 										</span>
 									)}
 								</div>
 								<button
 									type="button"
 									disabled={!limit || !sending.length || posting}
+									data-usage-event="house-room.house-primary-ui1.click"
 									onClick={() => void run()}
 									className="house-primary"
 								>
@@ -995,6 +1114,7 @@ function Room({
 						type="button"
 						className="house-shade"
 						tabIndex={-1}
+						data-usage-event="house-room.house-shade-ui1.click"
 						onClick={close}
 						aria-label="바깥쪽 닫기"
 					/>
@@ -1023,7 +1143,7 @@ function Room({
 								{panelTitle}
 								{panel === "history" && <small>{items.length}건</small>}
 							</h2>
-							<button ref={closePanel} type="button" onClick={close}>
+							<button ref={closePanel} type="button" data-usage-event="house-room.button-ui4.click" onClick={close}>
 								닫기 ×
 							</button>
 						</header>
@@ -1038,8 +1158,9 @@ function Room({
 										{name(id)}
 										<select
 											aria-label={name(id) + " 작업 모델"}
-											disabled={active(current(id)) || posting}
+											disabled={posting}
 											value={routes.choices[id] ?? ""}
+											data-usage-event="house-room.select-ui1.select"
 											onChange={(e) =>
 												changeRoutes({
 													...routes,
@@ -1069,10 +1190,35 @@ function Room({
 									</label>
 								))}
 								<label>
+									등록한 휴대폰의 작업 범위
+									<select
+										aria-label="모바일 작업 범위"
+										value={routes.access}
+										data-usage-event="house-room.select-ui2.select"
+										onChange={(e) =>
+											changeRoutes({
+												...routes,
+												access: e.target.value as Access,
+											})
+										}
+									>
+										<option value="ask">질문만 · 도구 끔</option>
+										<option value="workspace">질문과 기본 작업공간</option>
+										<option value="project">
+											질문과 기본 작업공간, 나이아 소스
+										</option>
+									</select>
+								</label>
+								<p>
+									휴대폰에서 맡긴 작업도 이 PC의 모델과 권한을 사용해요. 변경한
+									범위는 다음 지시부터 적용돼요.
+								</p>
+								<label>
 									개별 지시를 실행할 폴더
 									<select
 										aria-label="작업 폴더"
 										value={routes.project ? "project" : "workspace"}
+										data-usage-event="house-room.select-ui3.select"
 										onChange={(e) =>
 											changeRoutes({
 												...routes,
@@ -1142,6 +1288,7 @@ function Room({
 												key={id}
 												disabled={blocked || loading}
 												aria-pressed={here}
+												data-usage-event="house-room.set-members-ui1.click"
 												onClick={() => {
 													if (here) {
 														setMembers((prev) => prev.filter((i) => i !== id));
@@ -1175,7 +1322,7 @@ function Room({
 								{!loading && !catalog.length && (
 									<p>설치된 동영상 아바타가 없습니다.</p>
 								)}
-								<button type="button" className="house-primary" onClick={close}>
+								<button type="button" className="house-primary" data-usage-event="house-room.house-primary-ui2.click" onClick={close}>
 									{atHome ? "집으로 돌아가기" : "작업으로 돌아가기"}
 								</button>
 							</>
@@ -1194,6 +1341,7 @@ function Room({
 											title={name(id)}
 											ref={focus === id ? activeTab : undefined}
 											aria-pressed={focus === id}
+											data-usage-event="house-room.set-focus-ui1.click"
 											onClick={() => setFocus(id)}
 											onKeyDown={(e) => {
 												if (e.altKey || e.ctrlKey || e.metaKey) return;
@@ -1224,7 +1372,7 @@ function Room({
 								{members.includes(focus) && missingArt.includes(focus) && (
 									<div className="house-note house-storage">
 										<span>아바타를 표시할 수 없어요.</span>
-										<button type="button" onClick={retryArt}>
+										<button type="button" data-usage-event="house-room.button-ui5.click" onClick={retryArt}>
 											아바타 다시 불러오기
 										</button>
 									</div>
@@ -1241,6 +1389,7 @@ function Room({
 												type="button"
 												className="house-primary"
 												disabled={selectionLocked(focus)}
+												data-usage-event="house-room.house-primary-ui3.click"
 												onClick={() => {
 													toggle(focus);
 													close();
@@ -1269,6 +1418,7 @@ function Room({
 											<div className="house-meta">
 												<b>{workStatus(j)}</b> · {modelLabel(j)}
 												{j.project && " · 나이아 소스"}
+												{j.mobile && " · 모바일"}
 											</div>
 											{j.phase !== workStatus(j) && <p>{j.phase}</p>}
 											{j === items[0] && j.project && j.state === "done" && (
@@ -1293,12 +1443,14 @@ function Room({
 													<p>{j.approval.description}</p>
 													<button
 														type="button"
+														data-usage-event="house-room.button-ui6.click"
 														onClick={() => board.current?.approve(j, false)}
 													>
 														거절
 													</button>
 													<button
 														type="button"
+														data-usage-event="house-room.button-ui7.click"
 														onClick={() => board.current?.approve(j, true)}
 													>
 														이번 한 번 승인
@@ -1309,9 +1461,10 @@ function Room({
 												<button
 													type="button"
 													disabled={j.state === "stopping"}
+													data-usage-event="house-room.button-ui8.click"
 													onClick={() => board.current?.stop(j.id)}
 												>
-													작업 중단
+													{j.state === "queued" ? "대기 취소" : "작업 중단"}
 												</button>
 											)}
 											{j.truncated && (

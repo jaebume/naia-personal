@@ -7725,7 +7725,9 @@ describe("web background selection races and persistence (fx1 review fixes)", ()
 			"settings-bg-select",
 		)) as HTMLSelectElement;
 		await waitFor(() => {
-			expect(select.options.length).toBe(2);
+			expect(Array.from(select.options, (o) => o.value)).toEqual([
+				"", "@naia-house", "@naia-office", "/bg/naia-settings/background/bg-a.webp",
+			]);
 		});
 		fireEvent.change(select, {
 			target: { value: "/bg/naia-settings/background/bg-a.webp" },

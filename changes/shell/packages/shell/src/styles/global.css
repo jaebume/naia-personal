@@ -1,4 +1,4 @@
-/* Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0 */
+/* Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0 */
 /* UC-UI-FONT-SCALE-20261105 — 앱 전체 글자 배율. 설정 › 일반 › 글자 크기가
    <html> 의 이 변수를 0.9/1/1.25/1.5 로 바꾼다. px·rem font-size 는 모두
    calc(<값> * var(--ui-font-scale, 1)) 로 쓴다(ui-font-scale.test.ts 가 강제).
@@ -1580,14 +1580,84 @@ body.resizing-col .naia-work-rail::before {
 .avatar-canvas-layer[data-chat-hidden] {
 	--nva-center-offset: 0px;
 }
-.titlebar .titlebar-btn.stage-command {
+/* Preserve the native window controls at large font scales. The team and
+   room buttons can collapse to icons without losing labels or job counts. */
+.titlebar:has(.stage-room) {
+	container: stage-titlebar / inline-size;
+	font-size: calc(13px * var(--ui-font-scale, 1));
+}
+.titlebar:has(.stage-room) .titlebar-brand {
+	min-width: 18px;
+}
+.titlebar--macos:has(.stage-room) .titlebar-brand {
+	position: static;
+	transform: none;
+	margin-inline: auto;
+}
+.titlebar-buttons:has(.stage-room) {
+	min-width: 0;
+	align-items: center;
+}
+.titlebar-buttons:has(.stage-room) .titlebar-btn {
+	flex-shrink: 0;
+	line-height: 1.1;
+}
+.titlebar .titlebar-btn:is(.stage-command, .stage-room) {
 	width: auto;
-	padding: 0 9px;
+	padding: 0 8px;
 	white-space: nowrap;
 	gap: 4px;
 }
-@media (max-width: 510px) {
-	.titlebar .titlebar-btn.stage-command { padding: 0 4px; font-size: 11px; }
+.titlebar:has(.stage-room) .titlebar-btn:not(.titlebar-btn-traffic),
+.titlebar:has(.stage-room) .titlebar-label {
+	color: var(--cream);
+}
+.stage-room output {
+	color: var(--cream);
+	color: light-dark(#7a3200, #ffd38a);
+}
+.stage-team-icon, .stage-job-count {
+	display: none;
+}
+@container stage-titlebar (max-width: 61em) {
+	.stage-room output {
+		display: grid;
+		place-items: center;
+		width: 13px;
+	}
+	.stage-room output::before {
+		content: "!";
+		font-weight: 700;
+	}
+	.stage-room output > span {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+}
+@container stage-titlebar (max-width: 42em) {
+	.stage-team-icon, .stage-job-count {
+		display: block;
+	}
+	.stage-command-text, .stage-room-text {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+	.stage-job-count::after { content: attr(data-count); }
+	.titlebar .titlebar-btn:is(.stage-command, .stage-room) {
+		padding: 0 4px;
+		min-width: 28px;
+	}
+}
+@media (max-width: 420px) {
+	.titlebar:has(.stage-room) .titlebar-brand { display: none; }
+	.titlebar:has(.stage-room) { justify-content: space-between; }
+	.titlebar-buttons:has(.stage-room) { margin-inline-start: auto; }
 }
 /* Gradient fade at bottom so chat text is legible against avatar */
 .avatar-canvas-layer::after {
@@ -1805,7 +1875,7 @@ body.resizing-col .naia-work-rail::before {
 	gap: 8px;
 	justify-content: flex-start;
 	padding: 0 6px;
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	margin-right: 63px;
 	cursor: grab;
@@ -1815,7 +1885,7 @@ body.resizing-col .naia-work-rail::before {
 .float-drag svg { opacity: .55 }
 .float-head .float-drag:active { cursor: grabbing }
 .floating-chat .naia-chat-modes { top: 5px; right: 70px }
-.floating-chat .naia-chat-mode { font-size: 13px }
+.floating-chat .naia-chat-mode { font-size: calc(13px * var(--ui-font-scale, 1)) }
 .floating-chat .naia-chat-mode--active, .floating-chat .naia-chat-mode:hover,
 .float-head button:hover { opacity: 1; background: #7baefe30 }
 .float-head button:focus-visible, .floating-chat .naia-chat-mode:focus-visible {
@@ -2862,7 +2932,7 @@ body.resizing-row {
 	gap: 8px;
 	padding: 6px 12px;
 	flex-shrink: 0;
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 	color: var(--cream);
 	background: var(--espresso-dark);
 }
@@ -7729,21 +7799,21 @@ body.resizing-row {
 	.bgm-track-toggle {
 		display: inline-flex;
 		align-items: center;
-		font-size: 14px;
+		font-size: max(14px, calc(14px * var(--ui-font-scale, 1)));
 		min-height: 36px;
 	}
 
 	.bgm-btn {
 		min-width: 36px;
 		min-height: 36px;
-		font-size: 16px;
+		font-size: max(16px, calc(16px * var(--ui-font-scale, 1)));
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 	}
 
 	.bgm-btn--play {
-		font-size: 16px;
+		font-size: max(16px, calc(16px * var(--ui-font-scale, 1)));
 	}
 
 	.bgm-yt-app {
@@ -7758,7 +7828,7 @@ body.resizing-row {
 	}
 
 	.bgm-app-close {
-		font-size: 18px;
+		font-size: calc(18px * var(--ui-font-scale, 1));
 		min-width: 44px;
 		min-height: 44px;
 	}
@@ -14096,7 +14166,7 @@ body.resizing-col * {
 	border-radius: 12px;
 	padding: 12px 14px;
 	margin: 8px 0;
-	font-size: 13px;
+	font-size: calc(13px * var(--ui-font-scale, 1));
 	line-height: 1.5;
 }
 .chat-approval-card__header {
@@ -14107,7 +14177,7 @@ body.resizing-col * {
 	margin-bottom: 8px;
 }
 .chat-approval-card__expiry {
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	opacity: 0.8;
 }
 .chat-approval-card__meta {
@@ -14137,7 +14207,7 @@ body.resizing-col * {
 }
 .chat-approval-card__code {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-	font-size: 14px;
+	font-size: calc(14px * var(--ui-font-scale, 1));
 	font-weight: 700;
 	padding: 3px 8px;
 	border-radius: 6px;
@@ -14145,7 +14215,7 @@ body.resizing-col * {
 	user-select: all;
 }
 .chat-approval-card__copy-btn {
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	padding: 3px 8px;
 	border-radius: 6px;
 	border: 1px solid currentColor;
@@ -14154,7 +14224,7 @@ body.resizing-col * {
 	cursor: pointer;
 }
 .chat-approval-card__allow-session-btn {
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	font-weight: 600;
 	padding: 3px 10px;
 	border-radius: 6px;
@@ -14165,11 +14235,11 @@ body.resizing-col * {
 }
 .chat-approval-card__reject-hint {
 	margin: 4px 0 0;
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	opacity: 0.85;
 }
 .chat-approval-notice {
-	font-size: 12px;
+	font-size: calc(12px * var(--ui-font-scale, 1));
 	padding: 6px 10px;
 	margin: 4px 0;
 	border-radius: 8px;

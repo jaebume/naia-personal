@@ -1,4 +1,4 @@
-// Naia Personal · Modified 2026-12-28 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
+// Naia Personal · Modified 2026-12-31 from Nextain naia-shell at 1c9edffe9189a4558b33459079dbc34f536e3061 · Apache-2.0
 // @vitest-environment jsdom
 import {
 	act,
@@ -3002,11 +3002,13 @@ describe("BgmPlayer mobile web YouTube inline playback, TTS auto-resume, and mob
 		expect(mobileBlock).toMatch(/\.bgm-player\s*\{[^}]*min-width:\s*152px/);
 		expect(mobileBlock).toMatch(/\.bgm-player\s*\{[^}]*min-height:\s*40px/);
 		expect(mobileBlock).toMatch(/\.bgm-track-toggle\s*\{[^}]*display:\s*inline-flex/);
-		expect(mobileBlock).toMatch(/\.bgm-track-toggle\s*\{[^}]*font-size:\s*14px/);
+		// Keep the legible mobile floor even when the user chooses small, and scale up.
+		expect(mobileBlock).toMatch(/\.bgm-track-toggle\s*\{[^}]*font-size:\s*max\(14px, calc\(14px \* var\(--ui-font-scale, 1\)\)\)/);
 		expect(mobileBlock).toMatch(/\.bgm-track-toggle\s*\{[^}]*min-height:\s*36px/);
 		expect(mobileBlock).toMatch(/\.bgm-btn\s*\{[^}]*min-width:\s*36px/);
 		expect(mobileBlock).toMatch(/\.bgm-btn\s*\{[^}]*min-height:\s*36px/);
-		expect(mobileBlock).toMatch(/\.bgm-btn\s*\{[^}]*font-size:\s*16px/);
+		expect(mobileBlock).toMatch(/\.bgm-btn\s*\{[^}]*font-size:\s*max\(16px, calc\(16px \* var\(--ui-font-scale, 1\)\)\)/);
+		expect(mobileBlock).toMatch(/\.bgm-btn--play\s*\{[^}]*font-size:\s*max\(16px, calc\(16px \* var\(--ui-font-scale, 1\)\)\)/);
 		expect(mobileBlock).toMatch(/\.bgm-yt-app\s*\{[^}]*max-width:\s*440px/);
 		expect(mobileBlock).toMatch(/\.bgm-yt-row\s*\{[^}]*min-height:\s*44px/);
 

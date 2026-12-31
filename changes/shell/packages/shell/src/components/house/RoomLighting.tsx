@@ -107,6 +107,7 @@ export function RoomLighting({
 						key={light}
 						type="button"
 						aria-pressed={!auto && light === manual}
+						data-usage-event="room-lighting.on-change-ui1.click"
 						onClick={() => {
 							if (auto || manual !== light) onChange(light);
 						}}
@@ -121,6 +122,7 @@ export function RoomLighting({
 					aria-pressed={auto}
 					aria-describedby={auto ? id : undefined}
 					title="PC 시각에 맞춰 아침, 노을, 달밤으로 바꿉니다"
+					data-usage-event="room-lighting.on-change-ui2.click"
 					onClick={() => {
 						if (!auto) onChange("auto");
 					}}

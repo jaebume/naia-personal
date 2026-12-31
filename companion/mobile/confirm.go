@@ -72,7 +72,8 @@ func (g *gate) waitConfirm(c net.Conn) {
 		return
 	}
 	switch item.Title {
-	case "AIChat 일반방 게시", "Chrome 페이지 열기", "AIChat 작업 수락", "AIChat 답변 전송":
+	case "AIChat 일반방 게시", "Chrome 페이지 열기", "AIChat 작업 수락", "AIChat 답변 전송",
+		"AIChat 정기 발송 시작", "AIChat 정기 발송 중지":
 	default:
 		return
 	}

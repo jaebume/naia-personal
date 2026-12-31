@@ -133,6 +133,19 @@ export const CLAUDE_CODE_MODELS: LlmModelMeta[] = [
 	},
 ];
 
+// The worker route uses the PC subscription, independently of the cloud catalog.
+export const CODEX_WORKER_MODELS = [
+	["codex", "gpt-6.3-astra", "GPT-6.3 Astra"],
+	["codex", "gpt-6.2-astra", "GPT-6.2 Astra"],
+	["codex", "gpt-6.2-sol", "GPT-6.2 Sol"],
+	["codex", "gpt-6.1-terra", "GPT-6.1 Terra"],
+	["codex", "gpt-6.1-sol", "GPT-6.1 Sol"],
+	["codex", "gpt-6-astra", "GPT-6 Astra"],
+	["codex", "gpt-6-sol", "GPT-6 Sol"],
+	["codex", "gpt-6-luna", "GPT-6 Luna"],
+	["codex", "gpt-5.6-luna", "GPT-5.6 Luna"],
+] as const;
+
 export const CODEX_MODELS: LlmModelMeta[] = [
 	{
 		id: CODEX_DEFAULT_MODEL,
@@ -268,6 +281,7 @@ export const NAIA_GENERAL_CHAT_RECOMMENDATION: Readonly<Record<string, number>> 
 
 // ─── Small-model preferences + thinking map (S3) ───────────────────────────
 /** Local small-model install candidate tag (S10 shell side). */
+export const LOCAL_QWEN_PREFIX = "huihui_ai/qwen3.5-abliterated:";
 export const LOCAL_SMALL_MODEL = "huihui_ai/qwen3.5-abliterated:4B";
 
 /** Non-kiosk small-model preference (S3 defaultSmallModel). */

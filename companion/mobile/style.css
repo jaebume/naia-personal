@@ -346,3 +346,39 @@ main[data-typing] #app:has(#talk:not([hidden])) #compose:has(#attachment:not([hi
   max-height:min(170px,calc(var(--room-height,100dvh) - 75px));
  }
 }
+nav:has(#dispatchOpen:not([hidden])) button{white-space:nowrap;padding-inline:4px;font-size:14px}
+nav:has(#dispatchOpen:not([hidden])) #bgmOpen{min-width:56px}
+#dispatchPanel{border:none;padding:0;border-radius:22px;background:#f7f8f4;width:min(95vw,460px);max-height:91dvh;color:var(--text);overflow:auto;overscroll-behavior:contain}
+#dispatchPanel::backdrop{background:#0e252486}
+#dispatchPanel .row{display:flex;align-items:center;gap:9px;justify-content:space-between}
+#dispatchPanel .dispatchHead{position:sticky;top:0;padding:12px 16px;background:#f7f8f4;border-bottom:1px solid #dce3dc;z-index:1}
+#dispatchPanel h2,#dispatchPanel h3{margin:0;font-size:18px}
+#dispatchPanel h3{font-size:15px}
+#dispatchPanel button{font-size:14px;min-height:40px;padding:8px 12px;flex:none}
+#dispatchBody{padding:12px 15px 18px}
+#dispatchExpiry{position:sticky;top:65px;z-index:1;font-size:13px;padding:7px 13px;line-height:1.55;background:#fff0cf;color:#55370b}
+#dispatchPanel #dispatchExtend{margin-left:4px;background:#fff9ec;color:#47300d}
+#dispatchPanel p{margin:0 0 10px;font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+#dispatchForm,#dispatchList article{background:white;border:1px solid #d9e3da;border-radius:16px;padding:12px;margin-bottom:12px}
+#dispatchPanel label{flex:1;min-width:0;color:#40645e;font-weight:600;font-size:12px}
+#dispatchPanel select{display:block;font-size:14px;background:#edf3ed;color:#183f36;width:100%;margin-top:4px;padding:6px;border-radius:9px;min-height:40px}
+#dispatchPanel small{display:block;font-size:12px;line-height:1.6;color:#45635c;overflow-wrap:anywhere}
+#dispatchCapacity{margin-top:8px}
+#dispatchPanel textarea{width:100%;min-height:76px;resize:vertical;border-radius:12px;border:1px solid #c9d9cf;background:#fcfdfa;font-size:16px;padding:10px;margin:8px 0;line-height:1.5}
+#dispatchNote:empty{display:none}
+#dispatchNote{color:#1b5c50}
+#dispatchList,#dispatchEmpty{margin-top:10px!important}
+#dispatchList article{border-left:4px solid #b4c7bd}
+#dispatchList article[data-state=running]{border-left-color:#167563}
+#dispatchList article[data-state=queued]{border-left-color:#d2a357}
+#dispatchList article:is([data-state=failed],[data-state=unknown]){border-left-color:#ae4b36}
+#dispatchList .row span,#dispatchList summary{font-size:14px;font-weight:700;color:var(--pine)}
+#dispatchList strong{display:block;font-size:15px;margin:6px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+#dispatchList summary{cursor:pointer;padding:10px 0 3px}
+#dispatchList details p{margin:6px 0;white-space:pre-wrap;user-select:text}
+@media(max-width:355px){
+ #app nav:has(#dispatchOpen:not([hidden])) button{font-size:12px;padding-inline:2px}
+ #dispatchBody{padding:10px}
+ #dispatchForm,#dispatchList article{padding:10px}
+ #dispatchPanel select{font-size:13px}
+}

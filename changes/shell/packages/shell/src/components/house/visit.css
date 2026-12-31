@@ -94,8 +94,18 @@
 		opacity: 0;
 		animation: visit-note 6s ease-in-out;
 	}
-	.house-seat[data-visit="greet"] { --gesture: rotate(6deg); }
-	.house-seat[data-visit="reply"] { --gesture: rotate(-6deg); }
+	.house-seat[data-visit="greet"] { --gesture: rotate(6deg); --trip-scale: .84; }
+	.house-seat[data-visit="reply"] { --gesture: rotate(-6deg); --trip-scale: .84; }
+	.house-seat[data-visit="rest"] { --gesture: translateY(12%) scaleY(.76); }
+	.house-seat[data-visit="spin"] { --gesture: rotate(6deg); }
+	.nh-room .nh-piece[data-piece="star"][data-visited] .nh-art > ellipse {
+		animation: nh-orbit 2.3s 1.68s ease-in-out;
+		transform-origin: 162px 112px;
+	}
+	.nh-room .nh-piece[data-piece="cushion"][data-visited] .nh-art {
+		transform-origin: bottom;
+		animation: visit-compress 6s ease-in-out;
+	}
 	.house-seat[data-visit="reply"][data-resting]::before {
 		animation: visit-note 4.8s 1s ease-in-out;
 	}
@@ -117,7 +127,11 @@
 
 @keyframes visit-trip {
 	0%, 100% { transform: translate(0, 0) scale(1); }
-	28%, 72% { transform: translate(var(--visit-x), var(--visit-y)) scale(.84); }
+	28%, 72% { transform: translate(var(--visit-x), var(--visit-y)) scale(var(--trip-scale, .68)); }
+}
+@keyframes visit-compress {
+	28%, 50%, 72% { transform: none; }
+	40%, 61% { transform: scale(1.08, .78); }
 }
 @keyframes visit-taste {
 	20%, 81% {opacity:0; transform: translate(0,0) scale(.7);}
@@ -151,9 +165,9 @@
 @keyframes visit-awake {0%,17%,33%,100% {opacity:0;} 20%,28% {opacity:1;}}
 @keyframes visit-doze {0%,17%,33%,100% {opacity:1;} 20%,28% {opacity:0;}}
 @keyframes visit-steps {
-	0%, 14%, 28%, 50%, 72%, 86%, 100% { transform: none; }
-	7%, 79% { transform: translateY(-5px) rotate(1deg); }
-	21%, 93% { transform: translateY(-5px) rotate(-1deg); }
+	0%, 7%, 14%, 21%, 28%, 50%, 72%, 79%, 86%, 93%, 100% { transform: none; }
+	3.5%, 17.5%, 75.5%, 89.5% { transform: translateY(-6px) rotate(2deg); }
+	10.5%, 24.5%, 82.5%, 96.5% { transform: translateY(-6px) rotate(-2deg); }
 	40%, 61% { transform: var(--gesture); }
 }
 @keyframes visit-note {

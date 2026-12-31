@@ -9,6 +9,9 @@
 !/check.py
 !/check_reliability.py
 !/mobile/deploy_test.go
+!/mobile/dispatch.go
+!/mobile/dispatch_test.go
+!/mobile/dispatch-client.js
 !/mobile/attachment_test.go
 !/mobile/auth.go
 !/mobile/auth_test.go
@@ -63,9 +66,12 @@
 !/naia-access/chrome.cjs
 !/naia-access/codex-only/codex.cmd
 !/naia-access/confirm_ui.py
+!/naia-access/daily.py
+!/naia-access/Register-NaiaDaily.ps1
 !/naia-access/native.py
 !/naia-access/qa-local.cjs
 !/naia-access/room_post.py
+!/naia-access/room_context.py
 !/naia-access/room_watch.py
 !/naia-access/sharing.py
 !/naia-access/site_grants.py

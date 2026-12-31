@@ -1,4 +1,4 @@
-<!-- Naia Personal · Modified 2026-12-28 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0 -->
+<!-- Naia Personal · Modified 2026-12-31 from Nextain naia-agent at bfa2aa956fc356b50f853c03316faf1b773d0f9e · Apache-2.0 -->
 # Requirements (P03) — FR / NFR
 
 ## FR-AGENT-RECOVERY-ORDER · 장시간 병렬 작업의 결과 재조회 (Done)
@@ -1272,3 +1272,20 @@ FR-PERSONAL-026 셸 1c9edffe과 에이전트 bfa2aa95를 기준으로 로컬 변
 FR-HOUSE-WORK · Done · 개인용 집에서 선택한 모델은 해당 작업에만 전달한다. 전역 설정과 도구 권한을 유지하고 모델이 바뀔 때 이전 대화를 자동 전송하지 않는다. Windows 격리 상태를 유지하고 작업 실행의 근거를 응답 완료와 구분한다. 아바타 이동과 가구 표현은 기존 작업 내역, 좁은 화면, 동작 줄이기 및 편집 모드를 보존한다.
 
 P04–P05 · UC-HOUSE-WORK에서 구독 두 개의 독립적인 파일 변경을 확인했다. 기본 작업공간과 소스 폴더 선택, 실패와 부분 성공의 구분, 복구 및 공통 질문의 쓰기 차단을 검증했다. Chrome에서 아바타별 선택 메뉴와 가구 접근·복귀 화면을 확인했다. 실제 구독 시험은 분리된 소스 사본을 사용했다.
+
+## 에이전트 검증과 재시작
+
+FR-AGENT-REPLAY · Done · 실제 기준 커밋과 입력 파일 일치를 확인하고, 양쪽 저장소의 통신 표본이 없으면 실패한다. Windows에서는 관리자 권한이 필요 없는 디렉터리 연결로 외부 위임 거부를 검증한다. 파일이 읽기 전용이어도 교체가 가능하면 경고해야 한다. 정상 종료를 확인할 때 작업 잠금 해제와 종료 코드, 재시작 후 기억을 함께 검사한다. 임시 검증 장치는 테스트 프로세스에만 적용한다.
+
+FR-AGENT-SERVE · Done · Windows 단독 Discord 서비스는 종료 이벤트를 서비스 자체에서 처리한다. 원래의 인자와 환경 설정, 일회용 stdin 인증, 도움말 및 잘못된 인자 처리와 종료 코드를 보존한다. POSIX 신호 전달과 셸 gRPC 실행 방법을 유지한다.
+호스트 파일이 없을 때는 환경변수나 토큰을 노출하지 않고 종료 코드 1과 로드 오류를 보고한다. 준비 상태가 바뀌지 않아도 일시적으로 파일 교체에 실패하면 다시 기록한다. 실패한 기록을 전달 완료 상태로 처리하지 않는다.
+
+P04–P05 · Windows에서 UC-AGENT-REPLAY의 두 벤치마크, 경로 격리, 통신 표본, 인증된 종료 후 기억 복구를 확인했다. 단독 서비스는 통신을 모의하고 프로세스 종료 코드, 상태 기록과 잠금 해제를 확인했다. 실제 Windows 콘솔의 Ctrl+C 종료도 별도로 검증했다. 작업 관리자 강제 종료나 외부 Discord 연결은 이 결과에 포함되지 않는다.
+
+짝 셸 경로를 `NAIA_SHELL_ROOT`에 지정하고 에이전트 저장소에서 아래 명령을 실행한다. 테스트가 기준으로 삼는 커밋이 원본 이력에 있어야 한다.
+
+```sh
+git merge-base --is-ancestor ecb879b080aa7e9bff7402687478dc16bdc6c49f HEAD
+node node_modules/typescript/bin/tsc -p tsconfig.json
+node node_modules/vitest/vitest.mjs run --maxWorkers=3 --minWorkers=1 --testTimeout=30000 --hookTimeout=30000
+```

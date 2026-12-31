@@ -78,19 +78,20 @@ export function TaskProgress({ stop }: { stop: (id: string) => void }) {
 				</strong>
 				<time>{elapsed(time)} 경과</time>
 				{task.background ? (
-					<button type="button" onClick={toggleTask}>
+					<button type="button" data-usage-event="task-progress.toggle-task-ui1.click" onClick={toggleTask}>
 						펼치기
 					</button>
 				) : active ? (
 					<button
 						type="button"
 						title="앱을 켜 둔 채 상태창을 접습니다"
+						data-usage-event="task-progress.toggle-task-ui2.click"
 						onClick={toggleTask}
 					>
 						백그라운드 실행
 					</button>
 				) : (
-					<button type="button" onClick={dismissTask}>
+					<button type="button" data-usage-event="task-progress.dismiss-task-ui1.click" onClick={dismissTask}>
 						닫기
 					</button>
 				)}
@@ -128,12 +129,13 @@ export function TaskProgress({ stop }: { stop: (id: string) => void }) {
 						<button
 							type="button"
 							aria-expanded={log}
+							data-usage-event="task-progress.button-ui1.click"
 							onClick={() => show(!log)}
 						>
 							{log ? "로그 접기" : "상세 로그"}
 						</button>
 						{(active || task.state === "unknown") && (
-							<button type="button" onClick={() => void refreshTask()}>
+							<button type="button" data-usage-event="task-progress.button-ui2.click" onClick={() => void refreshTask()}>
 								상태 재조회
 							</button>
 						)}
@@ -141,6 +143,7 @@ export function TaskProgress({ stop }: { stop: (id: string) => void }) {
 							<button
 								type="button"
 								disabled={task.stopping}
+								data-usage-event="task-progress.button-ui3.click"
 								onClick={() => stop(task.id)}
 							>
 								작업 중단

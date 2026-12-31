@@ -42,15 +42,21 @@ function shouldLog(level: LogLevel): boolean {
 
 // Strip sensitive fields before either the console or the native bridge sees them.
 const privateField =
-	/^(?:api[-_]?key|authorization|cookie|set-cookie|access[-_]?token|refresh[-_]?token|token|secret|password|prompt|systemPrompt|transcript|sentences|textPreview|text|content|toolArgs|toolResult|args|body|result)$/i;
-function scrub(s: string) {
-	return s
+	/^(?:prompt|systemPrompt|transcript|sentences|textPreview|text|content|toolArgs|toolResult|args|body|result)$|(?:api[-_]?key|authorization|cookie|token|secret|password)$/i;
+const MAX_DATA_VALUES = 512;
+const dataLimit = Symbol("log data limit");
+
+function scrub(s: string, limit: number) {
+	// Scan past the cutoff so a key prefix near the boundary is still recognized.
+	const safe = s
+		.slice(0, limit + 32)
 		.replace(/\bBearer\s+[\w.+~\/=:-]+/gi, "Bearer [redacted]")
 		.replace(
-			/([?&](?:key|api_key|token|access_token)=)[^&\s"']+/gi,
+			/([?&#](?:key|[\w-]*(?:api[-_]?key|token|secret|password))=)[^&\s"']+/gi,
 			"$1[redacted]",
 		)
 		.replace(/\bsk-[a-zA-Z0-9_-]{12,}/g, "[redacted]");
+	return safe.length > limit ? `${safe.slice(0, limit)}[truncated]` : safe;
 }
 function formatMessage(
 	level: LogLevel,
@@ -59,16 +65,20 @@ function formatMessage(
 	data?: Record<string, unknown>,
 ): string {
 	const timestamp = new Date().toISOString();
-	const base = `[${timestamp}] [${level.toUpperCase()}] [${component}] ${scrub(message)}`;
+	const base = `[${timestamp}] [${level.toUpperCase()}] [${scrub(component, 256)}] ${scrub(message, 4096)}`;
 	if (data) {
+		let remaining = MAX_DATA_VALUES;
 		try {
 			const safe = JSON.stringify(data, (key, value) => {
+				// Stop traversal before JSON.stringify builds an oversized string.
+				if (--remaining < 0) throw dataLimit;
 				if (privateField.test(key)) return "[redacted]";
-				if (typeof value === "string") return scrub(value.slice(0, 1536));
+				if (typeof value === "string") return scrub(value, 1536);
 				return value;
 			});
 			return `${base} ${safe.slice(0, 4096)}`;
-		} catch {
+		} catch (error) {
+			if (error === dataLimit) return `${base} [truncated]`;
 			return `${base} [unserializable]`;
 		}
 	}

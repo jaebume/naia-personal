@@ -131,10 +131,36 @@ func TestHouse(t *testing.T) {
 	const requestA = `{"name":"A","version":"still"}`
 	post("house", "", "{}", 401)
 	post("house-portrait", "", requestA, 401)
+	post("house-jobs", "", "{}", 401)
+	post("house-assign", "", "{}", 401)
 	p.ID = "other"
+	post("house-assign", "test", "{}", 403)
 	post("house", "test", "{}", 403)
 	post("house-portrait", "test", requestA, 403)
 	p.ID = "fixture"
+	g.dispatch.exchange(deskPacket())
+	assign, _ := json.Marshal(order("a"))
+	post("house-assign", "test", string(assign), 200)
+	post("house-assign", "test", string(assign), 200)
+	if g.dispatch.active() != 1 {
+		t.Fatal("duplicate job")
+	}
+	post("house-assign", "test", strings.Replace(string(assign), `"A"`, `"Unknown"`, 1), 400)
+	post("house-assign", "test", strings.Replace(string(assign), `"A"`, `"../A"`, 1), 400)
+	post("house-assign", "test", strings.Replace(string(assign), `"A"`, `"A","path":"escape"`, 1), 400)
+	post("house-stop", "test", `{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, 200)
+	if g.dispatch.active() != 0 {
+		t.Fatal("unsent cancellation failed")
+	}
+	if !g.idle.After(idle) {
+		t.Fatal("explicit action should extend session")
+	}
+	g.idle = idle
+	post("house-jobs", "test", "{}", 200)
+	if !g.idle.Equal(idle) {
+		t.Fatal("poll extended login")
+	}
+	g.dispatch.clear()
 	for _, body := range []string{`{"members":["A"]}`, `{"room":{}}`, `{"path":"other"}`, "null", "{}{}", strings.Repeat(" ", 520) + "{}"} {
 		post("house", "test", body, 400)
 	}

@@ -367,6 +367,7 @@ export function HouseIdeas({
 				ref={trigger}
 				aria-expanded={open}
 				data-track-id="house.ideas.settings"
+				data-usage-event="house-ideas.set-greet-ui1.click"
 				onClick={() => {
 					setGreet(false);
 					toggle(!open);
@@ -392,6 +393,7 @@ export function HouseIdeas({
 							key={p}
 							type="button"
 							aria-pressed={pref === p}
+							data-usage-event="house-ideas.set-pref-ui1.click"
 							onClick={() => {
 								setPref(p);
 								remember(key, p);
@@ -412,6 +414,7 @@ export function HouseIdeas({
 								type="button"
 								data-track-id="house.ideas.greet"
 								aria-expanded={greet}
+								data-usage-event="house-ideas.set-greet-ui2.click"
 								onClick={() => setGreet(!greet)}
 							>
 								{greet ? "인사 접기" : "서로 인사하기"}
@@ -448,6 +451,7 @@ export function HouseIdeas({
 					</time>
 					<button
 						type="button"
+						data-usage-event="house-ideas.on-history-ui1.click"
 						onClick={() => {
 							onHistory(idea.who, idea.id);
 							show(null);
@@ -458,6 +462,7 @@ export function HouseIdeas({
 					<button
 						type="button"
 						aria-label="제안 닫기"
+						data-usage-event="house-ideas.button-ui1.click"
 						onClick={() => {
 							show(null);
 							trigger.current?.focus({ preventScroll: true });

@@ -45,16 +45,64 @@ it("rotates idle pairs and walks without furniture, leaving busy seats alone", a
 		const { container, unmount } = render(<Stage />);
 		const seats = Array.from(container.querySelectorAll<HTMLElement>(".house-seat"));
 		const actions = () => seats.map((s) => s.dataset.visit ?? "-").join(" ");
-		vi.advanceTimersByTime(12000);
-		expect(actions()).toBe("- greet reply -");
-		vi.advanceTimersByTime(18200);
+		vi.advanceTimersByTime(6500);
 		expect(actions()).toBe("- stroll - -");
-		vi.advanceTimersByTime(18200);
+		vi.advanceTimersByTime(12700);
+		expect(actions()).toBe("- greet reply -");
+		vi.advanceTimersByTime(12700);
+		expect(actions()).toBe("- - stroll -");
+		vi.advanceTimersByTime(12700);
 		expect(actions()).toBe("- - greet reply");
 		delete seats[2].dataset.resting;
 		await Promise.resolve();
 		expect(actions()).toBe("- - - -");
 		expect(container.querySelector("[data-visit-note]")).toBeNull();
+		unmount();
+	} finally {
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	}
+});
+
+it("walks to opposite furnishings on successive trips and clears the interaction on input", () => {
+	function Stage() {
+		return (
+			<div ref={useHouseVisit(["a"], true)}>
+				<div className="house-stage">
+					<div className="house-seat" data-resting="" />
+				</div>
+				<div className="nh-visit">
+					<div className="nh-piece" data-piece="tea" />
+					<div className="nh-piece" data-piece="pine" />
+				</div>
+				<div className="visit-props" />
+			</div>
+		);
+	}
+	vi.useFakeTimers();
+	try {
+		vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+		vi.stubGlobal("matchMedia", () => new EventTarget());
+		vi.spyOn(Math, "random").mockReturnValue(0);
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+			function (this: HTMLElement) {
+				if (this.matches(".house-seat")) return new DOMRect(250, 180, 500, 400);
+				if (this.dataset.piece)
+					return new DOMRect(this.dataset.piece === "tea" ? 100 : 800, 360, 100, 100);
+				return new DOMRect(0, 0, 1000, 660);
+			},
+		);
+		const { container, unmount } = render(<Stage />);
+		const seat = container.querySelector<HTMLElement>(".house-seat")!;
+		const x = () => Number.parseFloat(seat.style.getPropertyValue("--visit-x"));
+		vi.advanceTimersByTime(6500);
+		expect(x()).toBeLessThan(-240);
+		expect(container.querySelector('[data-action="sip"]')).not.toBeNull();
+		vi.advanceTimersByTime(12700);
+		expect(x()).toBeGreaterThan(240);
+		expect(container.querySelector('[data-action="water"]')).not.toBeNull();
+		fireEvent.keyDown(seat, { key: "Tab" });
+		expect(container.querySelector("[data-action],[data-visit],[data-visited]")).toBeNull();
 		unmount();
 	} finally {
 		vi.unstubAllGlobals();

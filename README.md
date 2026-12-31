@@ -25,7 +25,35 @@ node --test progress.test.cjs attachment.test.cjs
 python -I -B companion/check_reliability.py
 ```
 
-두 원본의 고정 커밋을 각각 `shell`, `agent`로 가져와 검증한 변경 파일을 적용합니다. 기존 폴더가 있으면 중단합니다. 이전 커밋까지 필요하면 해당 폴더에서 `git fetch --unshallow origin`으로 이력을 받습니다. 원본 저장소에 변경을 직접 푸시하지 마세요. 내부 체크아웃의 수정분은 이 저장소에 자동 반영되지 않습니다.
+두 원본의 고정 커밋을 각각 `shell`, `agent`로 가져와 검증한 변경 파일을 적용합니다. 기존 폴더가 있으면 중단합니다. 에이전트는 회귀 검사의 비교 기준까지 포함하도록 이력을 16단계까지 가져오고 기준 커밋이 실제 조상인지 확인합니다. 전체 이력이 필요하면 해당 폴더에서 `git fetch --unshallow origin`을 실행합니다. 원본 저장소에 변경을 직접 푸시하지 마세요. 내부 체크아웃의 수정분은 이 저장소에 자동 반영되지 않습니다. 주석을 허용하지 않는 JSON의 수정 표기는 `upstream.json`의 해당 파일 항목에 남깁니다.
+
+### 대시보드와 발화 데이터 준비
+
+AX 대시보드 통합 검사에는 별도 ADK의 대시보드 모듈이 필요합니다. 실제 사용 중인 작업공간과 분리해 [고정한 ADK 소스](https://github.com/nextain/naia-adk/commit/c65260eb996eb6ff603690d9a0336d1af5e28336)를 사용하세요. 아래는 셸과 같은 PowerShell 세션에서 새 시험 폴더를 만드는 예입니다. Node 22.24와 pnpm 10.33.0 기준이며, 기존 폴더에 덮어쓰지 않습니다.
+
+```powershell
+$ad = Join-Path ([IO.Path]::GetTempPath()) ("naia-ax-" + [guid]::NewGuid().ToString("N"))
+$pin = 'c65260eb996eb6ff603690d9a0336d1af5e28336'
+git init -q $ad
+if ($LASTEXITCODE) { throw 'ADK init failed' }
+git -C $ad fetch --no-tags --depth=1 https://github.com/nextain/naia-adk.git $pin
+if ($LASTEXITCODE -or (git -C $ad rev-parse FETCH_HEAD) -ne $pin) { throw 'Wrong ADK source' }
+git -C $ad sparse-checkout set --no-cone '/packages/dashboard/' '/packages/core/package.json' '/packages/ax-messenger/package.json' '/pnpm-lock.yaml' '/pnpm-workspace.yaml' '/package.json' '/LICENSE'
+if ($LASTEXITCODE) { throw 'ADK selection failed' }
+git -C $ad -c core.autocrlf=false checkout --detach $pin
+if ($LASTEXITCODE -or (git -C $ad rev-parse HEAD) -ne $pin) { throw 'Wrong ADK checkout' }
+$previousManager = $env:npm_config_manage_package_manager_versions
+try {
+    $env:npm_config_manage_package_manager_versions = 'false'
+    pnpm --dir $ad --ignore-pnpmfile --filter @naia-adk/dashboard install --frozen-lockfile --ignore-scripts
+    if ($LASTEXITCODE) { throw 'ADK dependency install failed' }
+} finally {
+    $env:npm_config_manage_package_manager_versions = $previousManager
+}
+$env:NAIA_WEB_ADK_REPO = $ad
+```
+
+웹·키오스크의 정밀 발화 검사에는 원본 스튜디오 묶음에 들어 있는 `speech/atlas.bin` 3개가 필요합니다. 이 파일들은 Git에 포함되지 않습니다. `shell/docs/requirements.md`의 `FR-WEB-KIOSK-NVA.1`과 일치하는 원본을 준비하고, `jina`, `jina-anime`, `naia` 폴더의 상위 경로를 `NAIA_WEB_NVA_ATLAS_SOURCE`에 지정합니다. `shell/packages/shell`에서 `node scripts/web-nva-atlas.mjs`를 실행하면 원본 크기와 SHA-256을 대조합니다. 다른 버전의 얼굴 좌표와 섞지 마세요.
 
 ### PC 배경과 아바타
 
@@ -39,6 +67,10 @@ python -I -B companion/check_reliability.py
 ### 아바타에게 소스 작업 맡기기
 
 PC에서 **나이아의 집 → 개별 지시 → 모델·폴더**를 엽니다. 각 아바타에 메인 모델 또는 로그인한 Codex와 Claude 구독 모델을 지정할 수 있습니다. 구독과 설치 버전에 따라 실행 가능한 모델이 다릅니다. 메인 대화 모델은 그대로 유지됩니다.
+
+등록된 휴대폰에서는 **팀 작업** 또는 크게 보기에서 초대한 아바타를 누릅니다. 질문·기본 작업공간·나이아 소스 중 하나를 고릅니다. PC와 휴대폰이 같은 대기열을 사용하며, 아바타 한 명은 3건, PC 전체는 4건까지 동시에 실행합니다. 대기 요청은 자리가 나면 시작합니다. 파일명 또는 빌드 작업의 충돌이 감지되면 실행을 보류합니다. 모든 파일 충돌을 예측할 수 없으므로 같은 파일을 여러 담당자에게 맡기지 마세요.
+
+모바일 서버를 다시 시작하면 모바일 작업 카드가 사라질 수 있습니다. 접수가 불확실한 경우 PC 내역에서 먼저 확인하세요.
 
 - 기본 작업공간은 현재 연결된 작업공간입니다. **나이아 소스**는 PC에 별도로 등록한 셸 소스에서 개별 지시를 실행합니다. 같은 파일에 동시에 쓰지 않도록 작업을 나누세요. 편집 결과가 실행 중인 앱에 반영되려면 검증과 빌드, 배포가 필요합니다.
 - 파일을 수정하려면 작업공간 쓰기 허용이 필요합니다. Claude의 로컬 파일 도구는 해당 작업공간의 조회와 편집으로 제한됩니다. 공통 질문에는 쓰기 권한이 없습니다.

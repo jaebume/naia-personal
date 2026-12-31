@@ -43,7 +43,7 @@ async function run(fn){
  cancelCheckin();
  const generation=seq;
  pending=true;notice();
- const buttons=Array.from(document.querySelectorAll('button:not(#lock):not(#silence):not(#permit):not(#decline):not(#rememberSite):not(#portraitZoom):not(#jumpLatest):not(#job button):not(#bgmOpen):not(#bgmToggle):not(#bgmRefresh)'));
+ const buttons=Array.from(document.querySelectorAll('button:not(#lock):not(#silence):not(#permit):not(#decline):not(#rememberSite):not(#portraitZoom):not(#jumpLatest):not(#job button):not(#bgmOpen):not(#bgmToggle):not(#bgmRefresh):not(#dispatchOpen):not(#dispatchPanel button):not(#homeFriends button)'));
  buttons.forEach(b=>b.disabled=true);
  try{await fn()}
  catch(e){if(generation===seq)notice(e.message||'다시 시도하세요.',6500)}
@@ -55,14 +55,26 @@ function warnBeforeLock(){
  if(!token)return;
  $('expiryText').textContent='2분 이내에 잠깁니다. 작업실 편집을 저장하고 미전송 내용과 첨부를 확인하세요. 잠기면 모두 지워집니다.';
  $('extend').hidden=idleAt>=absoluteAt;
+ $('dispatchExtend').hidden=idleAt>=absoluteAt;
+ $('dispatchExpiry').hidden=false;
  $('expiryWarning').hidden=false;
 }
+$('dispatchExtend').onclick=async()=>{
+ if(!token||Date.now()>=idleAt||idleAt>=absoluteAt)return;
+ const button=$('dispatchExtend');
+ button.disabled=true;
+ try{await api('status')}
+ catch{if(token)button.textContent='연장 재시도'}
+ finally{button.disabled=false}
+};
 on('extend',async()=>{
  if(!token||Date.now()>=idleAt||idleAt>=absoluteAt)return;
  await api('status');
  notice('연결 시간을 연장했습니다. 로그인 후 최대 4시간까지 사용할 수 있습니다.',4000);
 });
 function expiry(start=Date.now()){
+ $('dispatchExpiry').hidden=true;
+ $('dispatchExtend').textContent='시간 연장';
  clearTimeout(sessionTimer);clearTimeout(warningTimer);$('expiryWarning').hidden=true;
  idleAt=Math.min(start+900000,absoluteAt);
  warningTimer=setTimeout(warnBeforeLock,Math.max(0,idleAt-Date.now()-120000));
@@ -70,7 +82,7 @@ function expiry(start=Date.now()){
 }
 async function api(path,payload={},type='application/json',requestId='',cancelSignal){
  const controller=new AbortController(),abort=()=>controller.abort();
- const limit=['approvals','progress','interrupt','bgm-stop','house','house-portrait'].includes(path)?6500:
+ const limit=['approvals','progress','interrupt','bgm-stop','house','house-portrait','house-jobs','house-assign','house-stop'].includes(path)?6500:
   ['challenge','login','status','decide','avatar','avatars','bgm-prepare','bgm-library','poll','history'].includes(path)?20000:135000;
  const timer=setTimeout(abort,limit);
  sessionRequests.add(controller);
@@ -105,7 +117,7 @@ async function requestData(path,payload,type,requestId,signal){
  try{data=['tts','portrait','bgm','house-portrait'].includes(path)?await res.arrayBuffer():await res.json()}
  catch{throw Object.assign(Error('응답을 끝까지 받지 못했습니다. 연결을 확인하세요.'),{connection:true})}
  if(seq!==generation)throw Error('잠금 상태입니다.');
- if(token&&!['poll','approvals','portrait','progress','bgm-stop','house','house-portrait'].includes(path)&&started+900000>idleAt)expiry(started);return data;
+ if(token&&!['poll','approvals','portrait','progress','bgm-stop','house','house-portrait','house-jobs'].includes(path)&&started+900000>idleAt)expiry(started);return data;
 }
 // Separate from run(): the chat request itself can be waiting for this vote.
 let ballot=null,checking=false,voting=false,countdown;
@@ -119,7 +131,7 @@ function showAction(data){
  if(ballot?.id===data.id)return;
  hideAction();
  const a=JSON.parse(data.payload);
- if(!['AIChat 일반방 게시','Chrome 페이지 열기','AIChat 작업 수락','AIChat 답변 전송'].includes(a.Title))return;
+ if(!['AIChat 일반방 게시','Chrome 페이지 열기','AIChat 작업 수락','AIChat 답변 전송','AIChat 정기 발송 시작','AIChat 정기 발송 중지'].includes(a.Title))return;
  cancelCheckin();
  ballot={...data,until:performance.now()+Math.min(58000,data.ms)};
  $('actionTitle').textContent=a.Title;
@@ -298,6 +310,8 @@ function stop(){
  $('silence').hidden=true;portrait?.quiet();bgm.mix();
 }
 function lock(message,resume=false){
+ $('dispatchExpiry').hidden=true;
+ window.dispatchEvent(new Event('naia-team-lock'));
  releaseLogin?.();releaseLogin=null;
  // Release pending UI waits immediately. This does not interrupt any PC job.
  for(const request of sessionRequests)request.abort();

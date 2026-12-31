@@ -8,6 +8,7 @@ pub(crate) mod accelerator;
 pub(crate) mod vram_reservation;
 mod agent_grpc;
 mod personal_checkin;
+mod mobile_dispatch;
 mod app;
 mod app_sandbox;
 mod broadcast;
@@ -15253,6 +15254,7 @@ pub fn run() {
             read_conversation,
             personal_checkin::checkin_bridge,
             personal_checkin::mobile_avatar_request,
+            mobile_dispatch::mobile_house_dispatch,
             personal_checkin::publish_house,
             delete_conversation,
             // Login Chrome (standalone auth window, not embedded)
